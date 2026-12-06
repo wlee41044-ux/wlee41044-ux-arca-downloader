@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -37,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -65,17 +63,14 @@ import io.github.arcadownloader.download.formatSpeed
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(vm: MainViewModel) {
+fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
     val active by vm.active.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    var showSettings by rememberSaveable { mutableStateOf(false) }
     val toast: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
 
     Scaffold(
@@ -83,7 +78,7 @@ fun MainScreen(vm: MainViewModel) {
             TopAppBar(
                 title = { Text("아카 다운로더") },
                 actions = {
-                    IconButton(onClick = { showSettings = true }) {
+                    IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Default.Settings, contentDescription = "설정")
                     }
                 },
@@ -95,6 +90,7 @@ fun MainScreen(vm: MainViewModel) {
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { UpdateBanner(vm) }
             item { PermissionCard() }
             item { PasteBox(onAdd = { vm.addFromText(it, toast) }) }
 
@@ -138,19 +134,6 @@ fun MainScreen(vm: MainViewModel) {
                 )
             }
         }
-    }
-
-    if (showSettings) {
-        SettingsDialog(
-            concurrency = settings.concurrency,
-            folder = settings.rootFolder,
-            onDismiss = { showSettings = false },
-            onSave = { c, f ->
-                vm.setConcurrency(c)
-                vm.setRootFolder(f)
-                showSettings = false
-            },
-        )
     }
 }
 
@@ -337,38 +320,4 @@ private fun openAlbum(context: Context, post: PostEntity) {
     } catch (_: Exception) {
         Toast.makeText(context, "갤러리에서 열 수 없어요 (파일이 지워졌을 수 있음)", Toast.LENGTH_SHORT).show()
     }
-}
-
-@Composable
-private fun SettingsDialog(concurrency: Int, folder: String, onDismiss: () -> Unit, onSave: (Int, String) -> Unit) {
-    var c by remember { mutableIntStateOf(concurrency) }
-    var f by remember { mutableStateOf(folder) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("설정") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("동시 다운로드: ${c}개")
-                Slider(
-                    value = c.toFloat(),
-                    onValueChange = { c = it.roundToInt().coerceIn(1, 4) },
-                    valueRange = 1f..4f,
-                    steps = 2,
-                )
-                Text(
-                    "많이 올리면 아카라이브가 더 빨리 속도를 제한해요. 2개를 추천해요.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                OutlinedTextField(
-                    value = f,
-                    onValueChange = { f = it },
-                    singleLine = true,
-                    label = { Text("저장 폴더 이름") },
-                    supportingText = { Text("갤러리 > Pictures/${f.ifBlank { "ArcaDownloader" }}/게시글 제목") },
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(c, f) }) { Text("저장") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
-    )
 }

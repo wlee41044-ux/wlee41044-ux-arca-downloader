@@ -64,4 +64,7 @@ interface PostDao {
 
     @Query("DELETE FROM posts WHERE status IN ('DONE','FAILED')")
     suspend fun clearHistory()
+
+    @Query("SELECT * FROM posts ORDER BY id")
+    suspend fun allForTest(): List<PostEntity>
 }

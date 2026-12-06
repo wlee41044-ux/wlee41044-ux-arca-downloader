@@ -4,17 +4,26 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
+  release:
+    # GitHub 웹에서 릴리스를 만들어도 APK 가 첨부되게
+    types: [published]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 릴리스 노트(커밋 목록)용
 
       - uses: actions/setup-java@v4
         with:
@@ -23,11 +32,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # versionCode 는 빌드마다 자동 증가(run_number), versionName 은 태그 기준
       - name: 버전 정하기
         run: |
           echo "VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+            echo "IS_RELEASE=true" >> "$GITHUB_ENV"
           else
             echo "VERSION_NAME=0.0.${{ github.run_number }}-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
           fi
@@ -37,15 +48,27 @@ jobs:
           chmod +x gradlew
           ./gradlew :core:test :app:testReleaseUnitTest :app:assembleRelease --stacktrace
 
+      # DB 스키마가 바뀌었는데 schemas/ JSON 을 커밋 안 했으면 실패 (업데이트 시 기록 보존을 위해)
+      - name: DB 스키마 커밋 확인
+        if: always()
+        run: |
+          if [ -n "$(git status --porcelain app/schemas)" ]; then
+            echo "::error::app/schemas 에 커밋되지 않은 DB 스키마가 있습니다. 아래 내용을 커밋하세요."
+            git status --porcelain app/schemas
+            for f in $(git ls-files --others --modified app/schemas); do echo "==== $f"; cat "$f"; echo; done
+            exit 1
+          fi
+
+      # 파일 이름의 -b<번호> 는 앱 내 업데이트 확인이 versionCode 비교에 쓴다
       - name: APK 이름 정리
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/arca-downloader-${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/arca-downloader-${VERSION_NAME}-b${VERSION_CODE}.apk"
           ls -l dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: arca-downloader-${{ env.VERSION_NAME }}
+          name: arca-downloader-${{ env.VERSION_NAME }}-b${{ env.VERSION_CODE }}
           path: dist/*.apk
 
       - name: 테스트 결과 올리기
@@ -57,9 +80,22 @@ jobs:
             core/build/reports/tests/
             app/build/reports/tests/
 
-      - name: 릴리스에 APK 첨부 (태그 push 일 때)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: 릴리스 노트 만들기 (이전 태그 이후 커밋 메시지)
+        if: env.IS_RELEASE == 'true'
+        run: |
+          PREV=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$PREV" ]; then RANGE="$PREV..$GITHUB_REF_NAME"; else RANGE="$GITHUB_REF_NAME"; fi
+          {
+            echo "## 변경 내용"
+            git log --no-merges --pretty='- %s' $RANGE
+            echo
+            echo "설치: 아래 \`.apk\` 파일을 휴대폰에서 받아 실행하세요. 기존 앱 위에 덮어 설치됩니다."
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: 릴리스에 APK 첨부
+        if: env.IS_RELEASE == 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
-          generate_release_notes: true
+          body_path: release-notes.md

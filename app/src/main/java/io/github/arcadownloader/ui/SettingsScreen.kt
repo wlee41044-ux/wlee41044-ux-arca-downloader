@@ -1,0 +1,126 @@
+package io.github.arcadownloader.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.arcadownloader.update.UpdateStatus
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val update by vm.updateStatus.collectAsStateWithLifecycle()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("설정") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            SettingsSection("다운로드") {
+                var c by remember(settings.concurrency) { mutableIntStateOf(settings.concurrency) }
+                Text("동시 다운로드: ${c}개")
+                Slider(
+                    value = c.toFloat(),
+                    onValueChange = { c = it.roundToInt().coerceIn(1, 4) },
+                    onValueChangeFinished = { vm.setConcurrency(c) },
+                    valueRange = 1f..4f,
+                    steps = 2,
+                )
+                Hint("많이 올리면 아카라이브가 더 빨리 속도를 제한해요. 2개를 추천해요.")
+
+                var folder by remember { mutableStateOf(settings.rootFolder) }
+                LaunchedEffect(settings.rootFolder) { folder = settings.rootFolder }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = folder,
+                        onValueChange = { folder = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        label = { Text("저장 폴더 이름") },
+                        supportingText = { Text("갤러리 > Pictures/${folder.ifBlank { "ArcaDownloader" }}/게시글 제목") },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(onClick = { vm.setRootFolder(folder) }, enabled = folder != settings.rootFolder) { Text("저장") }
+                }
+            }
+
+            SettingsSection("앱 정보") {
+                Text("현재 버전: ${vm.currentVersion}")
+                val statusText = when (val s = update) {
+                    is UpdateStatus.Checking -> "확인 중..."
+                    is UpdateStatus.UpToDate -> "최신 버전이에요"
+                    is UpdateStatus.Available -> "새 버전 ${s.release.tag} 이 있어요"
+                    is UpdateStatus.Downloading -> "업데이트 받는 중..."
+                    is UpdateStatus.ReadyToInstall -> "설치 준비됨"
+                    is UpdateStatus.Error -> s.message
+                    UpdateStatus.Idle -> null
+                }
+                if (statusText != null) Hint(statusText)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.checkUpdate() }, enabled = update !is UpdateStatus.Checking) { Text("업데이트 확인") }
+                    if (update is UpdateStatus.Available || update is UpdateStatus.ReadyToInstall) {
+                        OutlinedButton(onClick = { vm.showUpdateDialog.value = true }) { Text("자세히") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsSection(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        content()
+        HorizontalDivider()
+    }
+}
+
+@Composable
+fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}

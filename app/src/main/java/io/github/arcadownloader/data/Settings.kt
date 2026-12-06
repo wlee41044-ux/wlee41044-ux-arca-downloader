@@ -3,6 +3,7 @@ package io.github.arcadownloader.data
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.arcadownloader.core.FileNames
@@ -22,9 +23,14 @@ data class Settings(
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
+/**
+ * 설정 저장소. 업데이트 후에도 설정이 유지되도록 **키 이름은 절대 바꾸지 않는다** (새 설정은 새 키로 추가만).
+ */
 class SettingsRepository(private val context: Context) {
     private val keyConcurrency = intPreferencesKey("concurrency")
     private val keyFolder = stringPreferencesKey("root_folder")
+    private val keyLastUpdateCheck = longPreferencesKey("last_update_check")
+    private val keyNotifiedUpdate = intPreferencesKey("notified_update_build")
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(
@@ -42,5 +48,18 @@ class SettingsRepository(private val context: Context) {
     suspend fun setRootFolder(value: String) {
         val clean = FileNames.sanitize(value) ?: Settings.DEFAULT_FOLDER
         context.dataStore.edit { it[keyFolder] = clean }
+    }
+
+    suspend fun lastUpdateCheck(): Long = context.dataStore.data.first()[keyLastUpdateCheck] ?: 0L
+
+    suspend fun setLastUpdateCheck(time: Long) {
+        context.dataStore.edit { it[keyLastUpdateCheck] = time }
+    }
+
+    /** 같은 새 버전 알림을 매일 반복하지 않게, 마지막으로 알린 빌드 번호 */
+    suspend fun notifiedUpdateBuild(): Int = context.dataStore.data.first()[keyNotifiedUpdate] ?: 0
+
+    suspend fun setNotifiedUpdateBuild(build: Int) {
+        context.dataStore.edit { it[keyNotifiedUpdate] = build }
     }
 }

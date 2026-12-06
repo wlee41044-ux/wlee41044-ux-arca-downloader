@@ -10,6 +10,9 @@ import io.github.arcadownloader.data.Settings
 import io.github.arcadownloader.download.DownloadService
 import io.github.arcadownloader.download.DownloadState
 import io.github.arcadownloader.download.ProgressTracker
+import io.github.arcadownloader.update.UpdateManager
+import io.github.arcadownloader.update.UpdateStatus
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -27,10 +30,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
     val progress: StateFlow<DownloadState> = ProgressTracker.state
 
-    /** 앱을 열었을 때 남은 대기열이 있으면 이어서 받기 */
-    fun resumeIfNeeded() = viewModelScope.launch {
-        if (dao.countActive() > 0) DownloadService.start(app)
+    val updateStatus: StateFlow<UpdateStatus> = UpdateManager.status
+    val showUpdateDialog = MutableStateFlow(false)
+    /** 알림 등에서 열어야 할 화면 */
+    val pendingRoute = MutableStateFlow<String?>(null)
+    val currentVersion: String get() = UpdateManager.currentVersion
+
+    /** 앱을 열었을 때: 남은 대기열 이어서 받기 + 하루 한 번 업데이트 확인 */
+    fun onAppStart() {
+        viewModelScope.launch { if (dao.countActive() > 0) DownloadService.start(app) }
+        viewModelScope.launch { UpdateManager.checkIfDue(app) }
     }
+
+    fun checkUpdate() = viewModelScope.launch { UpdateManager.check(app, manual = true) }
+
+    fun downloadUpdate(release: io.github.arcadownloader.core.ReleaseInfo) =
+        viewModelScope.launch { UpdateManager.download(app, release) }
+
+    fun installUpdate(file: java.io.File) = UpdateManager.install(app, file)
 
     /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */
     fun addFromText(text: String, onResult: (String) -> Unit) = viewModelScope.launch {

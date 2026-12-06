@@ -19,6 +19,9 @@ import io.github.arcadownloader.ui.MainActivity
 object Notifications {
     const val CHANNEL_PROGRESS = "progress"
     const val CHANNEL_RESULT = "result"
+    const val CHANNEL_UPDATE = "update"
+    const val ID_UPDATE = 3
+    const val EXTRA_SHOW_UPDATE = "show_update"
     const val ID_PROGRESS = 1
     const val ID_ALL_DONE = 2
     private const val ID_RESULT_BASE = 1000
@@ -34,6 +37,11 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_RESULT, "다운로드 완료/실패", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "게시글 하나가 끝날 때마다 알림"
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_UPDATE, "앱 업데이트", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "새 버전이 나왔을 때 알림"
             }
         )
     }
@@ -139,6 +147,25 @@ object Notifications {
             b.setContentIntent(browser)
         }
         notify(context, ID_RESULT_BASE + postId.toInt(), b.build())
+    }
+
+    fun updateAvailable(context: Context, release: io.github.arcadownloader.core.ReleaseInfo) {
+        val intent = PendingIntent.getActivity(
+            context, 3,
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_SHOW_UPDATE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL_UPDATE)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("업데이트 있음: ${release.tag}")
+            .setContentText(release.notes.lineSequence().firstOrNull { it.startsWith("-") }?.removePrefix("-")?.trim() ?: "눌러서 변경 내용 보기")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(release.notes.ifBlank { "눌러서 업데이트" }))
+            .setAutoCancel(true)
+            .setContentIntent(intent)
+            .build()
+        notify(context, ID_UPDATE, n)
     }
 
     fun allDone(context: Context, count: Int) {
