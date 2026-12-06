@@ -153,12 +153,3 @@ class LegacyFileSaver(private val context: Context, private val rootFolder: Stri
         return uri ?: Uri.fromFile(file)
     }
 }
-
-/** 갤러리 앨범에 바로 저장하는 대상 */
-class GalleryTarget(private val saver: MediaSaver, private val album: String) : DownloadTarget {
-    override suspend fun exists(name: String): Boolean = saver.findComplete(album, name) != null
-
-    override suspend fun write(name: String, block: suspend (OutputStream) -> Unit) {
-        saver.write(album, name, block)
-    }
-}

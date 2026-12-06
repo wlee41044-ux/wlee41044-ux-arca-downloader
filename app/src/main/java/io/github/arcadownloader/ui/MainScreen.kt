@@ -66,10 +66,11 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
+fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Long) -> Unit) {
     val context = LocalContext.current
     val active by vm.active.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
+    val review by vm.review.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val toast: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
 
@@ -105,6 +106,13 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                     )
                 } else {
                     CurrentCard(running, progress, onDelete = { vm.remove(running) })
+                }
+            }
+
+            if (review.isNotEmpty()) {
+                item { SectionTitle("확인 대기 (${review.size}개)") }
+                items(review, key = { "r${it.id}" }) { post ->
+                    ReviewRow(post, onOpen = { onOpenReview(post.id) }, onDelete = { vm.remove(post) })
                 }
             }
 
@@ -273,6 +281,23 @@ private fun QueueRow(post: PostEntity, onDelete: () -> Unit) {
         IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "대기열에서 삭제") }
     }
     HorizontalDivider()
+}
+
+@Composable
+private fun ReviewRow(post: PostEntity, onOpen: () -> Unit, onDelete: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(post.title ?: post.url, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                val state = if (post.status == PostStatus.SAVING) "저장 중..." else "${post.downloaded}장 · 눌러서 확인하기"
+                Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                post.error?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 1)
+                }
+            }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "확인 대기에서 삭제") }
+        }
+    }
 }
 
 private val dateFormat = SimpleDateFormat("M/d HH:mm", Locale.KOREA)

@@ -6,7 +6,11 @@ import androidx.lifecycle.viewModelScope
 import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.UrlExtractor
 import io.github.arcadownloader.data.PostEntity
+import io.github.arcadownloader.data.PostStatus
+import io.github.arcadownloader.data.SaveMode
 import io.github.arcadownloader.data.Settings
+import io.github.arcadownloader.download.PendingFiles
+import io.github.arcadownloader.save.SaveWorker
 import io.github.arcadownloader.download.DownloadService
 import io.github.arcadownloader.download.DownloadState
 import io.github.arcadownloader.download.ProgressTracker
@@ -24,6 +28,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val active: StateFlow<List<PostEntity>> =
         dao.observeActive().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val review: StateFlow<List<PostEntity>> =
+        dao.observeReview().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val history: StateFlow<List<PostEntity>> =
         dao.observeHistory().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val settings: StateFlow<Settings> =
@@ -67,7 +73,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onResult(if (ok) "다시 받기: 빠진 것만 채워요" else "이미 대기열에 있어요")
     }
 
-    fun remove(post: PostEntity) = viewModelScope.launch { dao.delete(post.id) }
+    fun observePost(id: Long) = dao.observeById(id)
+
+    /** 삭제. 확인 대기 중이던 글이면 임시 파일도 지운다 */
+    fun remove(post: PostEntity) = viewModelScope.launch {
+        if (post.status == PostStatus.SAVING) {
+            androidx.work.WorkManager.getInstance(app).cancelUniqueWork("save-${post.id}")
+        }
+        dao.delete(post.id)
+        if (post.status != PostStatus.RUNNING) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PendingFiles.delete(app, post.id) }
+        }
+    }
+
+    /** 확인 화면에서 고른 사진 지우기 */
+    fun deletePendingFiles(postId: Long, names: Set<String>, onDone: () -> Unit) = viewModelScope.launch {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val dir = PendingFiles.dir(app, postId)
+            for (n in names) java.io.File(dir, n).takeIf { it.parentFile == dir }?.delete()
+        }
+        onDone()
+    }
+
+    /** 저장 시작 (WorkManager) */
+    fun save(postId: Long, mode: SaveMode) = viewModelScope.launch {
+        dao.setStatus(postId, PostStatus.SAVING)
+        SaveWorker.enqueue(app, postId, mode)
+    }
+
+    fun setAutoSave(value: Boolean) = viewModelScope.launch { app.settings.setAutoSave(value) }
+
+    fun setDefaultSaveMode(mode: SaveMode) = viewModelScope.launch { app.settings.setDefaultSaveMode(mode) }
 
     fun clearHistory() = viewModelScope.launch { dao.clearHistory() }
 

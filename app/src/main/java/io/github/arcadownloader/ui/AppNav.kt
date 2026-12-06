@@ -4,13 +4,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 
 object Routes {
     const val HOME = "home"
     const val SETTINGS = "settings"
+    const val REVIEW = "review/{postId}"
+    fun review(postId: Long) = "review/$postId"
 }
 
 @Composable
@@ -26,7 +30,17 @@ fun AppNav(vm: MainViewModel) {
 
     NavHost(navController = nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
-            MainScreen(vm, onOpenSettings = { nav.navigate(Routes.SETTINGS) })
+            MainScreen(
+                vm,
+                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                onOpenReview = { nav.navigate(Routes.review(it)) },
+            )
+        }
+        composable(
+            Routes.REVIEW,
+            arguments = listOf(navArgument("postId") { type = NavType.LongType }),
+        ) { entry ->
+            ReviewScreen(vm, entry.arguments?.getLong("postId") ?: -1, onBack = { nav.popBackStack() })
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(vm, onBack = { nav.popBackStack() })

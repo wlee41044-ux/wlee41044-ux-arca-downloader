@@ -23,6 +23,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.FilterChip
+import io.github.arcadownloader.data.SaveMode
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -85,6 +88,22 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = { vm.setRootFolder(folder) }, enabled = folder != settings.rootFolder) { Text("저장") }
+                }
+            }
+
+            SettingsSection("저장") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("확인 없이 바로 저장")
+                        Hint("켜면 다 받은 뒤 확인 화면 없이 기본 저장 방식으로 저장해요")
+                    }
+                    Switch(checked = settings.autoSave, onCheckedChange = { vm.setAutoSave(it) })
+                }
+                Text("기본 저장 방식")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (m in SaveMode.entries) {
+                        FilterChip(selected = settings.defaultSaveMode == m, onClick = { vm.setDefaultSaveMode(m) }, label = { Text(m.label) })
+                    }
                 }
             }
 

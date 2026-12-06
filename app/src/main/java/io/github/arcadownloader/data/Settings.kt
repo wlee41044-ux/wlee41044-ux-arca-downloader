@@ -1,6 +1,7 @@
 package io.github.arcadownloader.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -11,9 +12,17 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
+/** 저장 방식 (DataStore 에 name 으로 저장되므로 이름 바꾸지 말 것) */
+enum class SaveMode(val label: String) {
+    GALLERY("갤러리"),
+}
+
 data class Settings(
     val concurrency: Int = DEFAULT_CONCURRENCY,
     val rootFolder: String = DEFAULT_FOLDER,
+    /** 확인 없이 바로 저장 (기본 저장 방식으로) */
+    val autoSave: Boolean = false,
+    val defaultSaveMode: SaveMode = SaveMode.GALLERY,
 ) {
     companion object {
         const val DEFAULT_CONCURRENCY = 2
@@ -32,11 +41,15 @@ class SettingsRepository(private val context: Context) {
     private val keyLastUpdateCheck = longPreferencesKey("last_update_check")
     private val keyNotifiedUpdate = intPreferencesKey("notified_update_build")
     private val keyDeviceToken = stringPreferencesKey("device_token")
+    private val keyAutoSave = booleanPreferencesKey("auto_save")
+    private val keyDefaultSaveMode = stringPreferencesKey("default_save_mode")
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(
             concurrency = (p[keyConcurrency] ?: Settings.DEFAULT_CONCURRENCY).coerceIn(1, 4),
             rootFolder = FileNames.sanitize(p[keyFolder]) ?: Settings.DEFAULT_FOLDER,
+            autoSave = p[keyAutoSave] ?: false,
+            defaultSaveMode = SaveMode.entries.firstOrNull { it.name == p[keyDefaultSaveMode] } ?: SaveMode.GALLERY,
         )
     }
 
@@ -49,6 +62,14 @@ class SettingsRepository(private val context: Context) {
     suspend fun setRootFolder(value: String) {
         val clean = FileNames.sanitize(value) ?: Settings.DEFAULT_FOLDER
         context.dataStore.edit { it[keyFolder] = clean }
+    }
+
+    suspend fun setAutoSave(value: Boolean) {
+        context.dataStore.edit { it[keyAutoSave] = value }
+    }
+
+    suspend fun setDefaultSaveMode(mode: SaveMode) {
+        context.dataStore.edit { it[keyDefaultSaveMode] = mode.name }
     }
 
     suspend fun lastUpdateCheck(): Long = context.dataStore.data.first()[keyLastUpdateCheck] ?: 0L

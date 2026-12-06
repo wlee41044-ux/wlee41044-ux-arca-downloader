@@ -7,6 +7,10 @@ import androidx.room.PrimaryKey
 object PostStatus {
     const val QUEUED = "QUEUED"
     const val RUNNING = "RUNNING"
+    /** 다 받았고 확인 화면에서 확인/저장 대기 */
+    const val REVIEW = "REVIEW"
+    /** 저장(갤러리/ZIP/드라이브) 중 */
+    const val SAVING = "SAVING"
     const val DONE = "DONE"
     const val FAILED = "FAILED"
 }

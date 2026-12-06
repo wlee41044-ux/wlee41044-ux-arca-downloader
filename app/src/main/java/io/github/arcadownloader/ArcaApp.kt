@@ -9,7 +9,7 @@ import io.github.arcadownloader.download.DownloadService
 import io.github.arcadownloader.download.Http
 import io.github.arcadownloader.download.Notifications
 
-class ArcaApp : Application() {
+class ArcaApp : Application(), coil.ImageLoaderFactory {
     val database by lazy { AppDatabase.create(this) }
     val settings by lazy { SettingsRepository(this) }
     val http by lazy { Http.createClient() }
@@ -19,11 +19,26 @@ class ArcaApp : Application() {
         Notifications.createChannels(this)
     }
 
-    /** 대기열에 추가. 이미 대기 중인 같은 주소면 추가하지 않고 false. */
+    /** 썸네일/미리보기 이미지 로더 (gif 움직임, 영상 첫 프레임) */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .components {
+            if (android.os.Build.VERSION.SDK_INT >= 28) add(coil.decode.ImageDecoderDecoder.Factory())
+            else add(coil.decode.GifDecoder.Factory())
+            add(coil.decode.VideoFrameDecoder.Factory())
+        }
+        .crossfade(true)
+        .build()
+
+    /**
+     * 대기열에 추가. 이미 대기 중인 같은 주소면 추가하지 않고 false.
+     * 같은 글이 확인 대기 중이면 그 글을 다시 대기열로 돌려서 빠진 파일만 채운다.
+     */
     suspend fun enqueue(url: String): Boolean {
         val dao = database.postDao()
         if (dao.countActiveWithUrl(url) > 0) return false
-        dao.insert(PostEntity(url = url))
+        val review = dao.findReviewByUrl(url)
+        if (review != null) dao.setStatus(review.id, io.github.arcadownloader.data.PostStatus.QUEUED)
+        else dao.insert(PostEntity(url = url))
         DownloadService.start(this)
         return true
     }

@@ -21,6 +21,8 @@ object Notifications {
     const val CHANNEL_RESULT = "result"
     const val CHANNEL_UPDATE = "update"
     const val ID_UPDATE = 3
+    const val ID_SAVE_BASE = 20000
+    private const val ID_REVIEW_BASE = 10000
     const val EXTRA_SHOW_UPDATE = "show_update"
     const val ID_PROGRESS = 1
     const val ID_ALL_DONE = 2
@@ -148,6 +150,70 @@ object Notifications {
             b.setContentIntent(browser)
         }
         notify(context, ID_RESULT_BASE + postId.toInt(), b.build())
+    }
+
+    private fun routeIntent(context: Context, requestCode: Int, route: String): PendingIntent = PendingIntent.getActivity(
+        context, requestCode,
+        Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_ROUTE, route)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** "N장 다운 완료 — 확인하기" → 누르면 확인 화면 */
+    fun reviewReady(context: Context, postId: Long, title: String, downloaded: Int, total: Int) {
+        val text = if (downloaded < total) "${total - downloaded}장은 받지 못했어요 · $title" else title
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("${downloaded}장 다운 완료 — 확인하기")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(routeIntent(context, ID_REVIEW_BASE + postId.toInt(), "review/$postId"))
+            .build()
+        notify(context, ID_RESULT_BASE + postId.toInt(), n)
+    }
+
+    /** 저장(WorkManager) 진행 알림 */
+    fun saveProgress(context: Context, title: String, done: Int, total: Int, text: String?): Notification =
+        NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle(title)
+            .setContentText(text ?: "")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setProgress(total, done, total == 0)
+            .setContentIntent(openAppIntent(context))
+            .build()
+
+    fun saveDone(context: Context, postId: Long, mode: io.github.arcadownloader.data.SaveMode, title: String, saved: Int, openUri: Uri?) {
+        val content = openUri?.let { uri ->
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            PendingIntent.getActivity(context, postId.toInt(), view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        } ?: openAppIntent(context)
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("${mode.label} 저장 완료: ${saved}장 · $title")
+            .setContentText("눌러서 보기")
+            .setAutoCancel(true)
+            .setContentIntent(content)
+            .build()
+        notify(context, ID_RESULT_BASE + postId.toInt(), n)
+    }
+
+    fun saveFailed(context: Context, postId: Long, title: String, message: String) {
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("저장 실패: $title")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$message\n눌러서 다시 저장할 수 있어요."))
+            .setAutoCancel(true)
+            .setContentIntent(routeIntent(context, ID_REVIEW_BASE + postId.toInt(), "review/$postId"))
+            .build()
+        notify(context, ID_RESULT_BASE + postId.toInt(), n)
     }
 
     fun updateAvailable(context: Context, release: io.github.arcadownloader.core.ReleaseInfo) {

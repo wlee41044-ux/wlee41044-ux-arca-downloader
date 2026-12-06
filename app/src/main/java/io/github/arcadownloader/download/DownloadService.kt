@@ -1,10 +1,8 @@
 package io.github.arcadownloader.download
 
-import android.Manifest
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -15,6 +13,7 @@ import androidx.core.content.ContextCompat
 import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.data.PostEntity
 import io.github.arcadownloader.data.PostStatus
+import io.github.arcadownloader.save.SaveWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,30 +116,30 @@ class DownloadService : Service() {
         var total = 0
         val job = scope.launch {
             try {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !hasLegacyStoragePermission()) {
-                    throw IllegalStateException("저장소 권한이 필요합니다. 앱을 열어 권한을 허용한 뒤 다시 공유하세요.")
-                }
-                val saver = MediaSaver.create(this@DownloadService, settings.rootFolder)
-                var album = ""
                 val downloader = PostDownloader(app.http, app.settings.deviceToken())
+                val dir = PendingFiles.dir(this@DownloadService, post.id)
                 val result = downloader.download(
                     postUrl = post.url,
                     concurrency = settings.concurrency,
-                    targetFor = { t ->
-                        album = io.github.arcadownloader.core.FileNames.albumName(t)
-                        GalleryTarget(saver, album)
-                    },
+                    targetFor = { PendingTarget(dir) },
                     onMeta = { t, n ->
                         title = t; total = n
                         dao.updateMeta(post.id, t, n)
                     },
                     onCount = { n -> dao.updateDownloaded(post.id, n) },
                 )
-                val firstUri = result.names.firstOrNull()?.let { saver.findComplete(album, it) }
-                val status = if (result.downloaded > 0) PostStatus.DONE else PostStatus.FAILED
+                if (result.downloaded == 0) {
+                    throw java.io.IOException("파일을 하나도 받지 못했어요 (잠시 뒤 다시 공유해 보세요)")
+                }
                 val error = if (result.downloaded < result.total) "${result.total - result.downloaded}장 실패" else null
-                dao.finish(post.id, status, result.downloaded, result.total, error, firstUri?.toString())
-                Notifications.postDone(this@DownloadService, post.id, result.title, result.downloaded, result.total, firstUri)
+                dao.markReview(post.id, result.downloaded, result.total, error)
+                if (settings.autoSave) {
+                    // 확인 없이 바로 저장
+                    dao.setStatus(post.id, PostStatus.SAVING, error)
+                    SaveWorker.enqueue(this@DownloadService, post.id, settings.defaultSaveMode)
+                } else {
+                    Notifications.reviewReady(this@DownloadService, post.id, result.title, result.downloaded, result.total)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -164,11 +163,11 @@ class DownloadService : Service() {
         }
         job.join()
         watcher.cancel()
+        // 삭제됐거나 실패한 글의 임시 파일은 지운다
+        val after = dao.get(post.id)
+        if (after == null || after.status == PostStatus.FAILED) PendingFiles.delete(this, post.id)
         queueWatcher.cancel()
     }
-
-    private fun hasLegacyStoragePermission() =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     private var lastNotified = 0L
     private fun refreshNotification() {

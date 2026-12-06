@@ -17,6 +17,22 @@ interface PostDao {
     @Query("SELECT * FROM posts WHERE status IN ('DONE','FAILED') ORDER BY finishedAt DESC LIMIT 100")
     fun observeHistory(): Flow<List<PostEntity>>
 
+    /** 확인 대기 + 저장 중 */
+    @Query("SELECT * FROM posts WHERE status IN ('REVIEW','SAVING') ORDER BY id")
+    fun observeReview(): Flow<List<PostEntity>>
+
+    @Query("SELECT * FROM posts WHERE id = :id")
+    suspend fun get(id: Long): PostEntity?
+
+    @Query("SELECT * FROM posts WHERE status = 'REVIEW' AND url = :url ORDER BY id DESC LIMIT 1")
+    suspend fun findReviewByUrl(url: String): PostEntity?
+
+    @Query("UPDATE posts SET status = :status, error = :error WHERE id = :id")
+    suspend fun setStatus(id: Long, status: String, error: String? = null)
+
+    @Query("UPDATE posts SET status = 'REVIEW', downloaded = :downloaded, total = :total, error = :error WHERE id = :id")
+    suspend fun markReview(id: Long, downloaded: Int, total: Int, error: String?)
+
     @Query("SELECT * FROM posts WHERE id = :id")
     fun observeById(id: Long): Flow<PostEntity?>
 
