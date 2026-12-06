@@ -1,0 +1,60 @@
+package io.github.arcadownloader.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.arcadownloader.ArcaApp
+import io.github.arcadownloader.core.UrlExtractor
+import io.github.arcadownloader.data.PostEntity
+import io.github.arcadownloader.data.Settings
+import io.github.arcadownloader.download.DownloadService
+import io.github.arcadownloader.download.DownloadState
+import io.github.arcadownloader.download.ProgressTracker
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as ArcaApp
+    private val dao = app.database.postDao()
+
+    val active: StateFlow<List<PostEntity>> =
+        dao.observeActive().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val history: StateFlow<List<PostEntity>> =
+        dao.observeHistory().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val settings: StateFlow<Settings> =
+        app.settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
+    val progress: StateFlow<DownloadState> = ProgressTracker.state
+
+    /** 앱을 열었을 때 남은 대기열이 있으면 이어서 받기 */
+    fun resumeIfNeeded() = viewModelScope.launch {
+        if (dao.countActive() > 0) DownloadService.start(app)
+    }
+
+    /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */
+    fun addFromText(text: String, onResult: (String) -> Unit) = viewModelScope.launch {
+        val urls = UrlExtractor.extractArcaUrls(text)
+        if (urls.isEmpty()) {
+            onResult("아카라이브 게시글 링크를 찾지 못했어요")
+            return@launch
+        }
+        var added = 0
+        for (u in urls) if (app.enqueue(u)) added++
+        val waiting = dao.countActive()
+        onResult(if (added > 0) "대기열에 추가됨, ${waiting}개 대기" else "이미 대기열에 있어요")
+    }
+
+    fun redownload(post: PostEntity, onResult: (String) -> Unit) = viewModelScope.launch {
+        val ok = app.enqueue(post.url)
+        onResult(if (ok) "다시 받기: 빠진 것만 채워요" else "이미 대기열에 있어요")
+    }
+
+    fun remove(post: PostEntity) = viewModelScope.launch { dao.delete(post.id) }
+
+    fun clearHistory() = viewModelScope.launch { dao.clearHistory() }
+
+    fun setConcurrency(n: Int) = viewModelScope.launch { app.settings.setConcurrency(n) }
+
+    fun setRootFolder(name: String) = viewModelScope.launch { app.settings.setRootFolder(name) }
+}

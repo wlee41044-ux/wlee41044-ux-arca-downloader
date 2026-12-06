@@ -1,0 +1,154 @@
+package io.github.arcadownloader.download
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import io.github.arcadownloader.R
+import io.github.arcadownloader.ui.MainActivity
+
+object Notifications {
+    const val CHANNEL_PROGRESS = "progress"
+    const val CHANNEL_RESULT = "result"
+    const val ID_PROGRESS = 1
+    const val ID_ALL_DONE = 2
+    private const val ID_RESULT_BASE = 1000
+
+    fun createChannels(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_PROGRESS, "다운로드 진행", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "받는 중인 게시글과 파일 진행 상황"
+                setShowBadge(false)
+            }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_RESULT, "다운로드 완료/실패", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "게시글 하나가 끝날 때마다 알림"
+            }
+        )
+    }
+
+    fun canNotify(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun notify(context: Context, id: Int, n: Notification) {
+        if (!canNotify(context)) return
+        try {
+            NotificationManagerCompat.from(context).notify(id, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** 진행 알림 (포그라운드 서비스용) */
+    fun progress(context: Context, s: DownloadState): Notification {
+        val queueText = if (s.queued > 0) " · 대기 ${s.queued}개" else ""
+        val title = when (s.phase) {
+            Phase.COOLDOWN ->
+                if (s.rateLimited) "차단돼서 쉬는 중... ${s.cooldownSeconds}초 (${s.nextRound}회차)"
+                else "잠시 쉬는 중... ${s.cooldownSeconds}초 (${s.nextRound}회차)"
+            Phase.ANALYZING -> "게시글 분석 중...$queueText"
+            Phase.DOWNLOADING -> "다운로드 중 ${s.done}/${s.total}장$queueText"
+            Phase.IDLE -> "다운로드 준비 중..."
+        }
+        val text = s.title ?: s.url ?: ""
+        val b = NotificationCompat.Builder(context, CHANNEL_PROGRESS)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(openAppIntent(context))
+        when {
+            s.total > 0 -> b.setProgress(s.total, s.done, false)
+            s.phase != Phase.COOLDOWN -> b.setProgress(0, 0, true)
+        }
+        if (s.files.isNotEmpty() || s.phase == Phase.COOLDOWN) {
+            val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+            if (s.phase == Phase.COOLDOWN && s.total > 0) style.addLine("받은 것 ${s.done}/${s.total}장$queueText")
+            for (f in s.files) {
+                val pct = f.percent?.let { "$it%" } ?: "${f.bytes / 1024}KB"
+                style.addLine("${f.name}  $pct  ${formatSpeed(f.bytesPerSec)}")
+            }
+            style.setSummaryText(text)
+            b.setStyle(style)
+        }
+        return b.build()
+    }
+
+    /** 게시글 하나 완료: 누르면 갤러리에서 앨범(첫 사진) 열기 */
+    fun postDone(context: Context, postId: Long, title: String, downloaded: Int, total: Int, albumUri: Uri?) {
+        val content = albumUri?.let { uri ->
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            PendingIntent.getActivity(
+                context, postId.toInt(), view,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        } ?: openAppIntent(context)
+        val head = if (downloaded == total) "완료" else "일부 완료"
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("$head: $downloaded/${total}장 · $title")
+            .setContentText(
+                if (downloaded == total) "눌러서 갤러리에서 보기"
+                else "${total - downloaded}장 실패 · 다시 공유하면 빠진 것만 받아요"
+            )
+            .setAutoCancel(true)
+            .setContentIntent(content)
+            .build()
+        notify(context, ID_RESULT_BASE + postId.toInt(), n)
+    }
+
+    fun postFailed(context: Context, postId: Long, url: String, title: String?, message: String, offerBrowser: Boolean) {
+        val b = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("실패: ${title ?: url}")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context))
+        if (offerBrowser) {
+            val browser = PendingIntent.getActivity(
+                context, postId.toInt(),
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            b.addAction(0, "브라우저로 열기", browser)
+            b.setContentIntent(browser)
+        }
+        notify(context, ID_RESULT_BASE + postId.toInt(), b.build())
+    }
+
+    fun allDone(context: Context, count: Int) {
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("대기열 전부 완료")
+            .setContentText("게시글 ${count}개 처리함")
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context))
+            .build()
+        notify(context, ID_ALL_DONE, n)
+    }
+}

@@ -1,0 +1,67 @@
+package io.github.arcadownloader.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface PostDao {
+    @Insert
+    suspend fun insert(post: PostEntity): Long
+
+    /** 진행 중 + 대기 중 (진행 중인 것이 맨 앞) */
+    @Query("SELECT * FROM posts WHERE status IN ('QUEUED','RUNNING') ORDER BY CASE status WHEN 'RUNNING' THEN 0 ELSE 1 END, id")
+    fun observeActive(): Flow<List<PostEntity>>
+
+    @Query("SELECT * FROM posts WHERE status IN ('DONE','FAILED') ORDER BY finishedAt DESC LIMIT 100")
+    fun observeHistory(): Flow<List<PostEntity>>
+
+    @Query("SELECT * FROM posts WHERE id = :id")
+    fun observeById(id: Long): Flow<PostEntity?>
+
+    @Query("SELECT * FROM posts WHERE status = 'QUEUED' ORDER BY id LIMIT 1")
+    suspend fun nextQueued(): PostEntity?
+
+    @Query("SELECT COUNT(*) FROM posts WHERE status IN ('QUEUED','RUNNING')")
+    suspend fun countActive(): Int
+
+    @Query("SELECT COUNT(*) FROM posts WHERE status = 'QUEUED'")
+    fun observeQueuedCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM posts WHERE status IN ('QUEUED','RUNNING') AND url = :url")
+    suspend fun countActiveWithUrl(url: String): Int
+
+    /** 앱이 강제 종료됐다면 RUNNING 으로 남은 것을 다시 대기로 */
+    @Query("UPDATE posts SET status = 'QUEUED' WHERE status = 'RUNNING'")
+    suspend fun resetRunning()
+
+    @Query("UPDATE posts SET status = 'RUNNING' WHERE id = :id")
+    suspend fun markRunning(id: Long)
+
+    @Query("UPDATE posts SET title = :title, total = :total WHERE id = :id")
+    suspend fun updateMeta(id: Long, title: String?, total: Int)
+
+    @Query("UPDATE posts SET downloaded = :downloaded WHERE id = :id")
+    suspend fun updateDownloaded(id: Long, downloaded: Int)
+
+    @Query(
+        "UPDATE posts SET status = :status, downloaded = :downloaded, total = :total, error = :error, " +
+            "albumUri = :albumUri, finishedAt = :finishedAt WHERE id = :id"
+    )
+    suspend fun finish(
+        id: Long,
+        status: String,
+        downloaded: Int,
+        total: Int,
+        error: String?,
+        albumUri: String?,
+        finishedAt: Long = System.currentTimeMillis(),
+    )
+
+    @Query("DELETE FROM posts WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM posts WHERE status IN ('DONE','FAILED')")
+    suspend fun clearHistory()
+}

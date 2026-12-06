@@ -1,0 +1,211 @@
+package io.github.arcadownloader.download
+
+import android.Manifest
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import io.github.arcadownloader.ArcaApp
+import io.github.arcadownloader.data.PostEntity
+import io.github.arcadownloader.data.PostStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 대기열을 하나씩 처리하는 포그라운드 서비스 (type=dataSync).
+ * 대기열은 Room 에 있으므로 앱이 꺼져도 남아 있고, 앱을 다시 열거나 새로 공유하면 이어서 받는다.
+ */
+class DownloadService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var worker: Job? = null
+    private var restartRequested = false // 메인 스레드에서만 접근
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private val app get() = application as ArcaApp
+    private val dao get() = app.database.postDao()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!goForeground()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (worker?.isActive == true) {
+            restartRequested = true
+        } else {
+            worker = scope.launch { runQueue() }
+        }
+        return START_STICKY
+    }
+
+    private fun goForeground(): Boolean = try {
+        val n = Notifications.progress(this, ProgressTracker.state.value)
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+        ServiceCompat.startForeground(this, Notifications.ID_PROGRESS, n, type)
+        true
+    } catch (e: Exception) {
+        // Android 12+ 에서 백그라운드 시작이 막힌 경우 등: 앱을 열면 다시 시작된다
+        Log.w(TAG, "startForeground 실패", e)
+        false
+    }
+
+    private suspend fun runQueue() {
+        acquireWakeLock()
+        dao.resetRunning()
+        ProgressTracker.reset()
+        val ticker = scope.launch {
+            while (isActive) {
+                ProgressTracker.tick(1000)
+                refreshNotification()
+                delay(1000)
+            }
+        }
+        var processed = 0
+        try {
+            while (true) {
+                while (true) {
+                    val post = dao.nextQueued() ?: break
+                    processPost(post)
+                    processed++
+                }
+                // 마지막 확인과 종료를 메인 스레드에서 해서, 그 사이에 새로 공유된 글을 놓치지 않게 한다
+                val again = withContext(Dispatchers.Main) {
+                    if (restartRequested) {
+                        restartRequested = false
+                        true
+                    } else false
+                }
+                if (!again) break
+            }
+        } finally {
+            ticker.cancel()
+            ProgressTracker.reset()
+            withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) {
+                if (processed > 0) Notifications.allDone(this@DownloadService, processed)
+                ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                releaseWakeLock()
+                stopSelf()
+            }
+        }
+    }
+
+    private suspend fun processPost(post: PostEntity) {
+        dao.markRunning(post.id)
+        val settings = app.settings.current()
+        val waiting = (dao.countActive() - 1).coerceAtLeast(0)
+        ProgressTracker.update {
+            it.copy(postId = post.id, url = post.url, title = post.title, done = 0, total = 0, queued = waiting)
+        }
+        var title: String? = post.title
+        var total = 0
+        val job = scope.launch {
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !hasLegacyStoragePermission()) {
+                    throw IllegalStateException("저장소 권한이 필요합니다. 앱을 열어 권한을 허용한 뒤 다시 공유하세요.")
+                }
+                val downloader = PostDownloader(app.http, MediaSaver.create(this@DownloadService, settings.rootFolder))
+                val result = downloader.download(
+                    postUrl = post.url,
+                    concurrency = settings.concurrency,
+                    onMeta = { t, n ->
+                        title = t; total = n
+                        dao.updateMeta(post.id, t, n)
+                    },
+                    onCount = { n -> dao.updateDownloaded(post.id, n) },
+                )
+                val status = if (result.downloaded > 0) PostStatus.DONE else PostStatus.FAILED
+                val error = if (result.downloaded < result.total) "${result.total - result.downloaded}장 실패" else null
+                dao.finish(post.id, status, result.downloaded, result.total, error, result.firstUri?.toString())
+                Notifications.postDone(this@DownloadService, post.id, result.title, result.downloaded, result.total, result.firstUri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "게시글 실패: ${post.url}", e)
+                val message = e.message ?: e.javaClass.simpleName
+                dao.finish(post.id, PostStatus.FAILED, 0, total, message, null)
+                Notifications.postFailed(
+                    this@DownloadService, post.id, post.url, title, message,
+                    offerBrowser = e is CloudflareBlockedException,
+                )
+            }
+        }
+        // 화면에서 진행 중인 글을 삭제하면 다운로드를 멈춘다
+        val watcher = scope.launch {
+            dao.observeById(post.id).first { it == null }
+            job.cancel()
+        }
+        // 대기 개수 갱신
+        val queueWatcher = scope.launch {
+            dao.observeQueuedCount().collect { q -> ProgressTracker.update { it.copy(queued = q) } }
+        }
+        job.join()
+        watcher.cancel()
+        queueWatcher.cancel()
+    }
+
+    private fun hasLegacyStoragePermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    private var lastNotified = 0L
+    private fun refreshNotification() {
+        if (!Notifications.canNotify(this)) return
+        val now = System.currentTimeMillis()
+        if (now - lastNotified < 900) return
+        lastNotified = now
+        try {
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            nm.notify(Notifications.ID_PROGRESS, Notifications.progress(this, ProgressTracker.state.value))
+        } catch (_: SecurityException) {
+        }
+    }
+
+    @Suppress("WakelockTimeout")
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val pm = getSystemService(PowerManager::class.java)
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ArcaDownloader:download").apply {
+            setReferenceCounted(false)
+            acquire(6 * 60 * 60 * 1000L)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "DownloadService"
+
+        fun start(context: Context) {
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java))
+            } catch (e: Exception) {
+                Log.w(TAG, "서비스 시작 실패 (앱을 열면 다시 시작됨)", e)
+            }
+        }
+    }
+}
