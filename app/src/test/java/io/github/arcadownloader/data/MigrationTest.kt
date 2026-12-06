@@ -54,7 +54,6 @@ class MigrationTest {
     @Test
     fun allMigrationsValidateAgainstExportedSchemas() {
         helper.createDatabase(dbName + "2", 1).close()
-        val latest = AppDatabase::class.java.getAnnotation(androidx.room.Database::class.java)!!.version
-        helper.runMigrationsAndValidate(dbName + "2", latest, true, *Migrations.ALL).close()
+        helper.runMigrationsAndValidate(dbName + "2", AppDatabase.VERSION, true, *Migrations.ALL).close()
     }
 }

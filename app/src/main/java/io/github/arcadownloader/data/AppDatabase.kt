@@ -15,12 +15,13 @@ import androidx.room.migration.Migration
  *
  * fallbackToDestructiveMigration 은 절대 쓰지 않는다 (마이그레이션이 없으면 앱이 바로 죽어서 개발 중에 알 수 있음).
  */
-@Database(entities = [PostEntity::class], version = 1, exportSchema = true)
+@Database(entities = [PostEntity::class], version = AppDatabase.VERSION, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun postDao(): PostDao
 
     companion object {
         const val NAME = "arca-downloader.db"
+        const val VERSION = 1
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
