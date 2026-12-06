@@ -70,7 +70,8 @@
 ### 구조
 ```
 core/  순수 Kotlin (안드로이드 의존 없음) — 단위 테스트
-  ArcaParser          제목/이미지 파싱 (셀렉터 여러 개 순서대로 시도, type=orig, 중복 제거, 아카콘 제외)
+  ArcaApi             게시글 분석 (gallery-dl 의 arcalive 추출기 방식: 앱 API + content HTML)
+  ArcaParser          예비용 HTML 파싱 (API 실패 시, 셀렉터 여러 개 순서대로 시도)
   CloudflareDetector  확인 페이지 감지
   FileNames           폴더 이름 정리(금지문자 → _, 80자), 001.jpg 파일 이름
   RoundRunner         회차 재시도 (429 → 회차 끝나고 20초 쉬고 실패분만, 최대 10회차)

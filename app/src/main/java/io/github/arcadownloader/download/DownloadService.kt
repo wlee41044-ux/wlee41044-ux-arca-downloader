@@ -120,20 +120,27 @@ class DownloadService : Service() {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !hasLegacyStoragePermission()) {
                     throw IllegalStateException("저장소 권한이 필요합니다. 앱을 열어 권한을 허용한 뒤 다시 공유하세요.")
                 }
-                val downloader = PostDownloader(app.http, MediaSaver.create(this@DownloadService, settings.rootFolder))
+                val saver = MediaSaver.create(this@DownloadService, settings.rootFolder)
+                var album = ""
+                val downloader = PostDownloader(app.http, app.settings.deviceToken())
                 val result = downloader.download(
                     postUrl = post.url,
                     concurrency = settings.concurrency,
+                    targetFor = { t ->
+                        album = io.github.arcadownloader.core.FileNames.albumName(t)
+                        GalleryTarget(saver, album)
+                    },
                     onMeta = { t, n ->
                         title = t; total = n
                         dao.updateMeta(post.id, t, n)
                     },
                     onCount = { n -> dao.updateDownloaded(post.id, n) },
                 )
+                val firstUri = result.names.firstOrNull()?.let { saver.findComplete(album, it) }
                 val status = if (result.downloaded > 0) PostStatus.DONE else PostStatus.FAILED
                 val error = if (result.downloaded < result.total) "${result.total - result.downloaded}장 실패" else null
-                dao.finish(post.id, status, result.downloaded, result.total, error, result.firstUri?.toString())
-                Notifications.postDone(this@DownloadService, post.id, result.title, result.downloaded, result.total, result.firstUri)
+                dao.finish(post.id, status, result.downloaded, result.total, error, firstUri?.toString())
+                Notifications.postDone(this@DownloadService, post.id, result.title, result.downloaded, result.total, firstUri)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

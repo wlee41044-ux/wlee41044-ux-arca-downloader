@@ -72,6 +72,7 @@ object Notifications {
                 if (s.rateLimited) "차단돼서 쉬는 중... ${s.cooldownSeconds}초 (${s.nextRound}회차)"
                 else "잠시 쉬는 중... ${s.cooldownSeconds}초 (${s.nextRound}회차)"
             Phase.ANALYZING -> "게시글 분석 중...$queueText"
+            Phase.API_BLOCKED -> "게시글 여는 중 차단됨, ${s.cooldownSeconds}초 후 재시도"
             Phase.DOWNLOADING -> "다운로드 중 ${s.done}/${s.total}장$queueText"
             Phase.IDLE -> "다운로드 준비 중..."
         }

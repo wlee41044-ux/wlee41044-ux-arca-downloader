@@ -236,6 +236,7 @@ private fun CurrentCard(post: PostEntity, s: DownloadState, onDelete: () -> Unit
             val status = when {
                 !live -> "준비 중..."
                 s.phase == Phase.ANALYZING -> "게시글 분석 중..."
+                s.phase == Phase.API_BLOCKED -> "게시글 여는 중 차단됨, ${s.cooldownSeconds}초 후 재시도"
                 s.phase == Phase.COOLDOWN && s.rateLimited -> "차단돼서 쉬는 중... ${s.cooldownSeconds}초 (${s.nextRound}회차)"
                 s.phase == Phase.COOLDOWN -> "잠시 쉬는 중... ${s.cooldownSeconds}초 (${s.nextRound}회차)"
                 else -> "다운로드 중 $done/${total}장"

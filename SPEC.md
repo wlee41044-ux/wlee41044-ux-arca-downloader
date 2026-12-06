@@ -212,6 +212,8 @@
 - 릴리스 APK 파일 이름: `arca-downloader-<버전>-b<versionCode>.apk`. 앱은 `-b<번호>`를 자기 versionCode와 비교해 새 버전을 판단.
 - 태그 push 외에 GitHub 웹에서 릴리스를 발행해도 APK가 첨부됨 (`release: published` 트리거).
 - DB 스키마 JSON(`app/schemas/`)은 커밋해야 하며, CI가 확인함. 마이그레이션은 Robolectric 테스트로 검증.
-- 아카라이브 이모티콘(아카콘)은 받지 않음.
+- 아카라이브 이모티콘(아카콘)은 받지 않음. API 방식에서도 사이트 자체 이미지(`https://arca.live/static/…`)는 제외.
+- API 실패 판단: HTTP 200이 아니거나 JSON에 content가 없거나 네트워크 오류, 429를 5번 재시도해도 막히면 → HTML 예비 파싱으로 전환.
+- data-orig 대체 주소/ gif 확인 후 mp4 등 주소 후보는 404 같은 오류면 다음 후보로, 429는 회차 재시도로 넘김.
 - 완료 알림을 누르면 앨범의 첫 사진을 갤러리로 엶 (안드로이드에 앨범 폴더를 바로 여는 표준 방법이 없음).
 - X-Device-Token: 무작위 32바이트를 16진수로 쓴 64자. DataStore 키 `device_token`에 저장.

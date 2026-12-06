@@ -1,12 +1,14 @@
 package io.github.arcadownloader.download
 
-import android.net.Uri
+import android.util.Log
+import io.github.arcadownloader.core.ArcaApi
 import io.github.arcadownloader.core.ArcaParser
 import io.github.arcadownloader.core.CloudflareDetector
 import io.github.arcadownloader.core.FileNames
+import io.github.arcadownloader.core.MediaCandidate
 import io.github.arcadownloader.core.Outcome
-import io.github.arcadownloader.core.ParsedPost
 import io.github.arcadownloader.core.RoundRunner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -15,6 +17,7 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
@@ -22,37 +25,63 @@ class CloudflareBlockedException : Exception("Cloudflare 확인 페이지가 떴
 class NoImagesException : Exception("이미지를 찾지 못함 (사이트 구조 변경 가능성)")
 class PageRateLimitedException : Exception("요청이 너무 많아 게시글을 열 수 없음 (잠시 뒤 다시 시도하세요)")
 
+/** 받은 파일을 쓰는 곳 (게시글 하나 단위) */
+interface DownloadTarget {
+    /** 같은 이름의 완성된 파일이 이미 있나 */
+    suspend fun exists(name: String): Boolean
+
+    /** 파일 쓰기. 실패/취소되면 쓰다 만 파일은 지운다 */
+    suspend fun write(name: String, block: suspend (OutputStream) -> Unit)
+}
+
+/** 게시글 분석 결과 */
+data class PostInfo(
+    val title: String?,
+    val channel: String?,
+    val files: List<MediaCandidate>,
+    /** 이미지 요청 Referer */
+    val referer: String,
+    /** 앱 API 로 가져왔나 (false 면 HTML 예비 파싱) */
+    val fromApi: Boolean,
+)
+
 data class PostResult(
     val title: String,
     val downloaded: Int,
     val total: Int,
-    val firstUri: Uri?,
+    /** 받은(또는 이미 있던) 파일 이름들, 게시글 순서 */
+    val names: List<String>,
 )
 
-private data class Item(val index: Int, val url: String, val name: String)
+private data class Item(val index: Int, val candidate: MediaCandidate, val total: Int) {
+    /** 나올 수 있는 파일 이름들 (주소마다 확장자가 다를 수 있음) */
+    val possibleNames: List<String> = candidate.allUrls.map { FileNames.fileName(index, total, it) }.distinct()
+}
 
 class PostDownloader(
     private val client: OkHttpClient,
-    private val saver: MediaSaver,
+    private val deviceToken: String,
     private val runner: RoundRunner = RoundRunner(maxRounds = 10, pauseMillis = 20_000),
 ) {
     suspend fun download(
         postUrl: String,
         concurrency: Int,
+        targetFor: suspend (title: String?) -> DownloadTarget,
         onMeta: suspend (title: String, total: Int) -> Unit,
         onCount: suspend (downloaded: Int) -> Unit,
     ): PostResult {
         ProgressTracker.update { it.copy(phase = Phase.ANALYZING, title = null, done = 0, total = 0, files = emptyList()) }
         val post = fetchPost(postUrl)
-        if (post.images.isEmpty()) throw NoImagesException()
+        if (post.files.isEmpty()) throw NoImagesException()
 
-        val album = FileNames.albumName(post.title)
-        val title = post.title ?: album
-        val total = post.images.size
-        val items = post.images.mapIndexed { i, url -> Item(i + 1, url, FileNames.fileName(i + 1, total, url)) }
+        val target = targetFor(post.title)
+        val title = post.title ?: FileNames.albumName(null)
+        val total = post.files.size
+        val items = post.files.mapIndexed { i, c -> Item(i + 1, c, total) }
         onMeta(title, total)
 
         val done = AtomicInteger(0)
+        val savedNames = java.util.concurrent.ConcurrentHashMap<Int, String>()
         ProgressTracker.update { it.copy(phase = Phase.DOWNLOADING, title = title, total = total, done = 0) }
 
         val result = runner.run(
@@ -67,8 +96,13 @@ class PostDownloader(
                 }
             },
         ) { item ->
-            val outcome = if (saver.findComplete(album, item.name) != null) Outcome.Success
-            else downloadOne(item, album, postUrl)
+            val existing = item.possibleNames.firstOrNull { target.exists(it) }
+            val outcome = if (existing != null) {
+                savedNames[item.index] = existing
+                Outcome.Success
+            } else {
+                downloadOne(item, target, post.referer) { savedNames[item.index] = it }
+            }
             if (outcome == Outcome.Success) {
                 val n = done.incrementAndGet()
                 ProgressTracker.update { it.copy(done = n) }
@@ -77,12 +111,62 @@ class PostDownloader(
             outcome
         }
 
-        val firstUri = result.succeeded.firstOrNull()?.let { saver.findComplete(album, it.name) }
-        return PostResult(title, result.succeeded.size, total, firstUri)
+        val names = result.succeeded.mapNotNull { savedNames[it.index] }
+        return PostResult(title, result.succeeded.size, total, names)
     }
 
-    /** 게시글 HTML 받아서 분석. 게시글 자체가 429 면 20초씩 쉬며 3번까지만 다시 시도. */
-    private suspend fun fetchPost(url: String): ParsedPost {
+    // ---------------- 게시글 분석 ----------------
+
+    /** 앱 API(gallery-dl 방식) 먼저, 실패하면 HTML 파싱(예비) */
+    private suspend fun fetchPost(url: String): PostInfo {
+        val ref = ArcaApi.parsePostUrl(url)
+        if (ref != null) {
+            try {
+                return fetchFromApi(ref.channel, ref.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "API 실패, HTML 로 다시 시도: ${e.message}")
+            }
+        }
+        ProgressTracker.update { it.copy(phase = Phase.ANALYZING, cooldownSeconds = 0) }
+        return fetchFromHtml(url, ref?.let { ArcaApi.referer(it.channel, it.id) } ?: url)
+    }
+
+    /** API 가 429 를 주면 30 → 60 → 120초 간격으로 최대 5번 재시도 */
+    private suspend fun fetchFromApi(channel: String, id: String): PostInfo {
+        val delays = ArcaApi.API_RETRY_DELAYS
+        for (attempt in 0..delays.size) {
+            val (code, body) = withContext(Dispatchers.IO) {
+                client.newCall(Http.apiRequest(ArcaApi.articleApiUrl(id), deviceToken)).await().use { r ->
+                    r.code to r.body?.string().orEmpty()
+                }
+            }
+            if (code == 429) {
+                if (attempt == delays.size) throw PageRateLimitedException()
+                for (s in delays[attempt] downTo 1) {
+                    ProgressTracker.update { it.copy(phase = Phase.API_BLOCKED, cooldownSeconds = s, nextRound = attempt + 2) }
+                    delay(1000)
+                }
+                ProgressTracker.update { it.copy(phase = Phase.ANALYZING, cooldownSeconds = 0) }
+                continue
+            }
+            if (code != 200) throw IOException("API 실패 (HTTP $code) ${ArcaApi.errorMessage(body).orEmpty()}")
+            val article = ArcaApi.parseArticle(body)
+            val board = article.boardSlug ?: channel
+            return PostInfo(
+                title = article.title,
+                channel = board,
+                files = ArcaApi.extractFiles(article.content),
+                referer = ArcaApi.referer(board, id),
+                fromApi = true,
+            )
+        }
+        throw PageRateLimitedException()
+    }
+
+    /** 예비용: 게시글 HTML 받아서 분석. 429 면 20초씩 쉬며 3번까지만 */
+    private suspend fun fetchFromHtml(url: String, referer: String): PostInfo {
         repeat(3) { attempt ->
             val (code, cfHeader, body) = withContext(Dispatchers.IO) {
                 client.newCall(Http.pageRequest(url)).await().use { r ->
@@ -93,7 +177,7 @@ class PostDownloader(
             if (code == 429) {
                 if (attempt == 2) throw PageRateLimitedException()
                 for (s in 20 downTo 1) {
-                    ProgressTracker.update { it.copy(phase = Phase.COOLDOWN, cooldownSeconds = s, nextRound = attempt + 2, rateLimited = true) }
+                    ProgressTracker.update { it.copy(phase = Phase.API_BLOCKED, cooldownSeconds = s, nextRound = attempt + 2) }
                     delay(1000)
                 }
                 ProgressTracker.update { it.copy(phase = Phase.ANALYZING) }
@@ -101,42 +185,81 @@ class PostDownloader(
             }
             if (code == 404) throw IOException("게시글이 없거나 삭제됨 (404)")
             if (code !in 200..299) throw IOException("게시글을 열 수 없음 (HTTP $code)")
-            return ArcaParser.parse(body, url)
+            val parsed = ArcaParser.parse(body, url)
+            return PostInfo(
+                title = parsed.title,
+                channel = ArcaApi.parsePostUrl(url)?.channel,
+                files = parsed.images.map { MediaCandidate(it) },
+                referer = referer,
+                fromApi = false,
+            )
         }
         throw PageRateLimitedException()
     }
 
-    private suspend fun downloadOne(item: Item, album: String, referer: String): Outcome {
-        val response = try {
-            client.newCall(Http.mediaRequest(item.url, referer)).await()
-        } catch (e: IOException) {
-            return Outcome.Retry(rateLimited = false, reason = e.message)
+    // ---------------- 파일 받기 ----------------
+
+    private suspend fun gifExists(url: String, referer: String): Boolean = try {
+        withContext(Dispatchers.IO) {
+            client.newCall(Http.mediaRequest(url, referer, method = "HEAD")).await().use { it.code < 400 }
         }
-        return response.use { r ->
-            when {
-                r.code == 429 -> Outcome.Retry(
-                    rateLimited = true,
-                    retryAfterSeconds = r.header("Retry-After")?.trim()?.toLongOrNull(),
-                )
-                r.code == 404 || r.code == 410 -> Outcome.Fail("HTTP ${r.code}")
-                r.code >= 500 || r.code == 408 -> Outcome.Retry(rateLimited = false, reason = "HTTP ${r.code}")
-                !r.isSuccessful -> Outcome.Fail("HTTP ${r.code}")
-                else -> try {
-                    save(r, item, album)
-                    Outcome.Success
-                } catch (e: IOException) {
-                    Outcome.Retry(rateLimited = false, reason = e.message)
+    } catch (e: IOException) {
+        false
+    }
+
+    /**
+     * 주소 후보를 순서대로 시도. 429 는 회차 재시도로 넘기고, 404 등은 다음 후보로.
+     * 성공하면 저장한 파일 이름을 [onSaved] 로 알려준다.
+     */
+    private suspend fun downloadOne(item: Item, target: DownloadTarget, referer: String, onSaved: (String) -> Unit): Outcome {
+        val gif = item.candidate.gifCheckUrl?.let { gifExists(it, referer) } ?: false
+        var lastFail = "실패"
+        var transient: Outcome.Retry? = null
+        for (url in item.candidate.attempts(gif)) {
+            val name = FileNames.fileName(item.index, item.total, url)
+            val response = try {
+                client.newCall(Http.mediaRequest(url, referer)).await()
+            } catch (e: IOException) {
+                transient = Outcome.Retry(rateLimited = false, reason = e.message)
+                continue
+            }
+            val outcome = response.use { r ->
+                when {
+                    r.code == 429 -> Outcome.Retry(
+                        rateLimited = true,
+                        retryAfterSeconds = r.header("Retry-After")?.trim()?.toLongOrNull(),
+                    )
+                    r.code >= 500 || r.code == 408 -> Outcome.Retry(rateLimited = false, reason = "HTTP ${r.code}")
+                    !r.isSuccessful -> Outcome.Fail("HTTP ${r.code}")
+                    else -> try {
+                        save(r, name, target)
+                        onSaved(name)
+                        Outcome.Success
+                    } catch (e: IOException) {
+                        Outcome.Retry(rateLimited = false, reason = e.message)
+                    }
+                }
+            }
+            when (outcome) {
+                Outcome.Success -> return outcome
+                is Outcome.Retry -> {
+                    if (outcome.rateLimited) return outcome
+                    transient = outcome
+                }
+                is Outcome.Fail -> {
+                    lastFail = outcome.reason
                 }
             }
         }
+        return transient ?: Outcome.Fail(lastFail)
     }
 
-    private suspend fun save(r: Response, item: Item, album: String) {
+    private suspend fun save(r: Response, name: String, target: DownloadTarget) {
         val body = r.body ?: throw IOException("빈 응답")
         val length = body.contentLength()
-        ProgressTracker.fileStarted(item.name, length)
+        ProgressTracker.fileStarted(name, length)
         try {
-            saver.write(album, item.name) { out ->
+            target.write(name) { out ->
                 body.byteStream().use { input ->
                     val buf = ByteArray(64 * 1024)
                     var read = 0L
@@ -146,15 +269,19 @@ class PostDownloader(
                         if (n < 0) break
                         out.write(buf, 0, n)
                         read += n
-                        ProgressTracker.fileProgress(item.name, read)
+                        ProgressTracker.fileProgress(name, read)
                     }
                     if (read == 0L) throw IOException("빈 파일")
                     if (length > 0 && read < length) throw IOException("받다가 끊김")
                 }
             }
         } finally {
-            ProgressTracker.fileFinished(item.name)
+            ProgressTracker.fileFinished(name)
         }
+    }
+
+    companion object {
+        private const val TAG = "PostDownloader"
     }
 }
 

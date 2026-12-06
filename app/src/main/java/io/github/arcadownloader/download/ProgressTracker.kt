@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-enum class Phase { IDLE, ANALYZING, DOWNLOADING, COOLDOWN }
+enum class Phase { IDLE, ANALYZING, API_BLOCKED, DOWNLOADING, COOLDOWN }
 
 data class ActiveFile(val name: String, val bytes: Long, val total: Long, val bytesPerSec: Long) {
     val percent: Int? get() = if (total > 0) ((bytes * 100) / total).toInt().coerceIn(0, 100) else null

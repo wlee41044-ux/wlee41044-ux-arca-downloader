@@ -31,6 +31,7 @@ class SettingsRepository(private val context: Context) {
     private val keyFolder = stringPreferencesKey("root_folder")
     private val keyLastUpdateCheck = longPreferencesKey("last_update_check")
     private val keyNotifiedUpdate = intPreferencesKey("notified_update_build")
+    private val keyDeviceToken = stringPreferencesKey("device_token")
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(
@@ -61,5 +62,15 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setNotifiedUpdateBuild(build: Int) {
         context.dataStore.edit { it[keyNotifiedUpdate] = build }
+    }
+
+    /** 아카라이브 앱 API 용 X-Device-Token. 처음 한 번 만들어 저장하고 계속 사용 */
+    suspend fun deviceToken(): String {
+        context.dataStore.data.first()[keyDeviceToken]?.let { return it }
+        var token = ""
+        context.dataStore.edit { p ->
+            token = p[keyDeviceToken] ?: io.github.arcadownloader.core.ArcaApi.newDeviceToken().also { p[keyDeviceToken] = it }
+        }
+        return token
     }
 }

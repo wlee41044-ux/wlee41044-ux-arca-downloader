@@ -29,9 +29,19 @@ object Http {
         .header("Accept-Language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7")
         .build()
 
-    fun mediaRequest(url: String, referer: String): Request = Request.Builder()
+    /** 아카라이브 앱 API 요청 (gallery-dl 방식) */
+    fun apiRequest(url: String, deviceToken: String): Request = Request.Builder()
         .url(url)
-        .header("User-Agent", USER_AGENT)
+        .header("User-Agent", io.github.arcadownloader.core.ArcaApi.USER_AGENT)
+        .header("X-Device-Token", deviceToken)
+        .header("Accept", "application/json")
+        .build()
+
+    /** 이미지/영상 요청: Referer = 게시글 주소?p=1, User-Agent = 앱 API 와 같은 값 */
+    fun mediaRequest(url: String, referer: String, method: String = "GET"): Request = Request.Builder()
+        .url(url)
+        .method(method, null)
+        .header("User-Agent", io.github.arcadownloader.core.ArcaApi.USER_AGENT)
         .header("Referer", referer)
         .header("Accept", "image/avif,image/webp,image/apng,image/*,video/*,*/*;q=0.8")
         .header("Accept-Language", "ko-KR,ko;q=0.9")
