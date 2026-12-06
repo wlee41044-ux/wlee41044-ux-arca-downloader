@@ -32,6 +32,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric(마이그레이션 테스트)이 실행 중에 받는 안드로이드 jar 캐시
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+
       # versionCode 는 빌드마다 자동 증가(run_number), versionName 은 태그 기준
       - name: 버전 정하기
         run: |
