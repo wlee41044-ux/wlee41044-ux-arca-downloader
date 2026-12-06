@@ -9,7 +9,12 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.NetworkType
+import io.github.arcadownloader.core.ArcaApi
 import io.github.arcadownloader.core.DriveQuota
+import io.github.arcadownloader.data.ArchiveImage
+import io.github.arcadownloader.data.ArchivePost
+import io.github.arcadownloader.data.ArchiveState
+import io.github.arcadownloader.data.ArchiveStorage
 import io.github.arcadownloader.data.DriveForm
 import io.github.arcadownloader.drive.DriveApi
 import io.github.arcadownloader.drive.DriveAuthException
@@ -82,6 +87,7 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 SaveMode.ZIP -> saveToZip(post, files)
                 SaveMode.DRIVE -> saveToDrive(post, title, files)
             }
+            if (mode != SaveMode.DRIVE) recordDevice(post, title, files, mode, result.openUri)
             dao.finish(postId, PostStatus.DONE, result.saved, post.total, null, result.openUri?.toString())
             dao.setSaveMode(postId, mode.name)
             // 저장이 끝나면 임시 파일 삭제 (썸네일은 filesDir/thumbs 에 남김)
@@ -136,6 +142,38 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             progress("ZIP 만드는 중", done, files.size, name)
         }
         return SaveResult(files.size, uri, "Download/$name.zip")
+    }
+
+    /** 갤러리/ZIP 으로 저장한 글도 보관함에 "기기 저장" 으로 기록 (썸네일 + 위치만) */
+    private suspend fun recordDevice(post: PostEntity, title: String, files: List<File>, mode: SaveMode, uri: Uri?) {
+        try {
+            val archive = app.database.archiveDao()
+            val thumbDir = Thumbnails.dir(applicationContext, post.id)
+            val thumbs = files.mapIndexed { i, f ->
+                progress("썸네일 만드는 중", i, files.size, title)
+                Thumbnails.create(applicationContext, f, Thumbnails.fileFor(thumbDir, f.name))
+            }
+            val id = archive.insert(
+                ArchivePost(
+                    sourcePostId = post.id,
+                    postUrl = post.url,
+                    title = title,
+                    channel = ArcaApi.parsePostUrl(post.url)?.channel,
+                    storage = if (mode == SaveMode.ZIP) ArchiveStorage.ZIP else ArchiveStorage.GALLERY,
+                    state = ArchiveState.DONE,
+                    location = uri?.toString(),
+                    imageCount = files.size,
+                    totalBytes = files.sumOf { it.length() },
+                )
+            )
+            archive.insertImages(files.mapIndexed { i, f ->
+                ArchiveImage(archiveId = id, idx = i + 1, fileName = f.name, thumbPath = thumbs[i]?.path, size = f.length())
+            })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "보관함 기록 실패 (저장은 완료됨)", e)
+        }
     }
 
     private suspend fun saveToDrive(post: PostEntity, title: String, files: List<File>): SaveResult {

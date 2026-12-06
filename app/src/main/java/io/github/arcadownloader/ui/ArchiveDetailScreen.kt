@@ -1,0 +1,214 @@
+package io.github.arcadownloader.ui
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import io.github.arcadownloader.data.ArchiveImage
+import io.github.arcadownloader.data.ArchivePost
+import io.github.arcadownloader.data.ArchiveStorage
+import io.github.arcadownloader.download.Notifications
+import io.github.arcadownloader.drive.DriveApi
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val detailDate = SimpleDateFormat("yyyy.M.d HH:mm", Locale.KOREA)
+
+/** 보관함 글 상세: 썸네일 그리드 + 드라이브 폴더/원본 게시글 열기 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ArchiveDetailScreen(
+    vm: ArchiveViewModel,
+    archiveId: Long,
+    onBack: () -> Unit,
+    onOpenAccounts: () -> Unit,
+    onOpenImage: (post: ArchivePost, image: ArchiveImage) -> Unit,
+) {
+    val context = LocalContext.current
+    val post by vm.observe(archiveId).collectAsState(initial = null)
+    val images by vm.observeImages(archiveId).collectAsState(initial = emptyList())
+    val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    var deleting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(archiveId) { vm.touch(archiveId) }
+    LaunchedEffect(message) {
+        message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.message.value = null }
+    }
+
+    val p = post
+    val drive = p != null && ArchiveStorage.isDrive(p.storage)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(p?.title ?: "보관함", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") } },
+                actions = {
+                    if (drive) {
+                        if (refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+                        else IconButton(onClick = { p?.let(vm::refresh) }) { Icon(Icons.Default.Refresh, "새로고침") }
+                    }
+                    if (p != null) IconButton(onClick = { deleting = true }) { Icon(Icons.Default.Delete, "삭제") }
+                },
+            )
+        },
+    ) { padding ->
+        if (p == null) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text("기록이 없어요") }
+            return@Scaffold
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(104.dp),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val parts = listOfNotNull("${p.imageCount}장", detailDate.format(Date(p.createdAt)), p.channel)
+                    Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                    Text(storageLabel(p), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    if (drive && vm.needsReauth(p, accounts)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("다시 로그인 필요 (${p.accountEmail})", color = MaterialTheme.colorScheme.onErrorContainer)
+                                Button(onClick = onOpenAccounts) { Text("계정 화면에서 다시 로그인") }
+                            }
+                        }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (drive && p.driveFolderId != null) {
+                            Button(onClick = { openDriveFolder(context, p) }) { Text("드라이브 폴더 열기") }
+                        }
+                        if (!drive) {
+                            Button(onClick = { openDeviceLocation(context, p) }) { Text("저장 위치 열기") }
+                        }
+                        OutlinedButton(onClick = { openUrl(context, p.postUrl) }) { Text("원본 게시글 열기") }
+                    }
+                    if (drive) {
+                        Text(
+                            "드라이브 앱에서 다른 계정이 열려 있으면 오른쪽 위 프로필을 눌러 ${p.accountEmail} 계정으로 바꿔 주세요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            items(images, key = { it.id }) { img ->
+                ArchiveThumb(img, onClick = { onOpenImage(p, img) })
+            }
+        }
+    }
+
+    if (deleting && p != null) {
+        DeleteArchiveDialog(p, onDismiss = { deleting = false }, onConfirm = { alsoDrive ->
+            deleting = false
+            vm.delete(p, alsoDrive)
+            onBack()
+        })
+    }
+}
+
+@Composable
+private fun ArchiveThumb(img: ArchiveImage, onClick: () -> Unit) {
+    Box(
+        Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val f = img.thumbFile()
+        if (f != null) AsyncImage(model = f, contentDescription = img.fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Text(img.fileName, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+        if (img.missing) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                Text("드라이브에 없음", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+fun openUrl(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "열 수 있는 앱이 없어요", Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** 드라이브 앱이 있으면 드라이브 앱으로, 없으면 브라우저로 연다 */
+fun openDriveUrl(context: Context, url: String, email: String?) {
+    val uri = Uri.parse(url)
+    val driveApp = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.docs").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(driveApp)
+    } catch (e: ActivityNotFoundException) {
+        openUrl(context, url)
+    }
+    if (email != null) Toast.makeText(context, "$email 계정으로 저장된 파일이에요", Toast.LENGTH_SHORT).show()
+}
+
+private fun openDriveFolder(context: Context, p: ArchivePost) {
+    p.driveFolderId?.let { openDriveUrl(context, DriveApi.folderUrl(it), p.accountEmail) }
+}
+
+private fun openDeviceLocation(context: Context, p: ArchivePost) {
+    val mode = if (p.storage == ArchiveStorage.ZIP) io.github.arcadownloader.data.SaveMode.ZIP.name else io.github.arcadownloader.data.SaveMode.GALLERY.name
+    val intent = Notifications.openSavedIntent(context, mode, p.location?.let(Uri::parse))
+    try {
+        if (intent != null) context.startActivity(intent) else Toast.makeText(context, "저장 위치를 알 수 없어요", Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) {
+        Toast.makeText(context, "열 수 없어요: ${p.location ?: ""}", Toast.LENGTH_SHORT).show()
+    }
+}
