@@ -46,7 +46,7 @@ jobs:
       - name: 테스트 + APK 빌드
         run: |
           chmod +x gradlew
-          ./gradlew :core:test :app:testReleaseUnitTest :app:assembleRelease --stacktrace
+          ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease --stacktrace
 
       # DB 스키마가 바뀌었는데 schemas/ JSON 을 커밋 안 했으면 실패 (업데이트 시 기록 보존을 위해)
       - name: DB 스키마 커밋 확인

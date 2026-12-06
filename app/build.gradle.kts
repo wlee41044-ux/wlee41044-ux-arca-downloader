@@ -58,8 +58,8 @@ android {
     }
 
     sourceSets {
-        // DB 마이그레이션 테스트가 예전 스키마(JSON)를 읽을 수 있게
-        getByName("test").assets.srcDir("$projectDir/schemas")
+        // DB 마이그레이션 테스트(Robolectric)가 예전 스키마(JSON)를 읽을 수 있게 debug 에만 넣음
+        getByName("debug").assets.srcDir("$projectDir/schemas")
     }
 
     testOptions {
