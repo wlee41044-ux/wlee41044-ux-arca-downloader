@@ -16,6 +16,13 @@ import kotlinx.coroutines.flow.map
 enum class SaveMode(val label: String) {
     GALLERY("갤러리"),
     ZIP("ZIP"),
+    DRIVE("구글 드라이브"),
+}
+
+/** 드라이브 업로드 형태 */
+enum class DriveForm(val label: String) {
+    FILES("사진 그대로"),
+    ZIP("ZIP 하나로"),
 }
 
 data class Settings(
@@ -24,10 +31,15 @@ data class Settings(
     /** 확인 없이 바로 저장 (기본 저장 방식으로) */
     val autoSave: Boolean = false,
     val defaultSaveMode: SaveMode = SaveMode.GALLERY,
+    val wifiOnly: Boolean = false,
+    val driveForm: DriveForm = DriveForm.FILES,
+    /** 계정을 넘길 때 남겨둘 여유 공간(MB) */
+    val driveMarginMb: Int = DEFAULT_MARGIN_MB,
 ) {
     companion object {
         const val DEFAULT_CONCURRENCY = 2
         const val DEFAULT_FOLDER = "ArcaDownloader"
+        const val DEFAULT_MARGIN_MB = 500
     }
 }
 
@@ -44,6 +56,9 @@ class SettingsRepository(private val context: Context) {
     private val keyDeviceToken = stringPreferencesKey("device_token")
     private val keyAutoSave = booleanPreferencesKey("auto_save")
     private val keyDefaultSaveMode = stringPreferencesKey("default_save_mode")
+    private val keyWifiOnly = booleanPreferencesKey("wifi_only")
+    private val keyDriveForm = stringPreferencesKey("drive_form")
+    private val keyDriveMargin = intPreferencesKey("drive_margin_mb")
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(
@@ -51,6 +66,9 @@ class SettingsRepository(private val context: Context) {
             rootFolder = FileNames.sanitize(p[keyFolder]) ?: Settings.DEFAULT_FOLDER,
             autoSave = p[keyAutoSave] ?: false,
             defaultSaveMode = SaveMode.entries.firstOrNull { it.name == p[keyDefaultSaveMode] } ?: SaveMode.GALLERY,
+            wifiOnly = p[keyWifiOnly] ?: false,
+            driveForm = DriveForm.entries.firstOrNull { it.name == p[keyDriveForm] } ?: DriveForm.FILES,
+            driveMarginMb = (p[keyDriveMargin] ?: Settings.DEFAULT_MARGIN_MB).coerceIn(0, 100_000),
         )
     }
 
@@ -71,6 +89,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDefaultSaveMode(mode: SaveMode) {
         context.dataStore.edit { it[keyDefaultSaveMode] = mode.name }
+    }
+
+    suspend fun setWifiOnly(value: Boolean) {
+        context.dataStore.edit { it[keyWifiOnly] = value }
+    }
+
+    suspend fun setDriveForm(form: DriveForm) {
+        context.dataStore.edit { it[keyDriveForm] = form.name }
+    }
+
+    suspend fun setDriveMarginMb(mb: Int) {
+        context.dataStore.edit { it[keyDriveMargin] = mb.coerceIn(0, 100_000) }
     }
 
     suspend fun lastUpdateCheck(): Long = context.dataStore.data.first()[keyLastUpdateCheck] ?: 0L

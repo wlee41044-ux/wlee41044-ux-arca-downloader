@@ -136,7 +136,7 @@ class DownloadService : Service() {
                 if (settings.autoSave) {
                     // 확인 없이 바로 저장
                     dao.setStatus(post.id, PostStatus.SAVING, error)
-                    SaveWorker.enqueue(this@DownloadService, post.id, settings.defaultSaveMode)
+                    SaveWorker.enqueue(this@DownloadService, post.id, settings.defaultSaveMode, null)
                 } else {
                     Notifications.reviewReady(this@DownloadService, post.id, result.title, result.downloaded, result.total)
                 }

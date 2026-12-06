@@ -96,10 +96,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 저장 시작 (WorkManager) */
-    fun save(postId: Long, mode: SaveMode) = viewModelScope.launch {
+    fun save(postId: Long, mode: SaveMode, form: io.github.arcadownloader.data.DriveForm? = null) = viewModelScope.launch {
         dao.setStatus(postId, PostStatus.SAVING)
-        SaveWorker.enqueue(app, postId, mode)
+        SaveWorker.enqueue(app, postId, mode, form)
     }
+
+    fun setWifiOnly(value: Boolean) = viewModelScope.launch { app.settings.setWifiOnly(value) }
+
+    fun setDriveForm(form: io.github.arcadownloader.data.DriveForm) = viewModelScope.launch { app.settings.setDriveForm(form) }
+
+    fun setDriveMargin(mb: Int) = viewModelScope.launch { app.settings.setDriveMarginMb(mb) }
 
     fun setAutoSave(value: Boolean) = viewModelScope.launch { app.settings.setAutoSave(value) }
 

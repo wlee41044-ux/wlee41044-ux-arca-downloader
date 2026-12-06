@@ -16,13 +16,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *
  * fallbackToDestructiveMigration 은 절대 쓰지 않는다 (마이그레이션이 없으면 앱이 바로 죽어서 개발 중에 알 수 있음).
  */
-@Database(entities = [PostEntity::class], version = AppDatabase.VERSION, exportSchema = true)
+@Database(
+    entities = [PostEntity::class, DriveAccount::class, ArchivePost::class, ArchiveImage::class],
+    version = AppDatabase.VERSION,
+    exportSchema = true,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun postDao(): PostDao
+    abstract fun accountDao(): AccountDao
+    abstract fun archiveDao(): ArchiveDao
 
     companion object {
         const val NAME = "arca-downloader.db"
-        const val VERSION = 2
+        const val VERSION = 3
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
@@ -39,5 +45,33 @@ object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    /** v2 → v3: 드라이브 계정, 보관함(글/사진) 테이블 */
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `drive_accounts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`email` TEXT NOT NULL, `displayName` TEXT, `priority` INTEGER NOT NULL, `enabled` INTEGER NOT NULL, " +
+                    "`needsReauth` INTEGER NOT NULL, `usageBytes` INTEGER NOT NULL, `limitBytes` INTEGER, " +
+                    "`quotaCheckedAt` INTEGER, `rootFolderId` TEXT)"
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_drive_accounts_email` ON `drive_accounts` (`email`)")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `archive_posts` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`sourcePostId` INTEGER, `postUrl` TEXT NOT NULL, `title` TEXT NOT NULL, `channel` TEXT, " +
+                    "`storage` TEXT NOT NULL, `state` TEXT NOT NULL, `accountId` INTEGER, `accountEmail` TEXT, " +
+                    "`driveFolderId` TEXT, `driveZipFileId` TEXT, `location` TEXT, `imageCount` INTEGER NOT NULL, " +
+                    "`totalBytes` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `lastViewedAt` INTEGER)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_archive_posts_sourcePostId` ON `archive_posts` (`sourcePostId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_archive_posts_accountId` ON `archive_posts` (`accountId`)")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `archive_images` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`archiveId` INTEGER NOT NULL, `idx` INTEGER NOT NULL, `fileName` TEXT NOT NULL, `driveFileId` TEXT, " +
+                    "`thumbPath` TEXT, `size` INTEGER NOT NULL, `uploadedAt` INTEGER, `missing` INTEGER NOT NULL)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_archive_images_archiveId` ON `archive_images` (`archiveId`)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 }

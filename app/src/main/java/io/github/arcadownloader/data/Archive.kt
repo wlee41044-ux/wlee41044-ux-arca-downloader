@@ -1,0 +1,184 @@
+package io.github.arcadownloader.data
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+/** 연결한 구글 드라이브 계정. priority 가 작을수록 먼저 사용 */
+@Entity(tableName = "drive_accounts", indices = [Index(value = ["email"], unique = true)])
+data class DriveAccount(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val email: String,
+    val displayName: String? = null,
+    val priority: Int,
+    /** "사용 안 함" 이면 false */
+    val enabled: Boolean = true,
+    /** 로그인 만료/연결 끊김 → 다시 로그인 필요 */
+    val needsReauth: Boolean = false,
+    val usageBytes: Long = 0,
+    /** 전체 용량 (무제한이면 null) */
+    val limitBytes: Long? = null,
+    val quotaCheckedAt: Long? = null,
+    /** 이 계정의 "아카 다운로더" 폴더 ID */
+    val rootFolderId: String? = null,
+)
+
+object ArchiveStorage {
+    const val GALLERY = "GALLERY"
+    const val ZIP = "ZIP"
+    const val DRIVE_FILES = "DRIVE_FILES"
+    const val DRIVE_ZIP = "DRIVE_ZIP"
+
+    fun isDrive(storage: String) = storage == DRIVE_FILES || storage == DRIVE_ZIP
+}
+
+object ArchiveState {
+    const val UPLOADING = "UPLOADING"
+    const val DONE = "DONE"
+}
+
+/** 보관함의 글 하나 (드라이브 또는 기기 저장) */
+@Entity(tableName = "archive_posts", indices = [Index("sourcePostId"), Index("accountId")])
+data class ArchivePost(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** 대기열(posts) 의 글 ID */
+    val sourcePostId: Long?,
+    val postUrl: String,
+    val title: String,
+    /** URL 의 /b/<채널>/ */
+    val channel: String?,
+    /** ArchiveStorage */
+    val storage: String,
+    /** ArchiveState */
+    val state: String,
+    val accountId: Long? = null,
+    val accountEmail: String? = null,
+    val driveFolderId: String? = null,
+    /** 드라이브에 ZIP 하나로 올렸을 때 그 파일 ID */
+    val driveZipFileId: String? = null,
+    /** 기기 저장 위치 (content:// 또는 경로 설명) */
+    val location: String? = null,
+    val imageCount: Int,
+    val totalBytes: Long,
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastViewedAt: Long? = null,
+)
+
+/** 보관함 글의 사진 하나 */
+@Entity(tableName = "archive_images", indices = [Index("archiveId")])
+data class ArchiveImage(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val archiveId: Long,
+    /** 순서 (1부터) */
+    val idx: Int,
+    val fileName: String,
+    val driveFileId: String? = null,
+    /** 앱 내부 썸네일 파일 경로 */
+    val thumbPath: String? = null,
+    val size: Long,
+    val uploadedAt: Long? = null,
+    /** 새로고침 때 드라이브에서 지워진 것으로 확인됨 */
+    val missing: Boolean = false,
+)
+
+@Dao
+interface AccountDao {
+    @Query("SELECT * FROM drive_accounts ORDER BY priority, id")
+    fun observeAll(): Flow<List<DriveAccount>>
+
+    @Query("SELECT * FROM drive_accounts ORDER BY priority, id")
+    suspend fun all(): List<DriveAccount>
+
+    @Query("SELECT * FROM drive_accounts WHERE enabled = 1 ORDER BY priority, id")
+    suspend fun enabled(): List<DriveAccount>
+
+    @Query("SELECT * FROM drive_accounts WHERE id = :id")
+    suspend fun get(id: Long): DriveAccount?
+
+    @Query("SELECT * FROM drive_accounts WHERE email = :email")
+    suspend fun byEmail(email: String): DriveAccount?
+
+    @Query("SELECT COALESCE(MAX(priority), -1) FROM drive_accounts")
+    suspend fun maxPriority(): Int
+
+    @Insert
+    suspend fun insert(account: DriveAccount): Long
+
+    @Update
+    suspend fun update(account: DriveAccount)
+
+    @Update
+    suspend fun updateAll(accounts: List<DriveAccount>)
+
+    @Query("UPDATE drive_accounts SET needsReauth = :value WHERE id = :id")
+    suspend fun setNeedsReauth(id: Long, value: Boolean)
+
+    @Query("UPDATE drive_accounts SET usageBytes = :usage, limitBytes = :limit, quotaCheckedAt = :at WHERE id = :id")
+    suspend fun setQuota(id: Long, usage: Long, limit: Long?, at: Long = System.currentTimeMillis())
+
+    @Query("UPDATE drive_accounts SET rootFolderId = :folderId WHERE id = :id")
+    suspend fun setRootFolder(id: Long, folderId: String?)
+
+    @Query("DELETE FROM drive_accounts WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface ArchiveDao {
+    @Query("SELECT * FROM archive_posts WHERE state = 'DONE' ORDER BY createdAt DESC")
+    fun observeDone(): Flow<List<ArchivePost>>
+
+    @Query("SELECT * FROM archive_posts WHERE id = :id")
+    fun observe(id: Long): Flow<ArchivePost?>
+
+    @Query("SELECT * FROM archive_posts WHERE id = :id")
+    suspend fun get(id: Long): ArchivePost?
+
+    @Query("SELECT * FROM archive_posts WHERE sourcePostId = :postId AND state = 'UPLOADING' ORDER BY id DESC LIMIT 1")
+    suspend fun findUploading(postId: Long): ArchivePost?
+
+    @Insert
+    suspend fun insert(post: ArchivePost): Long
+
+    @Update
+    suspend fun update(post: ArchivePost)
+
+    @Query("UPDATE archive_posts SET state = :state WHERE id = :id")
+    suspend fun setState(id: Long, state: String)
+
+    @Query("UPDATE archive_posts SET driveZipFileId = :fileId WHERE id = :id")
+    suspend fun setZipFile(id: Long, fileId: String)
+
+    @Query("UPDATE archive_posts SET lastViewedAt = :at WHERE id = :id")
+    suspend fun touch(id: Long, at: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM archive_posts WHERE id = :id")
+    suspend fun deletePost(id: Long)
+
+    @Insert
+    suspend fun insertImages(images: List<ArchiveImage>)
+
+    @Query("SELECT * FROM archive_images WHERE archiveId = :archiveId ORDER BY idx")
+    suspend fun images(archiveId: Long): List<ArchiveImage>
+
+    @Query("SELECT * FROM archive_images WHERE archiveId = :archiveId ORDER BY idx")
+    fun observeImages(archiveId: Long): Flow<List<ArchiveImage>>
+
+    /** 보관함 목록용: 글마다 첫 장 썸네일 */
+    @Query("SELECT * FROM archive_images WHERE idx = (SELECT MIN(i2.idx) FROM archive_images i2 WHERE i2.archiveId = archive_images.archiveId)")
+    fun observeFirstImages(): Flow<List<ArchiveImage>>
+
+    @Query("UPDATE archive_images SET driveFileId = :fileId, uploadedAt = :at WHERE id = :id")
+    suspend fun setUploaded(id: Long, fileId: String, at: Long = System.currentTimeMillis())
+
+    @Query("UPDATE archive_images SET missing = :missing WHERE id = :id")
+    suspend fun setMissing(id: Long, missing: Boolean)
+
+    @Query("DELETE FROM archive_images WHERE archiveId = :archiveId")
+    suspend fun deleteImages(archiveId: Long)
+}

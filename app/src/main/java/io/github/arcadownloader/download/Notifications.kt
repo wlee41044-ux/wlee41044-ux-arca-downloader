@@ -22,6 +22,7 @@ object Notifications {
     const val CHANNEL_UPDATE = "update"
     const val ID_UPDATE = 3
     const val ID_SAVE_BASE = 20000
+    const val ID_DRIVE_SWITCH = 5
     private const val ID_REVIEW_BASE = 10000
     const val EXTRA_SHOW_UPDATE = "show_update"
     const val ID_PROGRESS = 1
@@ -190,6 +191,8 @@ object Notifications {
     fun openSavedIntent(context: Context, mode: String?, uri: Uri?): Intent? = when {
         mode == io.github.arcadownloader.data.SaveMode.ZIP.name ->
             Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        mode == io.github.arcadownloader.data.SaveMode.DRIVE && uri != null ->
+            Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         uri != null -> Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -197,14 +200,17 @@ object Notifications {
         else -> null
     }
 
-    fun saveDone(context: Context, postId: Long, mode: io.github.arcadownloader.data.SaveMode, title: String, saved: Int, openUri: Uri?) {
+    fun saveDone(
+        context: Context, postId: Long, mode: io.github.arcadownloader.data.SaveMode, title: String, saved: Int,
+        openUri: Uri?, location: String? = null,
+    ) {
         val content = openSavedIntent(context, mode.name, openUri)?.let { view ->
             PendingIntent.getActivity(context, postId.toInt(), view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         } ?: openAppIntent(context)
         val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle("${mode.label} 저장 완료: ${saved}장 · $title")
-            .setContentText("눌러서 보기")
+            .setContentText(location ?: "눌러서 보기")
             .setAutoCancel(true)
             .setContentIntent(content)
             .build()
@@ -217,6 +223,37 @@ object Notifications {
             .setContentTitle("저장 실패: $title")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText("$message\n눌러서 다시 저장할 수 있어요."))
+            .setAutoCancel(true)
+            .setContentIntent(routeIntent(context, ID_REVIEW_BASE + postId.toInt(), "review/$postId"))
+            .build()
+        notify(context, ID_RESULT_BASE + postId.toInt(), n)
+    }
+
+    /** "○○ 계정 용량이 가득 차서 △△ 계정으로 저장합니다" */
+    fun driveSwitched(context: Context, fromEmail: String, toEmail: String) {
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("드라이브 계정 변경")
+            .setContentText("$fromEmail 계정 용량이 가득 차서 $toEmail 계정으로 저장합니다")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$fromEmail 계정 용량이 가득 차서 $toEmail 계정으로 저장합니다"))
+            .setAutoCancel(true)
+            .setContentIntent(routeIntent(context, 4, "accounts"))
+            .build()
+        notify(context, ID_DRIVE_SWITCH, n)
+    }
+
+    /** 모든 계정이 가득 참 */
+    fun driveFull(context: Context, postId: Long, title: String) {
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("드라이브 용량 부족")
+            .setContentText("업로드를 멈췄어요 · $title")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "연결된 드라이브 계정이 모두 가득 찼어요. 파일은 폰에 보관 중이에요.\n" +
+                        "계정을 추가하거나 공간을 비운 뒤 확인 화면에서 다시 저장하세요. · $title"
+                )
+            )
             .setAutoCancel(true)
             .setContentIntent(routeIntent(context, ID_REVIEW_BASE + postId.toInt(), "review/$postId"))
             .build()

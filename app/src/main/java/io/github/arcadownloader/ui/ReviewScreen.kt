@@ -57,7 +57,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.data.PostStatus
+import io.github.arcadownloader.data.DriveForm
 import io.github.arcadownloader.data.SaveMode
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import io.github.arcadownloader.download.PendingFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,6 +80,8 @@ fun ReviewScreen(vm: MainViewModel, postId: Long, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var saveAfterDelete by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf<SaveMode?>(null) }
+    var form by remember { mutableStateOf<DriveForm?>(null) }
+    val chosenForm = form ?: settings.driveForm
     val chosenMode = mode ?: settings.defaultSaveMode
 
     LaunchedEffect(postId, reload, post?.status) {
@@ -122,10 +127,21 @@ fun ReviewScreen(vm: MainViewModel, postId: Long, onBack: () -> Unit) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else {
                         post?.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("저장 방식")
+                        Text("저장 방식")
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             for (m in SaveMode.entries) {
                                 FilterChip(selected = chosenMode == m, onClick = { mode = m }, label = { Text(m.label) })
+                            }
+                        }
+                        if (chosenMode == SaveMode.DRIVE) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("업로드 형태")
+                                for (f in DriveForm.entries) {
+                                    FilterChip(selected = chosenForm == f, onClick = { form = f }, label = { Text(f.label) })
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -137,7 +153,7 @@ fun ReviewScreen(vm: MainViewModel, postId: Long, onBack: () -> Unit) {
                             Button(
                                 onClick = {
                                     if (selected.isEmpty()) {
-                                        vm.save(postId, chosenMode)
+                                        vm.save(postId, chosenMode, chosenForm)
                                         onBack()
                                     } else {
                                         saveAfterDelete = true
@@ -229,7 +245,7 @@ fun ReviewScreen(vm: MainViewModel, postId: Long, onBack: () -> Unit) {
                     vm.deletePendingFiles(postId, names) {
                         reload++
                         if (thenSave) {
-                            vm.save(postId, chosenMode)
+                            vm.save(postId, chosenMode, chosenForm)
                             onBack()
                         }
                     }

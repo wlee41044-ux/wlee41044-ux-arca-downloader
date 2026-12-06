@@ -13,6 +13,7 @@ import androidx.navigation.compose.rememberNavController
 object Routes {
     const val HOME = "home"
     const val SETTINGS = "settings"
+    const val ACCOUNTS = "accounts"
     const val REVIEW = "review/{postId}"
     fun review(postId: Long) = "review/$postId"
 }
@@ -43,7 +44,10 @@ fun AppNav(vm: MainViewModel) {
             ReviewScreen(vm, entry.arguments?.getLong("postId") ?: -1, onBack = { nav.popBackStack() })
         }
         composable(Routes.SETTINGS) {
-            SettingsScreen(vm, onBack = { nav.popBackStack() })
+            SettingsScreen(vm, onBack = { nav.popBackStack() }, onOpenAccounts = { nav.navigate(Routes.ACCOUNTS) })
+        }
+        composable(Routes.ACCOUNTS) {
+            AccountsScreen(onBack = { nav.popBackStack() })
         }
     }
 

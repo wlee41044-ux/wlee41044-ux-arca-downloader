@@ -5,7 +5,16 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.NetworkType
+import io.github.arcadownloader.core.DriveQuota
+import io.github.arcadownloader.data.DriveForm
+import io.github.arcadownloader.drive.DriveApi
+import io.github.arcadownloader.drive.DriveAuthException
+import io.github.arcadownloader.drive.DriveHttpException
+import java.util.concurrent.TimeUnit
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
@@ -35,6 +44,7 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private val dao = app.database.postDao()
     private val postId = inputData.getLong(KEY_POST, -1)
     private val mode = SaveMode.entries.firstOrNull { it.name == inputData.getString(KEY_MODE) } ?: SaveMode.GALLERY
+    private val form = DriveForm.entries.firstOrNull { it.name == inputData.getString(KEY_FORM) } ?: DriveForm.FILES
 
     override suspend fun getForegroundInfo(): ForegroundInfo = foreground("저장 준비 중...", 0, 0, null)
 
@@ -46,8 +56,15 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     /** 진행 알림 갱신 */
-    suspend fun progress(label: String, done: Int, total: Int, title: String) {
-        runCatching { setForeground(foreground("$label $done/${total}장", done, total, title)) }
+    private var lastProgressAt = 0L
+
+    /** 진행 알림 갱신 (예: "드라이브 업로드 중 12/37장 · 제목") */
+    suspend fun progress(label: String, done: Int, total: Int, text: String) {
+        val now = System.currentTimeMillis()
+        if (done in 1 until total && now - lastProgressAt < 700) return
+        lastProgressAt = now
+        val head = if (label == "드라이브 업로드 중" && total == 100 && text.contains('@') && done <= 100) "$label $done%" else "$label $done/${total}장"
+        runCatching { setForeground(foreground(head, done, total, text)) }
     }
 
     override suspend fun doWork(): Result {
@@ -63,20 +80,34 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             val result = when (mode) {
                 SaveMode.GALLERY -> saveToGallery(post, title, files)
                 SaveMode.ZIP -> saveToZip(post, files)
+                SaveMode.DRIVE -> saveToDrive(post, title, files)
             }
             dao.finish(postId, PostStatus.DONE, result.saved, post.total, null, result.openUri?.toString())
             dao.setSaveMode(postId, mode.name)
+            // 저장이 끝나면 임시 파일 삭제 (썸네일은 filesDir/thumbs 에 남김)
             PendingFiles.delete(applicationContext, postId)
-            Notifications.saveDone(applicationContext, postId, mode, title, result.saved, result.openUri)
+            Notifications.saveDone(applicationContext, postId, mode, title, result.saved, result.openUri, result.location)
             Result.success()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: DriveFullException) {
+            // 모든 계정이 가득 참: 업로드 멈춤, 파일은 폰 임시 폴더에 보관
+            dao.setStatus(postId, PostStatus.REVIEW, e.message)
+            Notifications.driveFull(applicationContext, postId, title)
+            Result.success()
         } catch (e: Exception) {
+            val retryable = e is java.io.IOException && e !is DriveAuthException &&
+                !(e is DriveHttpException && !e.retryable)
+            if (retryable && runAttemptCount < MAX_RETRIES) {
+                Log.w(TAG, "저장 실패, 나중에 재시도 (${runAttemptCount + 1})", e)
+                dao.setStatus(postId, PostStatus.SAVING, "재시도 대기 중: ${e.message}")
+                return Result.retry()
+            }
             Log.w(TAG, "저장 실패", e)
             // 파일은 그대로 두고 다시 확인 대기로 → 다시 저장할 수 있게
             dao.setStatus(postId, PostStatus.REVIEW, "저장 실패: ${e.message}")
             Notifications.saveFailed(applicationContext, postId, title, e.message ?: "저장 실패")
-            Result.failure()
+            Result.success()
         }
     }
 
@@ -107,16 +138,35 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return SaveResult(files.size, uri, "Download/$name.zip")
     }
 
+    private suspend fun saveToDrive(post: PostEntity, title: String, files: List<File>): SaveResult {
+        val settings = app.settings.current()
+        val uploader = DriveUploader(applicationContext) { label, done, total, text -> progress(label, done, total, text) }
+        val r = uploader.upload(post, title, files, form, settings.driveMarginMb * DriveQuota.MB)
+        return SaveResult(r.uploaded, Uri.parse(DriveApi.folderUrl(r.folderId)), "${r.email} · ${DriveApi.ROOT_FOLDER_NAME}/$title")
+    }
+
     companion object {
         private const val TAG = "SaveWorker"
+        private const val MAX_RETRIES = 6
         const val KEY_POST = "post_id"
         const val KEY_MODE = "mode"
+        const val KEY_FORM = "form"
 
-        fun enqueue(context: Context, postId: Long, mode: SaveMode) {
-            val request = OneTimeWorkRequestBuilder<SaveWorker>()
-                .setInputData(workDataOf(KEY_POST to postId, KEY_MODE to mode.name))
+        /** 저장 예약. 드라이브는 "와이파이에서만" 설정이면 와이파이(무제한 데이터)일 때만 실행 */
+        suspend fun enqueue(context: Context, postId: Long, mode: SaveMode, form: DriveForm? = null) {
+            val settings = (context.applicationContext as ArcaApp).settings.current()
+            val builder = OneTimeWorkRequestBuilder<SaveWorker>()
+                .setInputData(workDataOf(KEY_POST to postId, KEY_MODE to mode.name, KEY_FORM to (form ?: settings.driveForm).name))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag("save")
-                .build()
+            if (mode == SaveMode.DRIVE) {
+                builder.setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(if (settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                        .build()
+                )
+            }
+            val request = builder.build()
             WorkManager.getInstance(context).enqueueUniqueWork("save-$postId", ExistingWorkPolicy.KEEP, request)
         }
     }

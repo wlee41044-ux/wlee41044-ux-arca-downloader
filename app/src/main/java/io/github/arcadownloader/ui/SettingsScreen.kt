@@ -25,6 +25,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.FilterChip
+import io.github.arcadownloader.data.DriveForm
 import io.github.arcadownloader.data.SaveMode
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -45,7 +46,7 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val update by vm.updateStatus.collectAsStateWithLifecycle()
 
@@ -104,6 +105,39 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     for (m in SaveMode.entries) {
                         FilterChip(selected = settings.defaultSaveMode == m, onClick = { vm.setDefaultSaveMode(m) }, label = { Text(m.label) })
                     }
+                }
+            }
+
+            SettingsSection("구글 드라이브") {
+                Button(onClick = onOpenAccounts) { Text("드라이브 계정 관리") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("와이파이에서만 업로드")
+                        Hint("켜면 모바일 데이터일 때는 와이파이가 연결될 때까지 기다려요")
+                    }
+                    Switch(checked = settings.wifiOnly, onCheckedChange = { vm.setWifiOnly(it) })
+                }
+                Text("업로드 형태")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (f in DriveForm.entries) {
+                        FilterChip(selected = settings.driveForm == f, onClick = { vm.setDriveForm(f) }, label = { Text(f.label) })
+                    }
+                }
+                var margin by remember(settings.driveMarginMb) { mutableStateOf(settings.driveMarginMb.toString()) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = margin,
+                        onValueChange = { v -> margin = v.filter { it.isDigit() }.take(6) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        label = { Text("여유 공간 (MB)") },
+                        supportingText = { Text("남은 용량이 (글 크기 + 이 값)보다 적으면 다음 계정으로") },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { margin.toIntOrNull()?.let { vm.setDriveMargin(it) } },
+                        enabled = margin.toIntOrNull() != null && margin.toIntOrNull() != settings.driveMarginMb,
+                    ) { Text("저장") }
                 }
             }
 

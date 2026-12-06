@@ -64,6 +64,18 @@ object ZipSaver {
         }
     }
 
+    /** 앱 내부 파일로 ZIP 만들기 (드라이브에 ZIP 하나로 올릴 때) */
+    suspend fun writeZipFile(target: File, files: List<File>, onProgress: suspend (done: Int) -> Unit) = withContext(Dispatchers.IO) {
+        target.parentFile?.mkdirs()
+        var ok = false
+        try {
+            target.outputStream().use { writeZip(it, files, onProgress) }
+            ok = true
+        } finally {
+            if (!ok) target.delete()
+        }
+    }
+
     private suspend fun writeZip(out: OutputStream, files: List<File>, onProgress: suspend (Int) -> Unit) {
         ZipOutputStream(out.buffered(256 * 1024)).use { zip ->
             // 사진/영상은 이미 압축돼 있어서 다시 압축하지 않음 (빠르게)
