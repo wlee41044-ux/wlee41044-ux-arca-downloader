@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.map
 /** 저장 방식 (DataStore 에 name 으로 저장되므로 이름 바꾸지 말 것) */
 enum class SaveMode(val label: String) {
     GALLERY("갤러리"),
+    ZIP("ZIP"),
 }
 
 data class Settings(

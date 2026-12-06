@@ -57,6 +57,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.arcadownloader.data.PostEntity
 import io.github.arcadownloader.data.PostStatus
+import io.github.arcadownloader.data.SaveMode
+import io.github.arcadownloader.download.Notifications
 import io.github.arcadownloader.download.DownloadState
 import io.github.arcadownloader.download.Phase
 import io.github.arcadownloader.download.formatSpeed
@@ -315,7 +317,8 @@ private fun HistoryRow(post: PostEntity, onRedownload: () -> Unit, onOpen: () ->
                 Text(post.title ?: post.url, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                 val date = post.finishedAt?.let { dateFormat.format(Date(it)) } ?: ""
                 val state = if (post.status == PostStatus.FAILED && post.downloaded == 0) "실패" else "${post.downloaded}/${post.total}장"
-                Text("$state · $date", style = MaterialTheme.typography.bodySmall)
+                val where = SaveMode.entries.firstOrNull { it.name == post.saveMode }?.let { " · ${it.label}" } ?: ""
+                Text("$state$where · $date", style = MaterialTheme.typography.bodySmall)
                 if (post.error != null) {
                     Text(
                         post.error,
@@ -327,7 +330,7 @@ private fun HistoryRow(post: PostEntity, onRedownload: () -> Unit, onOpen: () ->
                 }
                 Text("눌러서 다시 받기 (빠진 것만)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
-            if (post.albumUri != null) OutlinedButton(onClick = onOpen) { Text("열기") }
+            if (post.albumUri != null || post.saveMode == SaveMode.ZIP.name) OutlinedButton(onClick = onOpen) { Text("열기") }
             IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "기록 삭제") }
         }
         Spacer(Modifier.height(4.dp))
@@ -336,11 +339,7 @@ private fun HistoryRow(post: PostEntity, onRedownload: () -> Unit, onOpen: () ->
 }
 
 private fun openAlbum(context: Context, post: PostEntity) {
-    val uri = post.albumUri?.let(Uri::parse) ?: return
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
+    val intent = Notifications.openSavedIntent(context, post.saveMode, post.albumUri?.let(Uri::parse)) ?: return
     try {
         context.startActivity(intent)
     } catch (_: Exception) {

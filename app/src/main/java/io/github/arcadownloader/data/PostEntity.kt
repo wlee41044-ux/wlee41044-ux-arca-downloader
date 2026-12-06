@@ -29,4 +29,6 @@ data class PostEntity(
     val albumUri: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val finishedAt: Long? = null,
+    /** 저장한 방식 (SaveMode.name). DB v2 에서 추가 */
+    val saveMode: String? = null,
 )

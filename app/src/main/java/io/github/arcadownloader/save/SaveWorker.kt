@@ -62,8 +62,10 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return try {
             val result = when (mode) {
                 SaveMode.GALLERY -> saveToGallery(post, title, files)
+                SaveMode.ZIP -> saveToZip(post, files)
             }
             dao.finish(postId, PostStatus.DONE, result.saved, post.total, null, result.openUri?.toString())
+            dao.setSaveMode(postId, mode.name)
             PendingFiles.delete(applicationContext, postId)
             Notifications.saveDone(applicationContext, postId, mode, title, result.saved, result.openUri)
             Result.success()
@@ -95,6 +97,14 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (first == null) first = uri
         }
         return SaveResult(files.size, first, "Pictures/${settings.rootFolder}/$album")
+    }
+
+    private suspend fun saveToZip(post: PostEntity, files: List<File>): SaveResult {
+        val name = FileNames.albumName(post.title)
+        val uri = ZipSaver.save(applicationContext, name, files) { done ->
+            progress("ZIP 만드는 중", done, files.size, name)
+        }
+        return SaveResult(files.size, uri, "Download/$name.zip")
     }
 
     companion object {

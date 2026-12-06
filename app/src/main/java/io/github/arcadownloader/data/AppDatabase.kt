@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * DB 스키마를 바꿀 때 규칙 (업데이트해도 기록이 남아 있어야 함):
@@ -21,7 +22,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "arca-downloader.db"
-        const val VERSION = 1
+        const val VERSION = 2
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
@@ -31,5 +32,12 @@ abstract class AppDatabase : RoomDatabase() {
 }
 
 object Migrations {
-    val ALL: Array<Migration> = arrayOf()
+    /** v1 → v2: 저장 방식(갤러리/ZIP) 기록 */
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE posts ADD COLUMN saveMode TEXT")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
 }

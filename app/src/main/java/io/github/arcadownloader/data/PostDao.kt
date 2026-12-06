@@ -75,6 +75,9 @@ interface PostDao {
         finishedAt: Long = System.currentTimeMillis(),
     )
 
+    @Query("UPDATE posts SET saveMode = :mode WHERE id = :id")
+    suspend fun setSaveMode(id: Long, mode: String)
+
     @Query("DELETE FROM posts WHERE id = :id")
     suspend fun delete(id: Long)
 

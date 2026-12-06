@@ -186,12 +186,19 @@ object Notifications {
             .setContentIntent(openAppIntent(context))
             .build()
 
+    /** 저장 위치 열기: ZIP 이면 다운로드 폴더, 갤러리면 첫 사진 */
+    fun openSavedIntent(context: Context, mode: String?, uri: Uri?): Intent? = when {
+        mode == io.github.arcadownloader.data.SaveMode.ZIP.name ->
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        uri != null -> Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        else -> null
+    }
+
     fun saveDone(context: Context, postId: Long, mode: io.github.arcadownloader.data.SaveMode, title: String, saved: Int, openUri: Uri?) {
-        val content = openUri?.let { uri ->
-            val view = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+        val content = openSavedIntent(context, mode.name, openUri)?.let { view ->
             PendingIntent.getActivity(context, postId.toInt(), view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         } ?: openAppIntent(context)
         val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
