@@ -35,11 +35,15 @@ data class Settings(
     val driveForm: DriveForm = DriveForm.FILES,
     /** 계정을 넘길 때 남겨둘 여유 공간(MB) */
     val driveMarginMb: Int = DEFAULT_MARGIN_MB,
+    /** 뷰어 임시 저장 용량(MB). 0 이면 글 화면을 나가면 바로 지움 */
+    val viewCacheMb: Int = DEFAULT_VIEW_CACHE_MB,
 ) {
     companion object {
         const val DEFAULT_CONCURRENCY = 2
         const val DEFAULT_FOLDER = "ArcaDownloader"
         const val DEFAULT_MARGIN_MB = 500
+        const val DEFAULT_VIEW_CACHE_MB = 300
+        val VIEW_CACHE_CHOICES = listOf(0, 300, 1024)
     }
 }
 
@@ -59,6 +63,7 @@ class SettingsRepository(private val context: Context) {
     private val keyWifiOnly = booleanPreferencesKey("wifi_only")
     private val keyDriveForm = stringPreferencesKey("drive_form")
     private val keyDriveMargin = intPreferencesKey("drive_margin_mb")
+    private val keyViewCache = intPreferencesKey("view_cache_mb")
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(
@@ -69,6 +74,7 @@ class SettingsRepository(private val context: Context) {
             wifiOnly = p[keyWifiOnly] ?: false,
             driveForm = DriveForm.entries.firstOrNull { it.name == p[keyDriveForm] } ?: DriveForm.FILES,
             driveMarginMb = (p[keyDriveMargin] ?: Settings.DEFAULT_MARGIN_MB).coerceIn(0, 100_000),
+            viewCacheMb = (p[keyViewCache] ?: Settings.DEFAULT_VIEW_CACHE_MB).coerceIn(0, 100_000),
         )
     }
 
@@ -101,6 +107,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDriveMarginMb(mb: Int) {
         context.dataStore.edit { it[keyDriveMargin] = mb.coerceIn(0, 100_000) }
+    }
+
+    suspend fun setViewCacheMb(mb: Int) {
+        context.dataStore.edit { it[keyViewCache] = mb.coerceIn(0, 100_000) }
     }
 
     suspend fun lastUpdateCheck(): Long = context.dataStore.data.first()[keyLastUpdateCheck] ?: 0L

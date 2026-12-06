@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -44,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,6 +61,10 @@ import io.github.arcadownloader.data.ArchivePost
 import io.github.arcadownloader.data.ArchiveStorage
 import io.github.arcadownloader.download.Notifications
 import io.github.arcadownloader.drive.DriveApi
+import io.github.arcadownloader.viewer.ImageLoad
+import io.github.arcadownloader.viewer.LoadOverlay
+import io.github.arcadownloader.viewer.ViewerDialog
+import io.github.arcadownloader.viewer.ViewerViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,10 +76,10 @@ private val detailDate = SimpleDateFormat("yyyy.M.d HH:mm", Locale.KOREA)
 @Composable
 fun ArchiveDetailScreen(
     vm: ArchiveViewModel,
+    viewer: ViewerViewModel,
     archiveId: Long,
     onBack: () -> Unit,
     onOpenAccounts: () -> Unit,
-    onOpenImage: (post: ArchivePost, image: ArchiveImage) -> Unit,
 ) {
     val context = LocalContext.current
     val post by vm.observe(archiveId).collectAsState(initial = null)
@@ -82,6 +88,15 @@ fun ArchiveDetailScreen(
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     var deleting by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<Int?>(null) }
+    val loads by viewer.loads.collectAsStateWithLifecycle()
+    val viewerReauth by viewer.needsReauth.collectAsStateWithLifecycle()
+    val grid = rememberLazyGridState()
+    // 그리드에 보이는 사진부터 받도록 알려줌 (전체 화면 뷰어가 열려 있으면 그쪽이 우선)
+    LaunchedEffect(grid, images) {
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.mapNotNull { info -> images.getOrNull(info.index - 1)?.idx } }
+            .collect { idxs -> if (viewing == null && idxs.isNotEmpty()) viewer.setVisible(idxs.min()..idxs.max()) }
+    }
 
     LaunchedEffect(archiveId) { vm.touch(archiveId) }
     LaunchedEffect(message) {
@@ -111,6 +126,7 @@ fun ArchiveDetailScreen(
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(104.dp),
+            state = grid,
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -121,7 +137,7 @@ fun ArchiveDetailScreen(
                     val parts = listOfNotNull("${p.imageCount}장", detailDate.format(Date(p.createdAt)), p.channel)
                     Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
                     Text(storageLabel(p), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    if (drive && vm.needsReauth(p, accounts)) {
+                    if (drive && (viewerReauth || vm.needsReauth(p, accounts))) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("다시 로그인 필요 (${p.accountEmail})", color = MaterialTheme.colorScheme.onErrorContainer)
@@ -148,9 +164,24 @@ fun ArchiveDetailScreen(
                 }
             }
             items(images, key = { it.id }) { img ->
-                ArchiveThumb(img, onClick = { onOpenImage(p, img) })
+                ArchiveThumb(img, if (drive) loads[img.idx] else null, onClick = {
+                    if (drive) viewing = images.indexOf(img) else openDeviceLocation(context, p)
+                })
             }
         }
+    }
+
+    val v = viewing
+    if (v != null && p != null) {
+        ViewerDialog(
+            post = p,
+            images = images,
+            loads = loads,
+            startIndex = v,
+            onPageVisible = viewer::setVisible,
+            onRetry = { viewer.retry(it) },
+            onDismiss = { viewing = null },
+        )
     }
 
     if (deleting && p != null) {
@@ -163,7 +194,7 @@ fun ArchiveDetailScreen(
 }
 
 @Composable
-private fun ArchiveThumb(img: ArchiveImage, onClick: () -> Unit) {
+private fun ArchiveThumb(img: ArchiveImage, load: ImageLoad?, onClick: () -> Unit) {
     Box(
         Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -171,10 +202,12 @@ private fun ArchiveThumb(img: ArchiveImage, onClick: () -> Unit) {
         val f = img.thumbFile()
         if (f != null) AsyncImage(model = f, contentDescription = img.fileName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else Text(img.fileName, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
-        if (img.missing) {
+        if (img.missing && load?.file == null) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
                 Text("드라이브에 없음", color = Color.White, style = MaterialTheme.typography.labelSmall)
             }
+        } else {
+            LoadOverlay(load)
         }
     }
 }

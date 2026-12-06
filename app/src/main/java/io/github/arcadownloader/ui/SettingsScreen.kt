@@ -141,6 +141,21 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                 }
             }
 
+            SettingsSection("보관함 뷰어") {
+                Text("임시 저장 용량")
+                Hint("드라이브에서 불러온 원본을 잠깐 보관하는 공간이에요. 0 이면 글 화면을 나가면 바로 지우고, 아니면 오래 안 본 글부터 지워요.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (mb in io.github.arcadownloader.data.Settings.VIEW_CACHE_CHOICES) {
+                        val label = when {
+                            mb == 0 -> "0 (바로 삭제)"
+                            mb >= 1024 -> "${mb / 1024}GB"
+                            else -> "${mb}MB"
+                        }
+                        FilterChip(selected = settings.viewCacheMb == mb, onClick = { vm.setViewCacheMb(mb) }, label = { Text(label) })
+                    }
+                }
+            }
+
             SettingsSection("앱 정보") {
                 Text("현재 버전: ${vm.currentVersion}")
                 val statusText = when (val s = update) {

@@ -1,0 +1,249 @@
+package io.github.arcadownloader.viewer
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import io.github.arcadownloader.ArcaApp
+import io.github.arcadownloader.core.ViewerLogic
+import io.github.arcadownloader.data.ArchiveImage
+import io.github.arcadownloader.data.ArchivePost
+import io.github.arcadownloader.data.ArchiveStorage
+import io.github.arcadownloader.drive.DriveApi
+import io.github.arcadownloader.drive.DriveAuthException
+import io.github.arcadownloader.drive.DriveNotFoundException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.zip.ZipInputStream
+
+/** 사진 한 장의 불러오기 상태 */
+data class ImageLoad(
+    /** 0~1, 모르면 null */
+    val progress: Float? = null,
+    val loading: Boolean = false,
+    val file: File? = null,
+    val error: String? = null,
+)
+
+/**
+ * 보관함 글을 볼 때만 드라이브에서 원본을 cacheDir/view/<글ID>/ 로 받아 보여준다.
+ * 보이는 사진과 앞뒤 사진부터, 동시 4개.
+ */
+class ViewerViewModel(application: Application, handle: SavedStateHandle) : AndroidViewModel(application) {
+    private val app = application as ArcaApp
+    private val dao = app.database.archiveDao()
+    val archiveId: Long = handle.get<Long>("archiveId") ?: -1
+
+    private val _loads = MutableStateFlow<Map<Int, ImageLoad>>(emptyMap())
+    /** 사진 번호(idx) → 상태 */
+    val loads: StateFlow<Map<Int, ImageLoad>> = _loads
+    val message = MutableStateFlow<String?>(null)
+    val needsReauth = MutableStateFlow(false)
+
+    private val lock = Mutex()
+    private val pending = mutableSetOf<Int>()
+    private var visible: IntRange? = null
+    private var running = 0
+    private var post: ArchivePost? = null
+    private var images: Map<Int, ArchiveImage> = emptyMap()
+    private var api: DriveApi? = null
+    private val dir = ViewCache.dir(app, archiveId)
+
+    init {
+        viewModelScope.launch {
+            val p = dao.get(archiveId) ?: return@launch
+            post = p
+            if (!ArchiveStorage.isDrive(p.storage)) return@launch
+            val list = dao.images(archiveId)
+            images = list.associateBy { it.idx }
+            withContext(Dispatchers.IO) { ViewCache.touch(app, archiveId) }
+            api = p.accountEmail?.let { DriveApi(app, app.http, it) }
+            val initial = mutableMapOf<Int, ImageLoad>()
+            lock.withLock {
+                for (img in list) {
+                    val f = File(dir, img.fileName)
+                    when {
+                        f.isFile -> initial[img.idx] = ImageLoad(progress = 1f, file = f)
+                        p.storage == ArchiveStorage.DRIVE_FILES && (img.missing || img.driveFileId == null) ->
+                            initial[img.idx] = ImageLoad(error = "드라이브에 없음")
+                        else -> { initial[img.idx] = ImageLoad(); pending += img.idx }
+                    }
+                }
+            }
+            _loads.value = initial
+            if (p.storage == ArchiveStorage.DRIVE_ZIP) {
+                if (pending.isNotEmpty()) viewModelScope.launch { loadZip(p) }
+            } else {
+                startWorkers()
+            }
+        }
+    }
+
+    /** 화면에 보이는 사진 번호 범위 (그리드나 전체 화면에서 알려줌) */
+    fun setVisible(range: IntRange) {
+        visible = range
+    }
+
+    /** 실패한 사진 다시 받기 */
+    fun retry(idx: Int) = viewModelScope.launch {
+        val p = post ?: return@launch
+        val img = images[idx] ?: return@launch
+        if (p.storage == ArchiveStorage.DRIVE_FILES && img.driveFileId == null) return@launch
+        lock.withLock { pending += idx }
+        needsReauth.value = false
+        _loads.update { it + (idx to ImageLoad()) }
+        if (p.storage == ArchiveStorage.DRIVE_ZIP) loadZip(p) else startWorkers()
+    }
+
+    private fun startWorkers() = viewModelScope.launch {
+        lock.withLock {
+            val want = minOf(PARALLEL, pending.size) - running
+            repeat(want.coerceAtLeast(0)) {
+                running++
+                viewModelScope.launch { worker() }
+            }
+        }
+    }
+
+    private suspend fun worker() {
+        try {
+            while (true) {
+                val idx = lock.withLock {
+                    ViewerLogic.next(pending, visible)?.also { pending -= it }
+                } ?: break
+                val img = images[idx] ?: continue
+                loadOne(img)
+            }
+        } finally {
+            withContext(NonCancellable) { lock.withLock { running-- } }
+        }
+    }
+
+    private suspend fun loadOne(img: ArchiveImage) {
+        val api = api ?: return setError(img.idx, "계정 정보 없음")
+        val fileId = img.driveFileId ?: return setError(img.idx, "드라이브에 없음")
+        val target = File(dir, img.fileName)
+        val part = File(dir, img.fileName + ".part")
+        set(img.idx, ImageLoad(progress = 0f, loading = true))
+        try {
+            withContext(Dispatchers.IO) {
+                dir.mkdirs()
+                part.outputStream().use { out ->
+                    var last = 0f
+                    api.download(fileId, out) { done, total ->
+                        val t = if (total > 0) total else img.size
+                        val pr = if (t > 0) (done.toFloat() / t).coerceIn(0f, 1f) else null
+                        if (pr == null || pr - last >= 0.02f) {
+                            last = pr ?: 0f
+                            set(img.idx, ImageLoad(progress = pr, loading = true))
+                        }
+                    }
+                }
+                if (!part.renameTo(target)) throw java.io.IOException("파일 저장 실패")
+            }
+            set(img.idx, ImageLoad(progress = 1f, file = target))
+        } catch (e: CancellationException) {
+            part.delete()
+            throw e
+        } catch (e: Exception) {
+            part.delete()
+            failed(img.idx, e)
+        }
+    }
+
+    /** ZIP 으로 올린 글: ZIP 하나를 받아서 풀어 보여준다 */
+    private var zipLoading = false
+
+    private suspend fun loadZip(p: ArchivePost) {
+        if (zipLoading) return
+        val api = api
+        val fileId = p.driveZipFileId
+        if (api == null || fileId == null) {
+            images.keys.forEach { setError(it, "드라이브에 없음") }
+            return
+        }
+        zipLoading = true
+        val waiting = lock.withLock { pending.toSet().also { pending.clear() } }
+        val zip = File(dir, "_post.zip.part")
+        fun all(load: ImageLoad) = _loads.update { m -> m + waiting.associateWith { load } }
+        try {
+            all(ImageLoad(progress = 0f, loading = true))
+            withContext(Dispatchers.IO) {
+                dir.mkdirs()
+                zip.outputStream().use { out ->
+                    var last = 0f
+                    api.download(fileId, out) { done, total ->
+                        val t = if (total > 0) total else p.totalBytes
+                        val pr = if (t > 0) (done.toFloat() / t).coerceIn(0f, 1f) else null
+                        if (pr == null || pr - last >= 0.01f) { last = pr ?: 0f; all(ImageLoad(progress = pr, loading = true)) }
+                    }
+                }
+                val byName = images.values.associateBy { it.fileName }
+                ZipInputStream(zip.inputStream().buffered()).use { zin ->
+                    while (true) {
+                        val entry = zin.nextEntry ?: break
+                        val name = File(entry.name).name
+                        val img = byName[name]
+                        if (entry.isDirectory || img == null) continue
+                        val target = File(dir, name)
+                        val part = File(dir, "$name.part")
+                        part.outputStream().use { zin.copyTo(it) }
+                        part.renameTo(target)
+                        set(img.idx, ImageLoad(progress = 1f, file = target))
+                    }
+                }
+            }
+            _loads.update { m -> m + waiting.filter { m[it]?.file == null }.associateWith { ImageLoad(error = "ZIP 안에 없음") } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            waiting.forEach { failed(it, e) }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { zip.delete() }
+            zipLoading = false
+        }
+    }
+
+    private fun failed(idx: Int, e: Exception) {
+        Log.w(TAG, "불러오기 실패 $idx", e)
+        when (e) {
+            is DriveAuthException -> {
+                needsReauth.value = true
+                setError(idx, "다시 로그인 필요")
+            }
+            is DriveNotFoundException -> {
+                setError(idx, "드라이브에 없음")
+                images[idx]?.let { img -> viewModelScope.launch { dao.setMissing(img.id, true) } }
+            }
+            else -> setError(idx, "불러오기 실패")
+        }
+    }
+
+    private fun set(idx: Int, load: ImageLoad) = _loads.update { it + (idx to load) }
+    private fun setError(idx: Int, msg: String) = set(idx, ImageLoad(error = msg))
+
+    override fun onCleared() {
+        // 글 화면을 나가면: 용량 0 이면 바로 삭제, 아니면 오래 안 본 글부터 정리
+        val id = archiveId
+        Thread {
+            val limit = runCatching { runBlocking { app.settings.current().viewCacheMb } }.getOrDefault(0)
+            if (limit == 0) ViewCache.delete(app, id) else ViewCache.trim(app, limit)
+        }.start()
+    }
+
+    companion object {
+        private const val TAG = "ViewerViewModel"
+        const val PARALLEL = 4
+    }
+}

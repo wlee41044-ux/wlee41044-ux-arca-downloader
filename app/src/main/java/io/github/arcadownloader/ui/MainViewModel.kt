@@ -46,6 +46,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppStart() {
         viewModelScope.launch { if (dao.countActive() > 0) DownloadService.start(app) }
         viewModelScope.launch { UpdateManager.checkIfDue(app) }
+        // 뷰어 임시 저장소: 용량을 넘은 만큼 오래 안 본 글부터 정리
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            io.github.arcadownloader.viewer.ViewCache.trim(app, app.settings.current().viewCacheMb)
+        }
+    }
+
+    fun setViewCacheMb(mb: Int) = viewModelScope.launch {
+        app.settings.setViewCacheMb(mb)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { io.github.arcadownloader.viewer.ViewCache.trim(app, mb) }
     }
 
     fun checkUpdate() = viewModelScope.launch { UpdateManager.check(app, manual = true) }
