@@ -75,7 +75,7 @@ fun storageLabel(p: ArchivePost): String = when (p.storage) {
 /** "보관함" 탭: 글 목록, 제목 검색, 저장 위치/채널/계정 필터 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
+fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -> Unit) {
     val context = LocalContext.current
     val rows by vm.rows.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
@@ -222,21 +222,17 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                 )
             }
             if (shelf) {
-                val cases = Bookshelf.pack(rows).chunked(Bookshelf.SHELVES_PER_CASE)
-                cases.forEachIndexed { i, shelves ->
-                    item(key = "case-$i") {
-                        BookCase(
-                            number = i + 1,
-                            shelves = shelves,
-                            selected = selected,
-                            pulledId = pulled?.post?.id,
-                            onTap = { row ->
-                                if (selected.isEmpty()) pulled = row
-                                else selected = if (row.post.id in selected) selected - row.post.id else selected + row.post.id
-                            },
-                            onLongPress = { row -> selected = selected + row.post.id },
-                        )
-                    }
+                if (rows.isNotEmpty()) item(key = "rack") {
+                    RackPager(
+                        rows = rows,
+                        selected = selected,
+                        pulledId = pulled?.post?.id,
+                        onTap = { row ->
+                            if (selected.isEmpty()) pulled = row
+                            else selected = if (row.post.id in selected) selected - row.post.id else selected + row.post.id
+                        },
+                        onLongPress = { row -> selected = selected + row.post.id },
+                    )
                 }
             } else items(rows, key = { it.post.id }) { row ->
                 Row(
@@ -279,7 +275,8 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
         PulledBook(
             row = row,
             category = row.post.categoryId?.let { catNames[it] },
-            onOpen = { pulled = null; onOpen(row.post.id) },
+            onRead = { pulled = null; onRead(row.post.id) },
+            onInfo = { pulled = null; onOpen(row.post.id) },
             onPutBack = { pulled = null },
         )
     }

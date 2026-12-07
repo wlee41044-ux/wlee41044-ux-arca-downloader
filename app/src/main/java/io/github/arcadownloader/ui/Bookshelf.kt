@@ -4,7 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,192 +20,220 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.Constraints
-import io.github.arcadownloader.R
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import io.github.arcadownloader.R
+import io.github.arcadownloader.data.ArchivePost
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * 책장: 진짜 책장 3D 모델(Poly Haven "Wooden Bookshelf", CC0)을 깨끗한 원목으로 다시 칠해 바로 앞에서 찍은 그림 위에
- * 선반마다 책을 표지가 보이게 세워 둠. 선반이 다 차면 아래에 책장을 하나 더.
+ * 서재 모드: 거치형 2단 책 진열대(원목 무늬 텍스처로 렌더링한 그림) 위에 표지가 보이게 책을 기대 세움.
+ * 한 단에 5권, 진열대 하나에 10권. 양옆 화살표(또는 밀기)로 다음 진열대로 넘어감.
  */
 object Bookshelf {
-    /** 그림 가로 : 세로 */
-    const val ASPECT = 1163f / 1698f
+    /** 진열대 그림 가로 : 세로 */
+    const val ASPECT = 1260f / 891f
 
-    /** 선반 6단 (위부터): 책 앞면 기준 가로 시작·끝, 선반 윗면, 위 선반 아랫면 (그림 비율) */
-    val SLOTS: List<FloatArray> = listOf(
-        floatArrayOf(0.0983f, 0.9017f, 0.2189f, 0.0571f),
-        floatArrayOf(0.0983f, 0.9017f, 0.3959f, 0.2391f),
-        floatArrayOf(0.0983f, 0.9017f, 0.5413f, 0.4161f),
-        floatArrayOf(0.0983f, 0.9017f, 0.6733f, 0.5614f),
-        floatArrayOf(0.0983f, 0.9017f, 0.8017f, 0.6935f),
-        floatArrayOf(0.0983f, 0.9017f, 0.9319f, 0.8219f),
+    /** 단 2개 (위부터): 책 자리 가로 시작·끝, 책 바닥, 책 꼭대기 (그림 비율, 렌더링할 때 투영해서 잼) */
+    val TIERS: List<FloatArray> = listOf(
+        floatArrayOf(0.1386f, 0.8524f, 0.5253f, 0.2983f),
+        floatArrayOf(0.1200f, 0.8700f, 0.8991f, 0.6509f),
     )
-    val SHELVES_PER_CASE = SLOTS.size
 
-    /** 한 선반에 책 수 (표지 가로 = 선반 너비를 이만큼 나눔) */
-    const val BOOKS_PER_SHELF = 7
+    /** 단 앞 턱 (책 아래쪽을 가림): 가로 시작·끝, 위, 아래 (그림 비율) */
+    val LIPS: List<FloatArray> = listOf(
+        floatArrayOf(0.1213f, 0.8787f, 0.4983f, 0.5411f),
+        floatArrayOf(0.1015f, 0.8985f, 0.8762f, 0.9212f),
+    )
+
+    const val PER_TIER = 5
+    val PER_RACK = PER_TIER * TIERS.size
+
+    /** 받침판이 뒤로 기운 각도 (책도 같이 기댐) */
+    const val LEAN = 15f
 
     /** 표지 가로 : 세로 (만화책 단행본) */
     const val COVER_ASPECT = 0.70f
 
-    /** 선반별로 나누기 */
-    fun pack(rows: List<ArchiveRow>): List<List<ArchiveRow>> = rows.chunked(BOOKS_PER_SHELF)
-
     /** 썸네일이 없을 때 표지 색 */
     private val COLORS = listOf(Color(0xFF3B4A5A), Color(0xFF5A3B3B), Color(0xFF3F5245), Color(0xFF4A4038), Color(0xFF2F2F35))
-    fun color(p: io.github.arcadownloader.data.ArchivePost): Color = COLORS[abs(p.id.toInt()) % COLORS.size]
+    fun color(p: ArchivePost): Color = COLORS[abs(p.id.toInt()) % COLORS.size]
 }
 
-/** 책장 하나: 책장 사진 위에 선반마다 표지가 보이게 세운 책 */
+/** 진열대 여러 개를 옆으로 넘김: 양옆 화살표, 아래에 "n / 전체" */
 @Composable
-fun BookCase(
-    number: Int,
-    shelves: List<List<ArchiveRow>>,
+fun RackPager(
+    rows: List<ArchiveRow>,
     selected: Set<Long>,
     pulledId: Long?,
     onTap: (ArchiveRow) -> Unit,
     onLongPress: (ArchiveRow) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        Text("책장 $number", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Box(
-            Modifier
-                .padding(top = 4.dp)
-                .fillMaxWidth()
-                .aspectRatio(Bookshelf.ASPECT)
-                .clip(RoundedCornerShape(6.dp)),
-        ) {
-            Image(
-                painterResource(R.drawable.bookcase_front), contentDescription = null,
-                contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize(),
-            )
-            Layout(content = {
-                for (i in 0 until Bookshelf.SHELVES_PER_CASE) {
-                    Box(Modifier.layoutId(i)) {
-                        shelves.getOrNull(i)?.let { ShelfBooks(it, selected, pulledId, onTap, onLongPress) }
-                    }
-                }
-            }) { measurables, constraints ->
-                val w = constraints.maxWidth
-                val h = constraints.maxHeight
-                // 표지 크기는 모든 선반에서 같게: 선반 너비 / 권 수, 가장 낮은 선반에도 들어가게
-                val shelfW = (Bookshelf.SLOTS[0][1] - Bookshelf.SLOTS[0][0]) * w
-                val minH = Bookshelf.SLOTS.minOf { it[2] - it[3] } * h * 0.86f
-                val coverW = minOf(shelfW / Bookshelf.BOOKS_PER_SHELF * 0.86f, minH * Bookshelf.COVER_ASPECT)
-                val coverH = coverW / Bookshelf.COVER_ASPECT
-                val placeables = measurables.map { m ->
-                    val r = Bookshelf.SLOTS[m.layoutId as Int]
-                    m.measure(Constraints.fixed(((r[1] - r[0]) * w).toInt(), coverH.toInt()))
-                }
-                layout(w, h) {
-                    placeables.forEachIndexed { i, pl ->
-                        val r = Bookshelf.SLOTS[i]
-                        pl.place((r[0] * w).toInt(), (r[2] * h - coverH).toInt())
-                    }
-                }
+    val racks = rows.chunked(Bookshelf.PER_RACK).ifEmpty { listOf(emptyList()) }
+    val pager = rememberPagerState { racks.size }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth()) {
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
+                BookRack(racks[page], selected, pulledId, onTap, onLongPress)
+            }
+            val colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.38f), contentColor = Color.White)
+            if (pager.currentPage > 0) {
+                FilledIconButton(
+                    onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+                    colors = colors, modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp).size(36.dp),
+                ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "이전 진열대") }
+            }
+            if (pager.currentPage < racks.size - 1) {
+                FilledIconButton(
+                    onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
+                    colors = colors, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(36.dp),
+                ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "다음 진열대") }
             }
         }
+        Text(
+            "${pager.currentPage + 1} / ${racks.size}",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 
-/** 선반 한 단: 표지를 고르게 늘어놓음 */
+/** 진열대 하나: 그림 위에 단마다 책 5권을 기대 세우고, 앞 턱을 다시 그려 책 아래를 가림 */
 @Composable
-private fun ShelfBooks(
+private fun BookRack(
     books: List<ArchiveRow>,
     selected: Set<Long>,
     pulledId: Long?,
     onTap: (ArchiveRow) -> Unit,
     onLongPress: (ArchiveRow) -> Unit,
 ) {
-    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.Bottom) {
-        for (k in 0 until Bookshelf.BOOKS_PER_SHELF) {
-            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
-                books.getOrNull(k)?.let { Cover(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress) }
+    val rack = ImageBitmap.imageResource(R.drawable.display_rack)
+    Box(Modifier.fillMaxWidth().aspectRatio(Bookshelf.ASPECT).clip(RoundedCornerShape(6.dp))) {
+        Image(rack, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+        Layout(content = {
+            for (t in Bookshelf.TIERS.indices) {
+                val tier = books.drop(t * Bookshelf.PER_TIER).take(Bookshelf.PER_TIER)
+                Row(Modifier.layoutId(t), verticalAlignment = Alignment.Bottom) {
+                    for (k in 0 until Bookshelf.PER_TIER) {
+                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                            tier.getOrNull(k)?.let { RackCover(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress) }
+                        }
+                    }
+                }
+            }
+        }) { measurables, constraints ->
+            val w = constraints.maxWidth
+            val h = constraints.maxHeight
+            val placeables = measurables.map { m ->
+                val r = Bookshelf.TIERS[m.layoutId as Int]
+                // 뒤로 기운 책은 앞에서 보면 cos(15°)만큼 짧아 보이므로 원래 높이로 잡고 기울임
+                val tierH = (r[2] - r[3]) * h / 0.966f
+                m.measure(Constraints.fixed(((r[1] - r[0]) * w).roundToInt(), tierH.roundToInt()))
+            }
+            layout(w, h) {
+                placeables.forEachIndexed { i, pl ->
+                    val r = Bookshelf.TIERS[i]
+                    pl.place((r[0] * w).roundToInt(), (r[2] * h).roundToInt() - pl.height)
+                }
+            }
+        }
+        // 앞 턱: 같은 그림의 그 부분만 책 위에 다시 그림
+        Canvas(Modifier.fillMaxSize()) {
+            for (l in Bookshelf.LIPS) {
+                drawImage(
+                    rack,
+                    srcOffset = IntOffset((l[0] * rack.width).roundToInt(), (l[2] * rack.height).roundToInt()),
+                    srcSize = IntSize(((l[1] - l[0]) * rack.width).roundToInt(), ((l[3] - l[2]) * rack.height).roundToInt()),
+                    dstOffset = IntOffset((l[0] * size.width).roundToInt(), (l[2] * size.height).roundToInt()),
+                    dstSize = IntSize(((l[1] - l[0]) * size.width).roundToInt(), ((l[3] - l[2]) * size.height).roundToInt()),
+                )
             }
         }
     }
 }
 
-/** 세워 둔 책의 표지: 첫 장 썸네일, 왼쪽 책등 쪽 접힌 자국, 오른쪽 종이 단면, 그림자 */
+/** 진열대에 기대 세운 책: 아래를 축으로 뒤로 기울임 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Cover(
+private fun RackCover(
     row: ArchiveRow,
     isSelected: Boolean,
     pulled: Boolean,
     onTap: (ArchiveRow) -> Unit,
     onLongPress: (ArchiveRow) -> Unit,
 ) {
-    val p = row.post
-    // 꺼낼 때: 위로 빠지면서 사라짐
+    // 꺼낼 때: 똑바로 일어서며 위로 빠지고 사라짐
     val lift by animateFloatAsState(if (pulled) 1f else 0f, tween(260, easing = FastOutSlowInEasing), label = "lift")
     val density = LocalDensity.current
     Box(
         Modifier
+            .padding(horizontal = 3.dp)
             .fillMaxHeight()
-            .aspectRatio(Bookshelf.COVER_ASPECT)
+            .aspectRatio(Bookshelf.COVER_ASPECT, matchHeightConstraintsFirst = true)
             .graphicsLayer {
-                translationY = -with(density) { 20.dp.toPx() } * lift
+                transformOrigin = TransformOrigin(0.5f, 1f)
+                rotationX = Bookshelf.LEAN * (1f - lift)
+                cameraDistance = 14f * density.density
+                translationY = -with(density) { 22.dp.toPx() } * lift
                 alpha = 1f - lift
             }
-            .shadow(4.dp, RoundedCornerShape(topStart = 1.dp, bottomStart = 1.dp, topEnd = 2.dp, bottomEnd = 2.dp))
+            .shadow(5.dp, RoundedCornerShape(topStart = 1.dp, bottomStart = 1.dp, topEnd = 2.dp, bottomEnd = 2.dp))
             .background(Color(0xFFF1ECE2))
             .then(if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier)
             .combinedClickable(onClick = { onTap(row) }, onLongClick = { onLongPress(row) }),
     ) {
-        Box(Modifier.fillMaxSize().padding(end = 1.5.dp).background(Bookshelf.color(p))) {
-            row.thumb?.let {
-                AsyncImage(model = File(it), contentDescription = p.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            } ?: Text(
-                p.title, color = Color(0xFFEDE6D8), fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 4,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(3.dp),
-            )
-            // 책등 쪽 접힌 자국과 표지 광택
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.horizontalGradient(
-                        0f to Color.Black.copy(alpha = 0.35f), 0.05f to Color.White.copy(alpha = 0.22f), 0.09f to Color.Black.copy(alpha = 0.12f),
-                        0.14f to Color.Transparent, 0.7f to Color.White.copy(alpha = 0.05f), 1f to Color.Black.copy(alpha = 0.1f),
-                    ),
-                ),
-            )
-        }
+        CoverFace(row, Modifier.fillMaxSize().padding(end = 1.5.dp))
         // 종이 단면
         Box(
             Modifier.align(Alignment.CenterEnd).width(1.5.dp).fillMaxHeight()
@@ -212,69 +242,131 @@ private fun Cover(
     }
 }
 
-/** 꺼낸 책: 표지(첫 장 썸네일)가 펼쳐지듯 나타남 */
+/** 표지: 첫 장 썸네일 + 책등 쪽 접힌 자국과 광택 */
+@Composable
+private fun CoverFace(row: ArchiveRow, modifier: Modifier, titleSize: Int = 8) {
+    val p = row.post
+    Box(modifier.background(Bookshelf.color(p))) {
+        row.thumb?.let {
+            AsyncImage(model = File(it), contentDescription = p.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } ?: Text(
+            p.title, color = Color(0xFFEDE6D8), fontSize = titleSize.sp, fontWeight = FontWeight.Bold, maxLines = 4,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(4.dp),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to Color.Black.copy(alpha = 0.35f), 0.05f to Color.White.copy(alpha = 0.22f), 0.09f to Color.Black.copy(alpha = 0.12f),
+                    0.14f to Color.Transparent, 0.7f to Color.White.copy(alpha = 0.05f), 1f to Color.Black.copy(alpha = 0.1f),
+                ),
+            ),
+        )
+    }
+}
+
+/**
+ * 꺼낸 책: 진열대에서 기운 채로 빠져나와 똑바로 서며 다가옴.
+ * [읽기](또는 표지 누르기) → 표지가 책등을 축으로 펼쳐지고 읽기 화면으로.
+ */
 @Composable
 fun PulledBook(
     row: ArchiveRow,
     category: String?,
-    onOpen: () -> Unit,
+    onRead: () -> Unit,
+    onInfo: () -> Unit,
     onPutBack: () -> Unit,
 ) {
     val p = row.post
     val scope = rememberCoroutineScope()
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(row.post.id) { progress.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
-    fun close() = scope.launch {
-        progress.animateTo(0f, tween(260))
-        onPutBack()
+    val pull = remember { Animatable(0f) }
+    val open = remember { Animatable(0f) }
+    var opening by remember { mutableStateOf(false) }
+    LaunchedEffect(row.post.id) { pull.animateTo(1f, tween(480, easing = FastOutSlowInEasing)) }
+    fun close() {
+        if (opening) return
+        scope.launch {
+            pull.animateTo(0f, tween(280))
+            onPutBack()
+        }
+    }
+    fun read() {
+        if (opening) return
+        opening = true
+        scope.launch {
+            open.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+            onRead()
+        }
     }
     Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f * progress.value))
+                .background(Color.Black.copy(alpha = 0.6f * pull.value))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { close() },
             contentAlignment = Alignment.Center,
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth(0.78f)
-                    .graphicsLayer {
-                        val t = progress.value
-                        // 책장에서 위로 빠져나와 돌면서 표지가 보임
-                        translationY = (1f - t) * 600f
-                        rotationY = (1f - t) * -85f
-                        scaleX = 0.4f + 0.6f * t
-                        scaleY = 0.4f + 0.6f * t
-                        alpha = t.coerceIn(0f, 1f)
-                        cameraDistance = 12f * density
-                    }
-                    .shadow(16.dp, RoundedCornerShape(4.dp, 10.dp, 10.dp, 4.dp))
-                    .clip(RoundedCornerShape(4.dp, 10.dp, 10.dp, 4.dp))
-                    .background(Color(0xFFE4E3DF))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
-            ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(0.72f).background(Color(0xFF111111))) {
-                    row.thumb?.let {
-                        AsyncImage(model = File(it), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    } ?: Text("썸네일 없음", color = Color.White, modifier = Modifier.align(Alignment.Center))
-                    // 책 접히는 부분(책등 쪽) 음영
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.62f)
+                        .aspectRatio(Bookshelf.COVER_ASPECT)
+                        .graphicsLayer {
+                            val t = pull.value
+                            translationY = (1f - t) * 700f
+                            rotationX = (1f - t) * Bookshelf.LEAN * 2
+                            rotationZ = (1f - t) * -6f
+                            scaleX = 0.35f + 0.65f * t
+                            scaleY = 0.35f + 0.65f * t
+                            alpha = t
+                            cameraDistance = 14f * density
+                        },
+                ) {
+                    // 표지 밑의 첫 장 (표지가 펼쳐지면 보임)
                     Box(
-                        Modifier.fillMaxHeight().width(16.dp)
-                            .background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.45f), 0.45f to Color.White.copy(alpha = 0.18f), 1f to Color.Transparent)),
-                    )
+                        Modifier.fillMaxSize().shadow(12.dp, RoundedCornerShape(2.dp)).background(Color(0xFFF7F3EA)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            p.title, color = Color(0xFF3A342C), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(16.dp),
+                        )
+                        Box(
+                            Modifier.align(Alignment.CenterStart).fillMaxHeight().width(18.dp)
+                                .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent))),
+                        )
+                    }
+                    // 표지: 왼쪽(책등)을 축으로 펼쳐짐. 반 넘게 넘어가면 뒷면이라 숨김
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                                rotationY = -175f * open.value
+                                cameraDistance = 10f * density
+                                alpha = if (open.value > 0.5f) 0f else 1f
+                            }
+                            .shadow(14.dp, RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 4.dp, bottomEnd = 4.dp))
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
+                    ) {
+                        CoverFace(row, Modifier.fillMaxSize(), titleSize = 16)
+                    }
                 }
-                val ink = Color(0xFF2A2622)
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(p.title, color = ink, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.graphicsLayer { alpha = (pull.value - open.value * 2f).coerceIn(0f, 1f) },
+                ) {
+                    Text(
+                        p.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp),
+                    )
                     Text(
                         listOfNotNull("${p.imageCount}장", storageLabel(p), category?.let { "분류: $it" }).joinToString(" · "),
-                        color = ink.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        Button(onClick = { onOpen() }) { Text("펼쳐 보기") }
-                        OutlinedButton(onClick = { close() }) { Text("다시 꽂기", color = ink) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                        Button(onClick = { read() }) { Text("읽기") }
+                        OutlinedButton(onClick = { if (!opening) onInfo() }) { Text("글 정보", color = Color.White) }
+                        TextButton(onClick = { close() }) { Text("다시 꽂기", color = Color.White) }
                     }
                 }
             }

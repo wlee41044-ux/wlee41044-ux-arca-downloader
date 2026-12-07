@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.arcadownloader.viewer.BookReader
 import io.github.arcadownloader.viewer.ViewerViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -21,6 +22,8 @@ object Routes {
     fun review(postId: Long) = "review/$postId"
     const val ARCHIVE = "archive/{archiveId}"
     fun archive(id: Long) = "archive/$id"
+    const val READ = "read/{archiveId}"
+    fun read(id: Long) = "read/$id"
 }
 
 @Composable
@@ -43,6 +46,7 @@ fun AppNav(vm: MainViewModel) {
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) },
                 onOpenReview = { nav.navigate(Routes.review(it)) },
                 onOpenArchive = { nav.navigate(Routes.archive(it)) },
+                onReadArchive = { nav.navigate(Routes.read(it)) },
             )
         }
         composable(
@@ -61,6 +65,17 @@ fun AppNav(vm: MainViewModel) {
                 entry.arguments?.getLong("archiveId") ?: -1,
                 onBack = { nav.popBackStack() },
                 onOpenAccounts = { nav.navigate(Routes.ACCOUNTS) },
+            )
+        }
+        composable(
+            Routes.READ,
+            arguments = listOf(navArgument("archiveId") { type = NavType.LongType }),
+        ) { entry ->
+            BookReader(
+                archiveVm,
+                viewModel<ViewerViewModel>(),
+                entry.arguments?.getLong("archiveId") ?: -1,
+                onClose = { nav.popBackStack() },
             )
         }
         composable(Routes.SETTINGS) {
