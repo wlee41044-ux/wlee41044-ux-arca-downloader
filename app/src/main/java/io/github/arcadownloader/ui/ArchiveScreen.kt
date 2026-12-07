@@ -94,7 +94,6 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
     val drivePosts by vm.drivePosts.collectAsStateWithLifecycle()
     val shelf by vm.shelf.collectAsStateWithLifecycle()
     var pulled by remember { mutableStateOf<ArchiveRow?>(null) }
-    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val selectedPosts = rows.map { it.post }.filter { it.id in selected }
     val catNames = categories.associate { it.id to it.name }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
@@ -223,9 +222,7 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                 )
             }
             if (shelf) {
-                // 책장 너비 = 화면 - 바깥 여백
-                val shelfWidth = Bookshelf.shelfWidth(screenWidth - 32.dp - 12.dp)
-                val cases = Bookshelf.pack(rows, shelfWidth).chunked(Bookshelf.SHELVES_PER_CASE)
+                val cases = Bookshelf.pack(rows).chunked(Bookshelf.SHELVES_PER_CASE)
                 cases.forEachIndexed { i, shelves ->
                     item(key = "case-$i") {
                         BookCase(
