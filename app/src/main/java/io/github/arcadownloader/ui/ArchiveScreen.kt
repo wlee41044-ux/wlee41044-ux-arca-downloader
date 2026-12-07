@@ -75,7 +75,7 @@ fun storageLabel(p: ArchivePost): String = when (p.storage) {
 /** "보관함" 탭: 글 목록, 제목 검색, 저장 위치/채널/계정 필터 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -> Unit) {
+fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -> Unit, onPlay: (Long) -> Unit) {
     val context = LocalContext.current
     val rows by vm.rows.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
@@ -275,7 +275,7 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -
         PulledBook(
             row = row,
             category = row.post.categoryId?.let { catNames[it] },
-            onRead = { pulled = null; onRead(row.post.id) },
+            onRead = { pulled = null; if (row.video) onPlay(row.post.id) else onRead(row.post.id) },
             onInfo = { pulled = null; onOpen(row.post.id) },
             onPutBack = { pulled = null },
         )

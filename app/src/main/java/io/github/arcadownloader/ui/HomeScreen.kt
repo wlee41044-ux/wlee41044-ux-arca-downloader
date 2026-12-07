@@ -27,6 +27,7 @@ fun HomeScreen(
     onOpenReview: (Long) -> Unit,
     onOpenArchive: (Long) -> Unit,
     onReadArchive: (Long) -> Unit,
+    onPlayArchive: (Long) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Scaffold(
@@ -50,7 +51,7 @@ fun HomeScreen(
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
                 0 -> MainScreen(vm, onOpenSettings = onOpenSettings, onOpenReview = onOpenReview)
-                else -> ArchiveScreen(archiveVm, onOpen = onOpenArchive, onRead = onReadArchive)
+                else -> ArchiveScreen(archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive)
             }
         }
     }

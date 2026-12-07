@@ -167,7 +167,10 @@ private fun BookRack(
                 Row(Modifier.layoutId(t), verticalAlignment = Alignment.Bottom) {
                     for (k in 0 until Bookshelf.PER_TIER) {
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
-                            tier.getOrNull(k)?.let { RackCover(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress) }
+                            tier.getOrNull(k)?.let {
+                                if (it.video) RackCassette(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress)
+                                else RackCover(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress)
+                            }
                         }
                     }
                 }
@@ -242,6 +245,42 @@ private fun RackCover(
     }
 }
 
+/** 영상 글: 진열대에 기대 세운 카세트테이프 (투명 케이스에 든 모양, 책보다 조금 넓고 낮음) */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RackCassette(
+    row: ArchiveRow,
+    isSelected: Boolean,
+    pulled: Boolean,
+    onTap: (ArchiveRow) -> Unit,
+    onLongPress: (ArchiveRow) -> Unit,
+) {
+    val lift by animateFloatAsState(if (pulled) 1f else 0f, tween(260, easing = FastOutSlowInEasing), label = "lift")
+    val density = LocalDensity.current
+    Box(
+        Modifier
+            .padding(horizontal = 1.dp)
+            .fillMaxWidth()
+            .aspectRatio(Cassette.ASPECT * 0.94f)
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(0.5f, 1f)
+                rotationX = Bookshelf.LEAN * (1f - lift)
+                cameraDistance = 14f * density.density
+                translationY = -with(density) { 22.dp.toPx() } * lift
+                alpha = 1f - lift
+            }
+            .shadow(5.dp, RoundedCornerShape(3.dp))
+            // 투명 케이스
+            .background(Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x33D8DDE2))))
+            .border(if (isSelected) 2.dp else 0.5.dp, if (isSelected) MaterialTheme.colorScheme.primary else Color(0x88FFFFFF), RoundedCornerShape(3.dp))
+            .combinedClickable(onClick = { onTap(row) }, onLongClick = { onLongPress(row) })
+            .padding(horizontal = 2.dp, vertical = 2.5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CassetteArt(row.post.title, row.post.id, Modifier.fillMaxSize(), titleSize = 5.sp)
+    }
+}
+
 /** 표지: 첫 장 썸네일 + 책등 쪽 접힌 자국과 광택 */
 @Composable
 private fun CoverFace(row: ArchiveRow, modifier: Modifier, titleSize: Int = 8) {
@@ -267,6 +306,7 @@ private fun CoverFace(row: ArchiveRow, modifier: Modifier, titleSize: Int = 8) {
 /**
  * 꺼낸 책: 진열대에서 기운 채로 빠져나와 똑바로 서며 다가옴.
  * [읽기](또는 표지 누르기) → 표지가 책등을 축으로 펼쳐지고 읽기 화면으로.
+ * 영상 글은 카세트테이프: [재생] → 릴이 돌며 커지고 재생 화면으로 (onRead 를 부르는 쪽이 화면을 고름).
  */
 @Composable
 fun PulledBook(
@@ -306,49 +346,76 @@ fun PulledBook(
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.62f)
-                        .aspectRatio(Bookshelf.COVER_ASPECT)
-                        .graphicsLayer {
-                            val t = pull.value
-                            translationY = (1f - t) * 700f
-                            rotationX = (1f - t) * Bookshelf.LEAN * 2
-                            rotationZ = (1f - t) * -6f
-                            scaleX = 0.35f + 0.65f * t
-                            scaleY = 0.35f + 0.65f * t
-                            alpha = t
-                            cameraDistance = 14f * density
-                        },
-                ) {
-                    // 표지 밑의 첫 장 (표지가 펼쳐지면 보임)
-                    Box(
-                        Modifier.fillMaxSize().shadow(12.dp, RoundedCornerShape(2.dp)).background(Color(0xFFF7F3EA)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            p.title, color = Color(0xFF3A342C), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(16.dp),
-                        )
-                        Box(
-                            Modifier.align(Alignment.CenterStart).fillMaxHeight().width(18.dp)
-                                .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent))),
-                        )
-                    }
-                    // 표지: 왼쪽(책등)을 축으로 펼쳐짐. 반 넘게 넘어가면 뒷면이라 숨김
+                if (row.video) {
+                    // 카세트: 케이스에서 빠져나와 다가오고, [재생]하면 릴이 돌며 창 쪽으로 커짐
+                    val spin by rememberReelSpin(opening)
                     Box(
                         Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth(0.86f)
+                            .aspectRatio(Cassette.ASPECT)
                             .graphicsLayer {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                rotationY = -175f * open.value
-                                cameraDistance = 10f * density
-                                alpha = if (open.value > 0.5f) 0f else 1f
+                                val t = pull.value
+                                val o = open.value
+                                translationY = (1f - t) * 700f
+                                rotationX = (1f - t) * Bookshelf.LEAN * 2
+                                rotationZ = (1f - t) * -6f
+                                val sc = (0.35f + 0.65f * t) * (1f + 0.5f * o)
+                                scaleX = sc
+                                scaleY = sc
+                                transformOrigin = TransformOrigin(0.5f, Cassette.REEL_Y)
+                                alpha = t
+                                cameraDistance = 14f * density
                             }
-                            .shadow(14.dp, RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 4.dp, bottomEnd = 4.dp))
+                            .shadow(16.dp, RoundedCornerShape(6.dp))
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
                     ) {
-                        CoverFace(row, Modifier.fillMaxSize(), titleSize = 16)
+                        CassetteArt(p.title, p.id, Modifier.fillMaxSize(), spin = spin, titleSize = 13.sp)
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.62f)
+                            .aspectRatio(Bookshelf.COVER_ASPECT)
+                            .graphicsLayer {
+                                val t = pull.value
+                                translationY = (1f - t) * 700f
+                                rotationX = (1f - t) * Bookshelf.LEAN * 2
+                                rotationZ = (1f - t) * -6f
+                                scaleX = 0.35f + 0.65f * t
+                                scaleY = 0.35f + 0.65f * t
+                                alpha = t
+                                cameraDistance = 14f * density
+                            },
+                    ) {
+                        // 표지 밑의 첫 장 (표지가 펼쳐지면 보임)
+                        Box(
+                            Modifier.fillMaxSize().shadow(12.dp, RoundedCornerShape(2.dp)).background(Color(0xFFF7F3EA)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                p.title, color = Color(0xFF3A342C), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(16.dp),
+                            )
+                            Box(
+                                Modifier.align(Alignment.CenterStart).fillMaxHeight().width(18.dp)
+                                    .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.18f), Color.Transparent))),
+                            )
+                        }
+                        // 표지: 왼쪽(책등)을 축으로 펼쳐짐. 반 넘게 넘어가면 뒷면이라 숨김
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    rotationY = -175f * open.value
+                                    cameraDistance = 10f * density
+                                    alpha = if (open.value > 0.5f) 0f else 1f
+                                }
+                                .shadow(14.dp, RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 4.dp, bottomEnd = 4.dp))
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
+                        ) {
+                            CoverFace(row, Modifier.fillMaxSize(), titleSize = 16)
+                        }
                     }
                 }
                 Column(
@@ -360,11 +427,11 @@ fun PulledBook(
                         textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp),
                     )
                     Text(
-                        listOfNotNull("${p.imageCount}장", storageLabel(p), category?.let { "분류: $it" }).joinToString(" · "),
+                        listOfNotNull(if (row.video) "영상 테이프 · 파일 ${p.imageCount}개" else "${p.imageCount}장", storageLabel(p), category?.let { "분류: $it" }).joinToString(" · "),
                         color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        Button(onClick = { read() }) { Text("읽기") }
+                        Button(onClick = { read() }) { Text(if (row.video) "재생" else "읽기") }
                         OutlinedButton(onClick = { if (!opening) onInfo() }) { Text("글 정보", color = Color.White) }
                         TextButton(onClick = { close() }) { Text("다시 꽂기", color = Color.White) }
                     }

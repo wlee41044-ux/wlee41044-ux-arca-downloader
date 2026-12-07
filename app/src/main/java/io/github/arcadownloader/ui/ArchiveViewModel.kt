@@ -41,6 +41,8 @@ data class ArchiveRow(
     val thumb: String?,
     /** 이 글이 저장된 계정이 연결이 끊겼거나 로그인이 만료됨 */
     val needsReauth: Boolean,
+    /** 첫 파일이 영상인 글 (서재 모드에서 책 대신 카세트테이프) */
+    val video: Boolean = false,
 )
 
 class ArchiveViewModel(application: Application) : AndroidViewModel(application) {
@@ -65,8 +67,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         accountDao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val all: Flow<List<ArchiveRow>> = combine(dao.observeDone(), dao.observeFirstImages(), accountDao.observeAll()) { posts, firsts, accs ->
-        val thumbs = firsts.associate { it.archiveId to it.thumbPath }
-        posts.map { p -> ArchiveRow(p, thumbs[p.id], needsReauth(p, accs)) }
+        val byPost = firsts.associateBy { it.archiveId }
+        posts.map { p ->
+            val first = byPost[p.id]
+            ArchiveRow(p, first?.thumbPath, needsReauth(p, accs), video = first != null && io.github.arcadownloader.core.FileNames.isVideo(first.fileName))
+        }
     }
 
     /** 책장 모양으로 보기 */
