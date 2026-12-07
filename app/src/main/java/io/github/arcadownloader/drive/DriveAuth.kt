@@ -39,9 +39,10 @@ object DriveAuth {
         } catch (e: UserRecoverableAuthException) {
             throw DriveAuthException("다시 로그인 필요 ($email)", e.intent)
         } catch (e: GoogleAuthException) {
+            val code = e.message.orEmpty().replace("_", "").lowercase()
             val msg = when {
-                e.message?.contains("UNREGISTERED_ON_API_CONSOLE") == true ->
-                    "구글 콘솔에 앱이 등록되지 않았어요 (README 의 구글 콘솔 설정 확인: 패키지명/SHA-1)"
+                "unregisteredonapiconsole" in code ->
+                    "구글 클라우드 콘솔에 이 앱이 아직 등록되지 않았어요. README 6장대로 Android 클라이언트 ID(패키지명 + SHA-1)를 만들어 주세요"
                 e.message?.contains("BadUsername") == true -> "이 기기에 $email 계정이 없어요"
                 else -> "구글 로그인 실패: ${e.message}"
             }
