@@ -8,7 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
-import io.github.arcadownloader.ui.AppTheme
+import io.github.arcadownloader.stickers.StickerTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
@@ -24,7 +24,7 @@ class StickerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch { StickerStore.refresh(this@StickerActivity) }
         if (savedInstanceState == null) handle(intent)
-        setContent { AppTheme { StickerBookScreen(fresh, onClose = { finish() }) } }
+        setContent { StickerTheme { StickerBookScreen(fresh, onClose = { finish() }) } }
     }
 
     override fun onNewIntent(intent: Intent) {

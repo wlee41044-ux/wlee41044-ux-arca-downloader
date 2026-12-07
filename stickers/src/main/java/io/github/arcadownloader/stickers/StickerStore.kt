@@ -2,7 +2,6 @@ package io.github.arcadownloader.stickers
 
 import android.content.Context
 import android.net.Uri
-import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.StickerBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,8 +47,8 @@ object StickerStore {
 
     /** 이미지 주소(공유된 글자)를 받아서 붙임 */
     suspend fun addUrl(context: Context, url: String): File = withContext(Dispatchers.IO) {
-        val req = okhttp3.Request.Builder().url(url).header("User-Agent", io.github.arcadownloader.download.Http.USER_AGENT).build()
-        ArcaApp.from(context).http.newCall(req).execute().use { res ->
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36").build()
+        (context.applicationContext as StickerApp).http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IOException("받지 못했어요 (${res.code})")
             val type = res.body?.contentType()
             if (type?.type != "image") throw IOException("사진 주소가 아니에요")

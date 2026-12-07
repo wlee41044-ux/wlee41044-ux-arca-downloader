@@ -54,32 +54,6 @@
             </intent-filter>
         </activity>
 
-        <!-- 짤 스티커북: 런처·공유 메뉴에 따로 뜨는 앱 (한 권뿐인 책에 짤을 붙임) -->
-        <activity
-            android:name=".stickers.StickerActivity"
-            android:exported="true"
-            android:icon="@mipmap/ic_stickers"
-            android:roundIcon="@mipmap/ic_stickers"
-            android:label="@string/sticker_app_name"
-            android:launchMode="singleTask"
-            android:taskAffinity="io.github.arcadownloader.stickers">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <action android:name="android.intent.action.SEND_MULTIPLE" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="image/*" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
-        </activity>
-
         <service
             android:name=".download.DownloadService"
             android:exported="false"

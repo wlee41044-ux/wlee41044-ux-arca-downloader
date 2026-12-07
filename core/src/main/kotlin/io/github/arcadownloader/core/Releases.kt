@@ -32,7 +32,9 @@ object Releases {
         val tag = obj.str("tag_name") ?: return null
         val apk = obj["assets"]?.jsonArray
             ?.map { it.jsonObject }
-            ?.firstOrNull { it.str("name")?.endsWith(".apk", ignoreCase = true) == true }
+            ?.filter { it.str("name")?.endsWith(".apk", ignoreCase = true) == true }
+            // 같은 릴리스의 짤 스티커북 APK 는 앱 업데이트 대상이 아님
+            ?.let { list -> list.firstOrNull { it.str("name")?.startsWith("arca-downloader", ignoreCase = true) == true } ?: list.firstOrNull { it.str("name")?.startsWith("zzal-", ignoreCase = true) != true } }
             ?: return null
         val name = apk.str("name")!!
         return ReleaseInfo(

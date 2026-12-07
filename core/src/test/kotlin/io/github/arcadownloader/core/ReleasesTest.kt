@@ -13,6 +13,7 @@ class ReleasesTest {
          "body":"## 변경 내용\n- 확인 화면 추가\n",
          "assets":[
            {"name":"notes.txt","browser_download_url":"https://x/notes.txt","size":10},
+           {"name":"zzal-stickerbook-1.2.0-b57.apk","browser_download_url":"https://x/z.apk","size":5},
            {"name":"arca-downloader-1.2.0-b57.apk","browser_download_url":"https://github.com/o/r/releases/download/v1.2.0/arca-downloader-1.2.0-b57.apk","size":7154765}
          ]}
     """.trimIndent()

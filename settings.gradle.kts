@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 rootProject.name = "arca-downloader"
 include(":core")
 include(":app")
+include(":stickers")

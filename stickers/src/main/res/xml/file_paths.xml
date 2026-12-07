@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 스티커 다른 앱으로 보내기 -->
+    <files-path name="stickers" path="stickers/" />
+</paths>

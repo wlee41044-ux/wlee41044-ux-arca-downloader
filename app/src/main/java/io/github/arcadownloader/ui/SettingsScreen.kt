@@ -186,6 +186,34 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                 }
             }
 
+            // 예전(0.0.63~) 이 앱 안에 붙였던 짤: 따로 설치한 "짤 스티커북" 앱으로 옮기기
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var oldStickers by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf(java.io.File(ctx.filesDir, "stickers").listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty())
+            }
+            if (oldStickers.isNotEmpty()) SettingsSection("짤 스티커북 옮기기") {
+                Text("이 앱 안에 붙여 둔 짤 ${oldStickers.size}장")
+                Hint("짤 스티커북은 이제 따로 설치하는 앱이에요 (아이콘·앱 관리 따로). 새 앱을 설치한 뒤 [옮기기]를 누르고, 스티커북에 다 붙은 걸 보면 [이 앱에서 지우기].")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        val uris = ArrayList(oldStickers.map { androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", it) })
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE)
+                            .setType("image/*")
+                            .setPackage("io.github.arcadownloader.stickers")
+                            .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(android.content.ClipData.Item(it)) } }
+                        try { ctx.startActivity(send) } catch (_: android.content.ActivityNotFoundException) {
+                            android.widget.Toast.makeText(ctx, "짤 스티커북 앱을 먼저 설치해 주세요", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("옮기기") }
+                    OutlinedButton(onClick = {
+                        java.io.File(ctx.filesDir, "stickers").deleteRecursively()
+                        oldStickers = emptyList()
+                    }) { Text("이 앱에서 지우기") }
+                }
+            }
+
             SettingsSection("앱 정보") {
                 Text("현재 버전: ${vm.currentVersion}")
                 val statusText = when (val s = update) {
