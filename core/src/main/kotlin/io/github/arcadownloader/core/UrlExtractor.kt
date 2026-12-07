@@ -39,7 +39,12 @@ object UrlExtractor {
     }
 
     /** 보관함 "채널" 칸: 아카라이브는 채널 이름, 다른 사이트는 사이트 이름 */
-    fun channelOf(url: String): String? = when (sourceOf(url)) {
+    /** 폰에서 직접 골라 올린 글의 주소 (원본 글이 없음): "upload:<시각>" */
+    const val UPLOAD_PREFIX = "upload:"
+    const val UPLOAD_CHANNEL = "직접 올림"
+    fun isUpload(url: String) = url.startsWith(UPLOAD_PREFIX)
+
+    fun channelOf(url: String): String? = if (isUpload(url)) UPLOAD_CHANNEL else when (sourceOf(url)) {
         Source.ARCA -> ArcaApi.parsePostUrl(url)?.channel
         Source.TWITTER -> Source.TWITTER.label
         Source.TERABOX -> Source.TERABOX.label

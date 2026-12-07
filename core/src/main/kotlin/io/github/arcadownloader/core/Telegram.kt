@@ -127,7 +127,8 @@ object Telegram {
 
     /** 앨범 첫 파일 설명: 제목, 원본 주소, (몇 번째 묶음) — 1024자 제한 */
     fun caption(title: String, url: String, part: Int, parts: Int): String {
-        val tail = "\n$url" + if (parts > 1) "\n($part/$parts)" else ""
+        // 직접 올린 글은 원본 주소가 없으니 빼고
+        val tail = (if (UrlExtractor.isUpload(url)) "" else "\n$url") + if (parts > 1) "\n($part/$parts)" else ""
         val maxTitle = (1024 - tail.length).coerceAtLeast(10)
         return title.take(maxTitle) + tail
     }

@@ -84,7 +84,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     fun setShelf(value: Boolean) = viewModelScope.launch { app.settings.setArchiveShelf(value) }
 
     /** 텔레그램 + 메가로 옮길 수 있는 드라이브 글 */
-    val drivePosts: StateFlow<List<ArchivePost>> = dao.observeDone().map { list -> list.filter { ArchiveStorage.isDrive(it.storage) } }
+    val drivePosts: StateFlow<List<ArchivePost>> = dao.observeDone().map { list -> list.filter { ArchiveStorage.isDrive(it.storage) && !io.github.arcadownloader.core.UrlExtractor.isUpload(it.postUrl) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** 드라이브 글을 텔레그램(사진) + 메가(영상)로 옮기기 예약 (하나씩 차례로) */

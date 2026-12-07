@@ -96,6 +96,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Lon
             item { UpdateBanner(vm) }
             item { PermissionCard() }
             item { PasteBox(onAdd = { vm.addFromText(it, toast) }) }
+            item { UploadBox(vm, onOpenReview = onOpenReview, toast = toast) }
 
             val running = active.firstOrNull { it.status == PostStatus.RUNNING }
             item { SectionTitle("진행 중") }
@@ -223,6 +224,57 @@ private fun PasteBox(onAdd: (String) -> Unit) {
         )
         Spacer(Modifier.width(8.dp))
         Button(onClick = { onAdd(text); text = "" }, enabled = text.isNotBlank()) { Text("추가") }
+    }
+}
+
+/**
+ * 직접 올리기: 폰의 사진·영상(그 밖의 파일도)을 골라 제목을 붙이면 확인 대기 글이 되고,
+ * 확인 화면에서 평소처럼 텔레그램 + 메가 / 드라이브 / 갤러리로 저장.
+ */
+@Composable
+private fun UploadBox(vm: MainViewModel, onOpenReview: (Long) -> Unit, toast: (String) -> Unit) {
+    val importing by vm.importing.collectAsStateWithLifecycle()
+    var picked by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
+    var title by rememberSaveable { mutableStateOf("") }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> if (uris.isNotEmpty()) { picked = uris; title = "" } }
+    val busy = importing
+    if (busy != null) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("파일 가져오는 중 ${busy.first} / ${busy.second}", style = MaterialTheme.typography.bodySmall)
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { if (busy.second == 0) 0f else busy.first.toFloat() / busy.second },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else {
+        OutlinedButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
+            Text("폰에서 파일 골라 직접 올리기")
+        }
+    }
+    if (picked.isNotEmpty()) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { picked = emptyList() },
+            title = { Text("직접 올리기 (${picked.size}개)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("제목을 붙이면 확인 화면으로 가요. 거기서 저장 방식(텔레그램 + 메가 / 드라이브 / 갤러리)을 고르면 올라가요.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = title, onValueChange = { title = it }, singleLine = true,
+                        label = { Text("제목") }, placeholder = { Text("비우면 날짜_시간") }, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val list = picked
+                    picked = emptyList()
+                    vm.importFiles(list, title, onDone = onOpenReview, onError = toast)
+                }) { Text("가져오기") }
+            },
+            dismissButton = { TextButton(onClick = { picked = emptyList() }) { Text("취소") } },
+        )
     }
 }
 

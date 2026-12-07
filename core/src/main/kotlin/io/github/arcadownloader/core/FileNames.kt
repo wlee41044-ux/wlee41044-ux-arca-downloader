@@ -38,6 +38,23 @@ object FileNames {
         return index.toString().padStart(width, '0') + "." + extension(url)
     }
 
+    /**
+     * 직접 올리기로 고른 파일 이름: 고른 순서가 지켜지게 "001_원래이름.확장자".
+     * 원래 이름에 확장자가 없으면 [mimeExt](예: "jpg") 를 붙임.
+     */
+    fun uploadName(index: Int, total: Int, displayName: String?, mimeExt: String?): String {
+        val width = maxOf(3, total.toString().length)
+        val prefix = index.toString().padStart(width, '0')
+        val clean = sanitize(displayName, 100)
+        val hasExt = clean != null && clean.contains('.') && clean.substringAfterLast('.').length in 1..5
+        val ext = mimeExt?.lowercase()?.takeIf { it.isNotBlank() }
+        return when {
+            clean == null -> prefix + (ext?.let { ".$it" } ?: "")
+            hasExt || ext == null -> "${prefix}_$clean"
+            else -> "${prefix}_$clean.$ext"
+        }
+    }
+
     /** 원래 주소의 확장자 (모르면 jpg). */
     fun extension(url: String): String {
         val path = try { URI(url).path } catch (_: Exception) { url.substringBefore('?') } ?: return "jpg"

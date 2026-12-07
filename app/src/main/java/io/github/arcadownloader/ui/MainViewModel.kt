@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,6 +63,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { UpdateManager.download(app, release) }
 
     fun installUpdate(file: java.io.File) = UpdateManager.install(app, file)
+
+    /** 직접 올리기: 파일 가져오는 중 (가져온 수, 전체) */
+    val importing = MutableStateFlow<Pair<Int, Int>?>(null)
+
+    /**
+     * 직접 올리기: 폰에서 고른 파일을 확인 대기 글로 만든다 (원본 글 없음, 주소 "upload:<시각>").
+     * 임시 폴더에 다 복사한 뒤에 글을 만들어서, 확인 화면에 반쯤 복사된 글이 보이지 않게.
+     * 다 되면 onDone(글 ID) — 확인 화면에서 평소처럼 저장 방식을 고른다.
+     */
+    fun importFiles(uris: List<android.net.Uri>, title: String, onDone: (Long) -> Unit, onError: (String) -> Unit) {
+        if (uris.isEmpty() || importing.value != null) return
+        viewModelScope.launch {
+            importing.value = 0 to uris.size
+            val now = System.currentTimeMillis()
+            val tmp = java.io.File(app.cacheDir, "import/$now")
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    tmp.mkdirs()
+                    val cr = app.contentResolver
+                    uris.forEachIndexed { i, uri ->
+                        var name: String? = null
+                        cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) name = c.getString(0)
+                        }
+                        val ext = cr.getType(uri)?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                        val out = java.io.File(tmp, io.github.arcadownloader.core.FileNames.uploadName(i + 1, uris.size, name, ext))
+                        val input = cr.openInputStream(uri) ?: throw java.io.IOException("파일을 열 수 없어요 (${name ?: (i + 1)})")
+                        input.use { src -> out.outputStream().use { src.copyTo(it, 256 * 1024) } }
+                        importing.value = (i + 1) to uris.size
+                    }
+                }
+                val id = dao.insert(
+                    PostEntity(
+                        url = io.github.arcadownloader.core.UrlExtractor.UPLOAD_PREFIX + now,
+                        title = title.trim().ifBlank { io.github.arcadownloader.core.FileNames.timestampName() },
+                        status = io.github.arcadownloader.data.PostStatus.REVIEW,
+                        total = uris.size,
+                        downloaded = uris.size,
+                    ),
+                )
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val dest = io.github.arcadownloader.download.PendingFiles.dir(app, id)
+                    dest.parentFile?.mkdirs()
+                    if (!tmp.renameTo(dest)) {
+                        tmp.copyRecursively(dest, overwrite = true)
+                        tmp.deleteRecursively()
+                    }
+                }
+                onDone(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) { tmp.deleteRecursively() }
+                onError("가져오지 못했어요: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                importing.value = null
+            }
+        }
+    }
 
     /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */
     fun addFromText(text: String, onResult: (String) -> Unit) = viewModelScope.launch {
