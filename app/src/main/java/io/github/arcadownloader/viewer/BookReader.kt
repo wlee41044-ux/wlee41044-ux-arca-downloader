@@ -218,17 +218,41 @@ fun BookReader(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            // 확대한 채로 가장자리 너머로 더 밀면 쪽 넘기기
+                            var over = 0f
+                            var pinched = false
                             do {
                                 val event = awaitPointerEvent()
                                 val multi = event.changes.count { it.pressed } > 1
                                 if (multi || zoom > 1f) {
+                                    if (multi) pinched = true
+                                    val w = size.width.toFloat()
                                     val z = (zoom * event.calculateZoom()).coerceIn(1f, 4f)
+                                    val want = pan + event.calculatePan()
+                                    val clamped = if (z <= 1f) Offset.Zero else clampPan(want, z, w, size.height.toFloat())
                                     zoom = z
-                                    pan = if (z <= 1f) Offset.Zero
-                                    else clampPan(pan + event.calculatePan(), z, size.width.toFloat(), size.height.toFloat())
+                                    pan = clamped
+                                    if (!multi && !pinched && z > 1f) {
+                                        val o = want.x - clamped.x
+                                        over = if (o != 0f && (over == 0f || (o > 0) == (over > 0))) over + o else 0f
+                                        if (abs(over) > w * 0.18f) {
+                                            val dir = if (over < 0) 1 else -1
+                                            if (spread + dir in 0..lastSpread) {
+                                                zoom = 1f
+                                                pan = Offset.Zero
+                                                flip(dir)
+                                            }
+                                            over = 0f
+                                        }
+                                    }
                                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
                             } while (event.changes.any { it.pressed })
+                            // 거의 원래 크기면 딱 맞춰서, 바로 밀어 넘길 수 있게
+                            if (zoom < 1.15f) {
+                                zoom = 1f
+                                pan = Offset.Zero
+                            }
                         }
                     }
                     .graphicsLayer {
