@@ -132,7 +132,7 @@ fun ReviewScreen(vm: MainViewModel, postId: Long, onBack: () -> Unit) {
                             Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            for (m in SaveMode.entries) {
+                            for (m in SaveMode.selectable) {
                                 FilterChip(selected = chosenMode == m, onClick = { mode = m }, label = { Text(m.label) })
                             }
                         }

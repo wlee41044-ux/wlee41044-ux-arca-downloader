@@ -78,6 +78,11 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             dao.finish(postId, PostStatus.FAILED, 0, post.total, "저장할 파일이 없어요", null)
             return Result.success()
         }
+        if (mode == SaveMode.DRIVE && !SaveMode.DRIVE_ENABLED) {
+            // 예전에 드라이브로 예약된 저장: 파일은 그대로 두고 확인 대기로 돌려놓음
+            dao.setStatus(postId, PostStatus.REVIEW, "구글 드라이브 저장은 꺼져 있어요. 갤러리나 ZIP 으로 저장해 주세요")
+            return Result.success()
+        }
         dao.setStatus(postId, PostStatus.SAVING)
         val title = post.title ?: FileNames.albumName(null)
         return try {

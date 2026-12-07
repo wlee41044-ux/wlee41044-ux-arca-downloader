@@ -17,6 +17,15 @@ enum class SaveMode(val label: String) {
     GALLERY("갤러리"),
     ZIP("ZIP"),
     DRIVE("구글 드라이브"),
+    ;
+
+    companion object {
+        /** 구글 드라이브 저장은 잠시 꺼 둠 (구글 클라우드 제한이 많아서). 코드는 남겨 둠 */
+        const val DRIVE_ENABLED = false
+
+        /** 화면에서 고를 수 있는 저장 방식 */
+        val selectable: List<SaveMode> get() = entries.filter { it != DRIVE || DRIVE_ENABLED }
+    }
 }
 
 /** 드라이브 업로드 형태 */
@@ -70,7 +79,7 @@ class SettingsRepository(private val context: Context) {
             concurrency = (p[keyConcurrency] ?: Settings.DEFAULT_CONCURRENCY).coerceIn(1, 4),
             rootFolder = FileNames.sanitize(p[keyFolder]) ?: Settings.DEFAULT_FOLDER,
             autoSave = p[keyAutoSave] ?: false,
-            defaultSaveMode = SaveMode.entries.firstOrNull { it.name == p[keyDefaultSaveMode] } ?: SaveMode.GALLERY,
+            defaultSaveMode = SaveMode.selectable.firstOrNull { it.name == p[keyDefaultSaveMode] } ?: SaveMode.GALLERY,
             wifiOnly = p[keyWifiOnly] ?: false,
             driveForm = DriveForm.entries.firstOrNull { it.name == p[keyDriveForm] } ?: DriveForm.FILES,
             driveMarginMb = (p[keyDriveMargin] ?: Settings.DEFAULT_MARGIN_MB).coerceIn(0, 100_000),

@@ -107,13 +107,13 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                 }
                 Text("기본 저장 방식")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (m in SaveMode.entries) {
+                    for (m in SaveMode.selectable) {
                         FilterChip(selected = settings.defaultSaveMode == m, onClick = { vm.setDefaultSaveMode(m) }, label = { Text(m.label) })
                     }
                 }
             }
 
-            SettingsSection("구글 드라이브") {
+            if (SaveMode.DRIVE_ENABLED) SettingsSection("구글 드라이브") {
                 Button(onClick = onOpenAccounts) { Text("드라이브 계정 관리") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
