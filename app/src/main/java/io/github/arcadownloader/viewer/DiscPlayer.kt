@@ -98,6 +98,7 @@ fun DiscPlayer(
     /** 재생 중인 영상 (ArchiveImage.idx), 없으면 케이스 화면 */
     var playing by rememberSaveable { mutableStateOf<Int?>(null) }
     var opened by rememberSaveable { mutableStateOf(false) }
+    var thumbing by rememberSaveable { mutableStateOf(false) }
     val open = remember { Animatable(if (opened) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (!opened) {
@@ -179,6 +180,29 @@ fun DiscPlayer(
                 Text("${pager.currentPage + 1} / ${sheets.size}장", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                 IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, enabled = pager.currentPage < sheets.size - 1) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "다음 장", tint = Color.White)
+                }
+            }
+        }
+        // 예전에 저장해서 썸네일이 없는 영상: 받아서 만들기 (한 번 받으면 다음부터는 바로 보임)
+        val noThumb = tracks.filter { it.thumbPath == null }
+        if (o >= 1f && !local && p != null && noThumb.isNotEmpty() && playing == null) {
+            val busy = noThumb.count { loads[it.idx]?.loading == true }
+            Column(
+                Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 44.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (thumbing) {
+                    Text(
+                        "썸네일 만드는 중 · 남은 영상 ${noThumb.size}개" + if (busy > 0) " (받는 중)" else "",
+                        color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp,
+                    )
+                } else {
+                    TextButton(onClick = { thumbing = true; viewer.fetchForThumbs(noThumb.map { it.idx }) }) {
+                        Text(
+                            "썸네일 없는 영상 ${noThumb.size}개 · 받아서 만들기 (${io.github.arcadownloader.core.Sizes.human(noThumb.sumOf { it.size })})",
+                            color = Color.White, fontSize = 12.sp,
+                        )
+                    }
                 }
             }
         }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import io.github.arcadownloader.save.Thumbnails
 import java.io.File
 import java.util.zip.ZipInputStream
 
@@ -58,6 +59,8 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
     private var visible: IntRange? = null
     /** true 면 보이는(고른) 것만 받음. 만들자마자(첫 화면 그릴 때) 정해야 함 */
     var onlyVisible = false
+    /** onlyVisible 이어도 받을 것 (썸네일 만들기) */
+    private val extra = mutableSetOf<Int>()
     private var running = 0
     private var post: ArchivePost? = null
     private var images: Map<Int, ArchiveImage> = emptyMap()
@@ -80,7 +83,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                 for (img in list) {
                     val f = File(dir, img.fileName)
                     when {
-                        f.isFile -> initial[img.idx] = ImageLoad(progress = 1f, file = f)
+                        f.isFile -> { initial[img.idx] = ImageLoad(progress = 1f, file = f); ensureThumb(img, f) }
                         p.storage == ArchiveStorage.DRIVE_FILES && (img.missing || img.driveFileId == null) ->
                             initial[img.idx] = ImageLoad(error = "드라이브에 없음")
                         cloud -> {
@@ -105,6 +108,26 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
     fun setVisible(range: IntRange) {
         visible = range
         if (onlyVisible) startWorkers()
+    }
+
+    /** 썸네일이 없는 것들을 받아서 썸네일 만들기 (받으면 ensureThumb 가 만듦) */
+    fun fetchForThumbs(idxs: Collection<Int>) = viewModelScope.launch {
+        lock.withLock { extra += idxs }
+        startWorkers()
+    }
+
+    /**
+     * 썸네일이 없는 파일(예전에 저장한 영상 글: 원본이 폰에 없어 그때 못 만듦)은 볼 때 받은 파일로 만들어 DB 에 넣음.
+     * 보관함·디스크 화면은 DB 를 지켜보니 바로 보임.
+     */
+    private fun ensureThumb(img: ArchiveImage, file: File) {
+        if (img.thumbPath?.let { File(it).isFile } == true) return
+        viewModelScope.launch {
+            val dest = Thumbnails.fileFor(File(app.filesDir, "thumbs/a$archiveId"), img.fileName)
+            val t = Thumbnails.create(app, file, dest) ?: return@launch
+            dao.setThumb(img.id, t.path)
+            images = images + (img.idx to img.copy(thumbPath = t.path))
+        }
     }
 
     /** 실패한 사진 다시 받기 */
@@ -136,7 +159,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         try {
             while (true) {
                 val idx = lock.withLock {
-                    ViewerLogic.next(pending, visible, onlyVisible)?.also { pending -= it }
+                    (ViewerLogic.next(pending, visible, onlyVisible) ?: if (onlyVisible) pending.filter { it in extra }.minOrNull() else null)?.also { pending -= it }
                 } ?: break
                 val img = images[idx] ?: continue
                 loadOne(img)
@@ -219,6 +242,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                 if (!part.renameTo(target)) throw java.io.IOException("파일 저장 실패")
             }
             set(img.idx, ImageLoad(progress = 1f, file = target))
+            ensureThumb(img, target)
         } catch (e: CancellationException) {
             part.delete()
             throw e
@@ -267,6 +291,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                         part.outputStream().use { zin.copyTo(it) }
                         part.renameTo(target)
                         set(img.idx, ImageLoad(progress = 1f, file = target))
+                        withContext(Dispatchers.Main) { ensureThumb(img, target) }
                     }
                 }
             }

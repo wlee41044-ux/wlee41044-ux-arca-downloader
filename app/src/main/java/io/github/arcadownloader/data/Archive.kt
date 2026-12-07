@@ -235,6 +235,9 @@ interface ArchiveDao {
     @Query("UPDATE archive_images SET driveFileId = :fileId, uploadedAt = :at WHERE id = :id")
     suspend fun setUploaded(id: Long, fileId: String, at: Long = System.currentTimeMillis())
 
+    @Query("UPDATE archive_images SET thumbPath = :path WHERE id = :id")
+    suspend fun setThumb(id: Long, path: String)
+
     @Query("UPDATE archive_images SET missing = :missing WHERE id = :id")
     suspend fun setMissing(id: Long, missing: Boolean)
 
