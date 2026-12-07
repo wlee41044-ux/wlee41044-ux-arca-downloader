@@ -21,9 +21,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -76,13 +81,45 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
     val channels by vm.channels.collectAsStateWithLifecycle()
     val emails by vm.emails.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
-    var deleting by remember { mutableStateOf<ArchivePost?>(null) }
+    val categories by vm.categories.collectAsStateWithLifecycle()
+    val working by vm.working.collectAsStateWithLifecycle()
+    // 길게 눌러 고르기 → 분류 이동 / 이름 바꾸기 / 삭제
+    var selected by remember { mutableStateOf(setOf<Long>()) }
+    var deleting by remember { mutableStateOf<List<ArchivePost>?>(null) }
+    var renaming by remember { mutableStateOf<ArchivePost?>(null) }
+    var moving by remember { mutableStateOf<List<ArchivePost>?>(null) }
+    var managing by remember { mutableStateOf(false) }
+    val selectedPosts = rows.map { it.post }.filter { it.id in selected }
+    val catNames = categories.associate { it.id to it.name }
+    BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
 
     LaunchedEffect(message) {
         message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.message.value = null }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("보관함") }) }) { padding ->
+    Scaffold(
+        topBar = {
+            if (selected.isEmpty()) {
+                TopAppBar(
+                    title = { Text("보관함") },
+                    actions = {
+                        if (working) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+                        TextButton(onClick = { managing = true }) { Text("분류 관리") }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text("${selected.size}개 선택") },
+                    navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, "선택 취소") } },
+                    actions = {
+                        TextButton(onClick = { moving = selectedPosts }) { Text("분류 이동") }
+                        if (selectedPosts.size == 1) IconButton(onClick = { renaming = selectedPosts[0] }) { Icon(Icons.Default.Edit, "이름 바꾸기") }
+                        IconButton(onClick = { deleting = selectedPosts }) { Icon(Icons.Default.Delete, "삭제") }
+                    },
+                )
+            }
+        },
+    ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -111,6 +148,20 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                         onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_DEVICE) },
                         label = { Text("기기 저장") },
                     )
+                }
+            }
+            if (categories.isNotEmpty() || filter.categoryId != null) item {
+                ChipRow {
+                    Text("분류", style = MaterialTheme.typography.labelMedium)
+                    FilterChip(selected = filter.categoryId == null, onClick = { vm.filter.value = filter.copy(categoryId = null) }, label = { Text("전체") })
+                    FilterChip(
+                        selected = filter.categoryId == ArchiveViewModel.UNCATEGORIZED,
+                        onClick = { vm.filter.value = filter.copy(categoryId = ArchiveViewModel.UNCATEGORIZED) },
+                        label = { Text("미분류") },
+                    )
+                    for (c in categories) {
+                        FilterChip(selected = filter.categoryId == c.id, onClick = { vm.filter.value = filter.copy(categoryId = c.id) }, label = { Text(c.name) })
+                    }
                 }
             }
             if (channels.size > 1 || filter.channel != null) item {
@@ -142,7 +193,14 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .combinedClickable(onClick = { onOpen(row.post.id) }, onLongClick = { deleting = row.post })
+                        .background(if (row.post.id in selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .combinedClickable(
+                            onClick = {
+                                if (selected.isEmpty()) onOpen(row.post.id)
+                                else selected = if (row.post.id in selected) selected - row.post.id else selected + row.post.id
+                            },
+                            onLongClick = { selected = selected + row.post.id },
+                        )
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -155,6 +213,9 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                         val parts = listOfNotNull("${row.post.imageCount}장", archiveDate.format(Date(row.post.createdAt)), row.post.channel)
                         Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                         Text(storageLabel(row.post), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                        row.post.categoryId?.let { catNames[it] }?.let {
+                            Text("분류: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, maxLines = 1)
+                        }
                         if (row.needsReauth) {
                             Text("다시 로그인 필요", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                         }
@@ -165,32 +226,39 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
         }
     }
 
-    deleting?.let { p -> DeleteArchiveDialog(p, onDismiss = { deleting = null }, onConfirm = { alsoDrive -> vm.delete(p, alsoDrive); deleting = null }) }
-}
-
-@Composable
-fun DeleteArchiveDialog(post: ArchivePost, onDismiss: () -> Unit, onConfirm: (alsoDrive: Boolean) -> Unit) {
-    var alsoDrive by remember { mutableStateOf(false) }
-    val drive = ArchiveStorage.isDrive(post.storage)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("보관함 기록 삭제") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("\"${post.title}\" 기록을 삭제할까요?")
-                if (drive) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = alsoDrive, onCheckedChange = { alsoDrive = it })
-                        Text("드라이브 파일도 같이 삭제 (${post.accountEmail})")
-                    }
-                } else {
-                    Text("기기에 저장한 사진/ZIP 은 지워지지 않아요.", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(drive && alsoDrive) }) { Text("삭제") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
-    )
+    deleting?.let { list ->
+        DeleteArchiveDialog(list, onDismiss = { deleting = null }, onConfirm = { alsoDrive ->
+            list.forEach { vm.delete(it, alsoDrive) }
+            deleting = null
+            selected = emptySet()
+        })
+    }
+    renaming?.let { p ->
+        RenameArchiveDialog(p, onDismiss = { renaming = null }, onConfirm = { t ->
+            vm.rename(p, t)
+            renaming = null
+            selected = emptySet()
+        })
+    }
+    moving?.let { list ->
+        MoveToCategoryDialog(
+            count = list.size,
+            current = list.map { it.categoryId }.distinct().singleOrNull(),
+            categories = categories,
+            onDismiss = { moving = null },
+            onNewCategory = { name -> vm.addCategory(name) { id -> vm.move(list, id) }; moving = null; selected = emptySet() },
+            onPick = { id -> vm.move(list, id); moving = null; selected = emptySet() },
+        )
+    }
+    if (managing) {
+        ManageCategoriesDialog(
+            categories = categories,
+            onDismiss = { managing = false },
+            onAdd = { vm.addCategory(it) },
+            onRename = { c, n -> vm.renameCategory(c, n) },
+            onDelete = { vm.deleteCategory(it) },
+        )
+    }
 }
 
 @Composable

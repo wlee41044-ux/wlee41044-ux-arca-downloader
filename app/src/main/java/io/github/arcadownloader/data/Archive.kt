@@ -43,7 +43,7 @@ object ArchiveState {
 }
 
 /** 보관함의 글 하나 (드라이브 또는 기기 저장) */
-@Entity(tableName = "archive_posts", indices = [Index("sourcePostId"), Index("accountId")])
+@Entity(tableName = "archive_posts", indices = [Index("sourcePostId"), Index("accountId"), Index("categoryId")])
 data class ArchivePost(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** 대기열(posts) 의 글 ID */
@@ -67,7 +67,42 @@ data class ArchivePost(
     val totalBytes: Long,
     val createdAt: Long = System.currentTimeMillis(),
     val lastViewedAt: Long? = null,
+    /** 사용자가 만든 분류 (null = 미분류) — v4 */
+    val categoryId: Long? = null,
 )
+
+/** 사용자가 만든 보관함 분류 — v4 */
+@Entity(tableName = "categories", indices = [Index(value = ["name"], unique = true)])
+data class Category(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val sortOrder: Int,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT * FROM categories ORDER BY sortOrder, id")
+    fun observeAll(): Flow<List<Category>>
+
+    @Query("SELECT * FROM categories WHERE id = :id")
+    suspend fun get(id: Long): Category?
+
+    @Query("SELECT * FROM categories WHERE name = :name")
+    suspend fun byName(name: String): Category?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM categories")
+    suspend fun maxSort(): Int
+
+    @Insert
+    suspend fun insert(category: Category): Long
+
+    @Query("UPDATE categories SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun delete(id: Long)
+}
 
 /** 보관함 글의 사진 하나 */
 @Entity(tableName = "archive_images", indices = [Index("archiveId")])
@@ -159,6 +194,15 @@ interface ArchiveDao {
 
     @Query("DELETE FROM archive_posts WHERE id = :id")
     suspend fun deletePost(id: Long)
+
+    @Query("UPDATE archive_posts SET title = :title WHERE id = :id")
+    suspend fun setTitle(id: Long, title: String)
+
+    @Query("UPDATE archive_posts SET categoryId = :categoryId WHERE id = :id")
+    suspend fun setCategory(id: Long, categoryId: Long?)
+
+    @Query("SELECT * FROM archive_posts WHERE categoryId = :categoryId")
+    suspend fun inCategory(categoryId: Long): List<ArchivePost>
 
     @Insert
     suspend fun insertImages(images: List<ArchiveImage>)

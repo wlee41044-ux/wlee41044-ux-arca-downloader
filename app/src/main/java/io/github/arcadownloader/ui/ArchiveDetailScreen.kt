@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -88,6 +89,10 @@ fun ArchiveDetailScreen(
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     var deleting by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
+    val categories by vm.categories.collectAsStateWithLifecycle()
+    val working by vm.working.collectAsStateWithLifecycle()
     var viewing by remember { mutableStateOf<Int?>(null) }
     val loads by viewer.loads.collectAsStateWithLifecycle()
     val viewerReauth by viewer.needsReauth.collectAsStateWithLifecycle()
@@ -115,6 +120,8 @@ fun ArchiveDetailScreen(
                         if (refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                         else IconButton(onClick = { p?.let(vm::refresh) }) { Icon(Icons.Default.Refresh, "새로고침") }
                     }
+                    if (working) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+                    if (p != null) IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "이름 바꾸기") }
                     if (p != null) IconButton(onClick = { deleting = true }) { Icon(Icons.Default.Delete, "삭제") }
                 },
             )
@@ -137,6 +144,8 @@ fun ArchiveDetailScreen(
                     val parts = listOfNotNull("${p.imageCount}장", detailDate.format(Date(p.createdAt)), p.channel)
                     Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
                     Text(storageLabel(p), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    val catName = p.categoryId?.let { id -> categories.firstOrNull { it.id == id }?.name }
+                    Text("분류: ${catName ?: "미분류"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                     if (drive && (viewerReauth || vm.needsReauth(p, accounts))) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -153,6 +162,7 @@ fun ArchiveDetailScreen(
                             Button(onClick = { openDeviceLocation(context, p) }) { Text("저장 위치 열기") }
                         }
                         OutlinedButton(onClick = { openUrl(context, p.postUrl) }) { Text("원본 게시글 열기") }
+                        OutlinedButton(onClick = { moving = true }) { Text("분류 이동") }
                     }
                     if (drive) {
                         Text(
@@ -184,8 +194,22 @@ fun ArchiveDetailScreen(
         )
     }
 
+    if (renaming && p != null) {
+        RenameArchiveDialog(p, onDismiss = { renaming = false }, onConfirm = { t -> renaming = false; vm.rename(p, t) })
+    }
+    if (moving && p != null) {
+        MoveToCategoryDialog(
+            count = 1,
+            current = p.categoryId,
+            categories = categories,
+            onDismiss = { moving = false },
+            onNewCategory = { name -> moving = false; vm.addCategory(name) { id -> vm.move(listOf(p), id) } },
+            onPick = { id -> moving = false; vm.move(listOf(p), id) },
+        )
+    }
+
     if (deleting && p != null) {
-        DeleteArchiveDialog(p, onDismiss = { deleting = false }, onConfirm = { alsoDrive ->
+        DeleteArchiveDialog(listOf(p), onDismiss = { deleting = false }, onConfirm = { alsoDrive ->
             deleting = false
             vm.delete(p, alsoDrive)
             onBack()

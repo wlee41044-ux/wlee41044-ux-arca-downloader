@@ -131,6 +131,42 @@ class DriveApi(
         return o.str("id") ?: throw IOException("폴더 ID 없음")
     }
 
+    /** 이름 바꾸기 (폴더/파일) */
+    suspend fun rename(fileId: String, name: String) {
+        val body = buildJsonObject { put("name", name) }.toString().toRequestBody(JSON_TYPE)
+        jsonCall { t -> req("$API/files/$fileId?fields=id", t).patch(body).build() }
+    }
+
+    /** 지금 들어 있는 폴더 ID 들 */
+    suspend fun parents(fileId: String): List<String> {
+        val o = jsonCall { t -> req("$API/files/$fileId?fields=parents", t).build() }
+        return o["parents"]?.jsonArray?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+    }
+
+    /** 폴더 안에 (휴지통 아닌) 항목이 있나 */
+    suspend fun hasChildren(folderId: String): Boolean {
+        val url = "$API/files".toHttpUrl().newBuilder()
+            .addQueryParameter("q", "'${escape(folderId)}' in parents and trashed = false")
+            .addQueryParameter("fields", "files(id)")
+            .addQueryParameter("pageSize", "1")
+            .build().toString()
+        val o = jsonCall { t -> req(url, t).build() }
+        return o["files"]?.jsonArray?.isNotEmpty() == true
+    }
+
+    /** 다른 폴더로 옮기기 */
+    suspend fun move(fileId: String, newParent: String) {
+        val current = parents(fileId)
+        val old = current.filter { it != newParent }
+        if (old.isEmpty() && current.contains(newParent)) return
+        val url = "$API/files/$fileId".toHttpUrl().newBuilder()
+            .addQueryParameter("addParents", newParent)
+            .apply { if (old.isNotEmpty()) addQueryParameter("removeParents", old.joinToString(",")) }
+            .addQueryParameter("fields", "id")
+            .build().toString()
+        jsonCall { t -> req(url, t).patch("{}".toRequestBody(JSON_TYPE)).build() }
+    }
+
     /** 있고 휴지통에 없으면 true, 지워졌으면 false */
     suspend fun exists(fileId: String): Boolean = try {
         val o = jsonCall { t -> req("$API/files/$fileId?fields=id,trashed", t).build() }

@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * fallbackToDestructiveMigration 은 절대 쓰지 않는다 (마이그레이션이 없으면 앱이 바로 죽어서 개발 중에 알 수 있음).
  */
 @Database(
-    entities = [PostEntity::class, DriveAccount::class, ArchivePost::class, ArchiveImage::class],
+    entities = [PostEntity::class, DriveAccount::class, ArchivePost::class, ArchiveImage::class, Category::class],
     version = AppDatabase.VERSION,
     exportSchema = true,
 )
@@ -25,10 +25,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun postDao(): PostDao
     abstract fun accountDao(): AccountDao
     abstract fun archiveDao(): ArchiveDao
+    abstract fun categoryDao(): CategoryDao
 
     companion object {
         const val NAME = "arca-downloader.db"
-        const val VERSION = 3
+        const val VERSION = 4
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
@@ -73,5 +74,18 @@ object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /** v3 → v4: 보관함 분류 */
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `categories` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)"
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_categories_name` ON `categories` (`name`)")
+            db.execSQL("ALTER TABLE archive_posts ADD COLUMN categoryId INTEGER")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_archive_posts_categoryId` ON `archive_posts` (`categoryId`)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 }

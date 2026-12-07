@@ -52,6 +52,24 @@ class MigrationTest {
     }
 
     @Test
+    fun version3ArchiveSurvivesToLatest() {
+        helper.createDatabase(dbName + "3", 3).apply {
+            execSQL(
+                "INSERT INTO archive_posts (id, sourcePostId, postUrl, title, channel, storage, state, imageCount, totalBytes, createdAt) " +
+                    "VALUES (5, 1, 'https://arca.live/b/ch/1', '보관 글', 'ch', 'DRIVE_FILES', 'DONE', 3, 300, 100)"
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(dbName + "3", AppDatabase.VERSION, true, *Migrations.ALL)
+        db.query("SELECT title, categoryId FROM archive_posts WHERE id = 5").use { c ->
+            assertEquals(true, c.moveToFirst())
+            assertEquals("보관 글", c.getString(0))
+            assertEquals(true, c.isNull(1))
+        }
+        db.close()
+    }
+
+    @Test
     fun allMigrationsValidateAgainstExportedSchemas() {
         helper.createDatabase(dbName + "2", 1).close()
         helper.runMigrationsAndValidate(dbName + "2", AppDatabase.VERSION, true, *Migrations.ALL).close()
