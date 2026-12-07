@@ -9,8 +9,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -131,7 +129,7 @@ internal fun BookRack(
                     for (k in 0 until Bookshelf.PER_TIER) {
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                             tier.getOrNull(k)?.let {
-                                if (it.video) RackCassette(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress)
+                                if (it.video) RackDisc(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress)
                                 else RackCover(it, it.post.id in selected, it.post.id == pulledId, onTap, onLongPress)
                             }
                         }
@@ -208,10 +206,10 @@ private fun RackCover(
     }
 }
 
-/** 영상 글: 진열대에 기대 세운 카세트테이프 (투명 케이스에 든 모양, 책보다 조금 넓고 낮음) */
+/** 영상 글: 진열대에 기대 세운 디스크 케이스 (표지에 첫 영상 썸네일) */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RackCassette(
+private fun RackDisc(
     row: ArchiveRow,
     isSelected: Boolean,
     pulled: Boolean,
@@ -224,7 +222,7 @@ private fun RackCassette(
         Modifier
             .padding(horizontal = 3.dp)
             .fillMaxHeight()
-            .aspectRatio(CassetteCase.ASPECT, matchHeightConstraintsFirst = true)
+            .aspectRatio(Disc.CASE_ASPECT, matchHeightConstraintsFirst = true)
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.5f, 1f)
                 rotationX = Bookshelf.LEAN * (1f - lift)
@@ -236,8 +234,8 @@ private fun RackCassette(
             .then(if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)) else Modifier)
             .combinedClickable(onClick = { onTap(row) }, onLongClick = { onLongPress(row) }),
     ) {
-        // 카세트 케이스: J카드에 영상 썸네일
-        CassetteCaseArt(row.post.title, row.post.id, Modifier.fillMaxSize(), thumb = row.thumb, titleSize = 5.sp)
+        // 디스크 케이스: 표지에 첫 영상 썸네일
+        DiscCaseArt(row.post.title, row.post.id, Modifier.fillMaxSize(), thumb = row.thumb, titleSize = 5.sp)
     }
 }
 
@@ -266,7 +264,7 @@ private fun CoverFace(row: ArchiveRow, modifier: Modifier, titleSize: Int = 8) {
 /**
  * 꺼낸 책: 진열대에서 기운 채로 빠져나와 똑바로 서며 다가옴.
  * [읽기](또는 표지 누르기) → 책이 다가오며 읽기 화면으로 (읽기 화면은 덮인 책 표지부터).
- * 영상 글은 카세트테이프: [재생] → 릴이 돌며 커지고 재생 화면으로 (onRead 를 부르는 쪽이 화면을 고름).
+ * 영상 글은 디스크 케이스: [열기] → 커지며 디스크 화면으로 (onRead 를 부르는 쪽이 화면을 고름).
  */
 @Composable
 fun PulledBook(
@@ -293,7 +291,7 @@ fun PulledBook(
         if (opening) return
         opening = true
         scope.launch {
-            open.animateTo(1f, tween(if (row.video) 900 else 380, easing = FastOutSlowInEasing))
+            open.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
             onRead()
         }
     }
@@ -307,64 +305,26 @@ fun PulledBook(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (row.video) {
-                    // 카세트 케이스: 빠져나와 다가오고, [재생]하면 뚜껑(J카드 면)이 왼쪽 경첩으로 열리며
-                    // 안에 든 카세트(릴이 돎)가 보이고 커짐 → 재생 화면
-                    val spin by rememberReelSpin(opening)
+                    // 디스크 케이스: 빠져나와 다가오고, [열기]하면 커지며 들어감 (펼치는 건 디스크 화면에서)
                     Box(
                         Modifier
                             .fillMaxWidth(0.62f)
-                            .aspectRatio(CassetteCase.ASPECT)
+                            .aspectRatio(Disc.CASE_ASPECT)
                             .graphicsLayer {
                                 val t = pull.value
                                 translationY = (1f - t) * 700f
                                 rotationX = (1f - t) * Bookshelf.LEAN * 2
                                 rotationZ = (1f - t) * -6f
-                                val sc = 0.35f + 0.65f * t
+                                val sc = (0.35f + 0.65f * t) * (1f + 0.35f * open.value)
                                 scaleX = sc
                                 scaleY = sc
-                                alpha = t
+                                alpha = t * (1f - open.value * 0.6f)
                                 cameraDistance = 14f * density
-                            },
-                    ) {
-                        // 케이스 안쪽 + 세워 넣은 카세트
-                        BoxWithConstraints(
-                            Modifier
-                                .fillMaxSize()
-                                .shadow(12.dp, RoundedCornerShape(4.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0xFF2B2D31), Color(0xFF1A1B1E)))),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val cw = maxHeight * 0.9f
-                            val ch = cw / Cassette.ASPECT
-                            Box(
-                                Modifier
-                                    .requiredSize(cw, ch)
-                                    .graphicsLayer {
-                                        rotationZ = 90f
-                                        val sc = 1f + 0.25f * open.value
-                                        scaleX = sc
-                                        scaleY = sc
-                                    },
-                            ) {
-                                CassetteArt(p.title, p.id, Modifier.fillMaxSize(), spin = spin, titleSize = 11.sp, thumb = row.thumb)
                             }
-                        }
-                        // 뚜껑: 왼쪽 경첩을 축으로 열림. 반 넘게 열리면 뒷면이라 숨김
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    transformOrigin = TransformOrigin(0f, 0.5f)
-                                    val r = -170f * (open.value * 1.6f).coerceAtMost(1f)
-                                    rotationY = r
-                                    alpha = if (r < -90f) 0f else 1f
-                                    cameraDistance = 14f * density
-                                }
-                                .shadow(14.dp, RoundedCornerShape(4.dp))
-                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
-                        ) {
-                            CassetteCaseArt(p.title, p.id, Modifier.fillMaxSize(), thumb = row.thumb, titleSize = 13.sp)
-                        }
+                            .shadow(14.dp, RoundedCornerShape(4.dp))
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
+                    ) {
+                        DiscCaseArt(p.title, p.id, Modifier.fillMaxSize(), thumb = row.thumb, titleSize = 13.sp)
                     }
                 } else {
                     Box(
@@ -423,11 +383,11 @@ fun PulledBook(
                         textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp),
                     )
                     Text(
-                        listOfNotNull(if (row.video) "영상 테이프 · 파일 ${p.imageCount}개" else "${p.imageCount}장", storageLabel(p), category?.let { "분류: $it" }).joinToString(" · "),
+                        listOfNotNull(if (row.video) "영상 디스크 · 파일 ${p.imageCount}개" else "${p.imageCount}장", storageLabel(p), category?.let { "분류: $it" }).joinToString(" · "),
                         color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        Button(onClick = { read() }) { Text(if (row.video) "재생" else "읽기") }
+                        Button(onClick = { read() }) { Text(if (row.video) "열기" else "읽기") }
                         OutlinedButton(onClick = { if (!opening) onInfo() }) { Text("글 정보", color = Color.White) }
                         TextButton(onClick = { close() }) { Text("다시 꽂기", color = Color.White) }
                     }

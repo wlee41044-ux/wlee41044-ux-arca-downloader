@@ -6,7 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.arcadownloader.viewer.BookReader
-import io.github.arcadownloader.viewer.TapePlayer
+import io.github.arcadownloader.viewer.DiscPlayer
 import io.github.arcadownloader.viewer.ViewerViewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -25,8 +25,8 @@ object Routes {
     fun archive(id: Long) = "archive/$id"
     const val READ = "read/{archiveId}"
     fun read(id: Long) = "read/$id"
-    const val TAPE = "tape/{archiveId}"
-    fun tape(id: Long) = "tape/$id"
+    const val DISC = "disc/{archiveId}"
+    fun disc(id: Long) = "disc/$id"
 }
 
 @Composable
@@ -50,7 +50,7 @@ fun AppNav(vm: MainViewModel) {
                 onOpenReview = { nav.navigate(Routes.review(it)) },
                 onOpenArchive = { nav.navigate(Routes.archive(it)) },
                 onReadArchive = { nav.navigate(Routes.read(it)) },
-                onPlayArchive = { nav.navigate(Routes.tape(it)) },
+                onPlayArchive = { nav.navigate(Routes.disc(it)) },
             )
         }
         composable(
@@ -83,10 +83,10 @@ fun AppNav(vm: MainViewModel) {
             )
         }
         composable(
-            Routes.TAPE,
+            Routes.DISC,
             arguments = listOf(navArgument("archiveId") { type = NavType.LongType }),
         ) { entry ->
-            TapePlayer(
+            DiscPlayer(
                 archiveVm,
                 viewModel<ViewerViewModel>(),
                 entry.arguments?.getLong("archiveId") ?: -1,

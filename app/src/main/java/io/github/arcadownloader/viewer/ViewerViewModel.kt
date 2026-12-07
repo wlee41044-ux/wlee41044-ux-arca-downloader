@@ -56,6 +56,8 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
     private val lock = Mutex()
     private val pending = mutableSetOf<Int>()
     private var visible: IntRange? = null
+    /** true 면 보이는(고른) 것만 받음. 만들자마자(첫 화면 그릴 때) 정해야 함 */
+    var onlyVisible = false
     private var running = 0
     private var post: ArchivePost? = null
     private var images: Map<Int, ArchiveImage> = emptyMap()
@@ -102,6 +104,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
     /** 화면에 보이는 사진 번호 범위 (그리드나 전체 화면에서 알려줌) */
     fun setVisible(range: IntRange) {
         visible = range
+        if (onlyVisible) startWorkers()
     }
 
     /** 실패한 사진 다시 받기 */
@@ -133,7 +136,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         try {
             while (true) {
                 val idx = lock.withLock {
-                    ViewerLogic.next(pending, visible)?.also { pending -= it }
+                    ViewerLogic.next(pending, visible, onlyVisible)?.also { pending -= it }
                 } ?: break
                 val img = images[idx] ?: continue
                 loadOne(img)

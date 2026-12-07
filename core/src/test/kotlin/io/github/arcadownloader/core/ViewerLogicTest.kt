@@ -41,4 +41,11 @@ class ViewerLogicTest {
         assertEquals(listOf(3L, 2L), ViewerLogic.evict(e, 150, keep = setOf(1)))
         assertEquals(listOf(1L, 3L), ViewerLogic.evict(e, 0, keep = setOf(2)))
     }
+
+    @Test
+    fun onlyVisibleLoadsJustTheChosen() {
+        assertEquals(4, ViewerLogic.next(setOf(1, 4, 7), 4..4, onlyVisible = true))
+        assertNull(ViewerLogic.next(setOf(1, 7), 4..4, onlyVisible = true))
+        assertNull(ViewerLogic.next(setOf(1, 7), null, onlyVisible = true))
+    }
 }

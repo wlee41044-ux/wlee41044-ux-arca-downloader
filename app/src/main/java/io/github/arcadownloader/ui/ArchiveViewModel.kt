@@ -41,7 +41,7 @@ data class ArchiveRow(
     val thumb: String?,
     /** 이 글이 저장된 계정이 연결이 끊겼거나 로그인이 만료됨 */
     val needsReauth: Boolean,
-    /** 첫 파일이 영상인 글 (서재 모드에서 책 대신 카세트테이프) */
+    /** 첫 파일이 영상인 글 (서재 모드에서 책 대신 디스크 케이스) */
     val video: Boolean = false,
 )
 

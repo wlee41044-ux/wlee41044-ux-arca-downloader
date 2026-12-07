@@ -7,9 +7,11 @@ object ViewerLogic {
     /**
      * 다음에 받을 사진 번호.
      * 화면에 보이는 사진(visible) → 그 앞뒤 사진 → 나머지(가까운 순) 순서.
+     * [onlyVisible] 이면 보이는 것만 (영상 디스크: 고른 영상 하나만 받음).
      */
-    fun next(pending: Collection<Int>, visible: IntRange?): Int? {
+    fun next(pending: Collection<Int>, visible: IntRange?, onlyVisible: Boolean = false): Int? {
         if (pending.isEmpty()) return null
+        if (onlyVisible) return if (visible == null) null else pending.filter { it in visible }.minOrNull()
         if (visible == null || visible.isEmpty()) return pending.min()
         return pending.minWith(compareBy<Int>({ rank(it, visible) }, { it }))
     }
