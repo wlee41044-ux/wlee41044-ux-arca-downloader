@@ -33,7 +33,6 @@ data class MegaSession(val email: String, val sid: String, val masterKey: ByteAr
 class MegaClient(private val http: OkHttpClient, private var sid: String? = null, private val masterKey: ByteArray? = null) {
     private val seq = AtomicLong((Math.random() * 1_000_000_000).toLong())
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val jsonType = "application/json".toMediaType()
 
     // ---------------- 로그인 ----------------
 
@@ -172,29 +171,42 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
 
     // ---------------- API 호출 ----------------
 
-    /** 요청 하나 보내기 → 응답 전체(배열 또는 오류 숫자). 바쁨(-3 등)은 기다렸다 다시 */
+    /** 요청 하나 보내기 → 응답 전체(배열 또는 오류 숫자). 바쁨(-3 등)·빈 응답은 기다렸다 다시 */
     private suspend fun request(cmd: JsonObject): JsonElement {
         val body = buildJsonArray { add(cmd) }.toString()
         var wait = 1_000L
+        var last = ""
         repeat(6) { attempt ->
             val url = Mega.API + "?id=" + seq.incrementAndGet() + (sid?.let { "&sid=$it" } ?: "")
-            val text = withContext(Dispatchers.IO) {
+            val (code, text) = withContext(Dispatchers.IO) {
                 try {
-                    http.newCall(Request.Builder().url(url).post(body.toRequestBody(jsonType)).build()).execute().use { r ->
-                        if (r.code == 500 || r.code == 503) "-3" else r.body?.string().orEmpty()
-                    }
+                    // mega.py 처럼 Content-Type 없이 JSON 텍스트만 보냄
+                    val req = Request.Builder().url(url)
+                        .header("User-Agent", io.github.arcadownloader.download.Http.USER_AGENT)
+                        .header("Accept", "*/*")
+                        .post(body.toByteArray(Charsets.UTF_8).toRequestBody(null))
+                        .build()
+                    http.newCall(req).execute().use { r -> r.code to r.body?.string().orEmpty() }
                 } catch (e: IOException) {
                     throw IOException("MEGA 연결 실패: ${e.javaClass.simpleName}")
                 }
             }
-            val parsed = runCatching { json.parseToJsonElement(text) }.getOrElse { throw IOException("MEGA 응답을 읽을 수 없어요") }
-            val code = Mega.errorCode(parsed) ?: Mega.errorCode((parsed as? JsonArray)?.firstOrNull())
-            if (code != null && Mega.retryable(code) && attempt < 5) {
+            val parsed = if (code == 500 || code == 503) JsonPrimitive(-3)
+            else runCatching { json.parseToJsonElement(text.trim()) }.getOrNull()
+            if (parsed == null) {
+                // 무엇이 왔는지 알 수 있게 (세션 값은 주소에만 있고 응답에는 없음)
+                last = "HTTP $code, 응답: ${text.trim().take(80).ifEmpty { "(비어 있음)" }}"
+                if (attempt < 5) { delay(wait); wait = (wait * 2).coerceAtMost(30_000) }
+                return@repeat
+            }
+            val err = Mega.errorCode(parsed) ?: Mega.errorCode((parsed as? JsonArray)?.firstOrNull())
+            if (err != null && Mega.retryable(err) && attempt < 5) {
                 delay(wait); wait = (wait * 2).coerceAtMost(30_000)
                 return@repeat
             }
             return parsed
         }
+        if (last.isNotEmpty()) throw IOException("MEGA 응답을 읽을 수 없어요 ($last)")
         throw MegaException(-3)
     }
 

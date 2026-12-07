@@ -284,6 +284,8 @@
   - 50MB 넘는 사진, 영상·기타 파일은 MEGA. MEGA 로그인을 안 했으면 50MB 이하는 텔레그램으로, 넘는 파일이 있으면 확인 대기로 돌려놓고 알림.
   - 텔레그램 미연결, MEGA 세션 만료(-15/-16), MEGA 용량 부족(-17)은 다시 시도하지 않고 확인 대기로 (파일은 폰에 보관).
     네트워크 오류, 텔레그램 5xx, MEGA -3/-4/-6/-18 은 WorkManager 재시도.
+  - MEGA API 요청은 mega.py 처럼 Content-Type 없이 JSON 텍스트로 보냄(브라우저 User-Agent). 빈 응답·JSON 이 아닌 응답은 5번까지 다시 시도하고,
+    그래도 안 되면 오류에 HTTP 코드와 응답 앞부분을 보여 줌 (원인 확인용).
   - MEGA 로그인: `us0` 로 계정 방식 확인 → v2(PBKDF2-SHA512 10만 회) / v1(prepare_key) → `us` → csid(RSA) 또는 tsid 로 세션. 2단계 인증 계정(-26)은 미지원.
   - MEGA 상위 폴더 핸들은 `mega_root` 에 기억. 지워졌으면 다시 찾거나 만듦. 글 폴더 핸들은 보관함 기록 `driveFolderId` 에 저장.
   - 보관함 기록: storage `CLOUD`, `archive_images.driveFileId` = `tg:<메시지번호>` 또는 `mega:<핸들>`, `location` = 첫 텔레그램 메시지 링크(`https://t.me/c/<채널>/<번호>`). DB 스키마 변경 없음.
