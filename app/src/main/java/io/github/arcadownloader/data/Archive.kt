@@ -99,6 +99,9 @@ interface BookmarkDao {
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun delete(id: Long)
 
+    @Query("DELETE FROM bookmarks WHERE archiveId = :archiveId AND page IN (:pages)")
+    suspend fun deleteAt(archiveId: Long, pages: List<Int>)
+
     @Query("DELETE FROM bookmarks WHERE archiveId = :archiveId")
     suspend fun deleteFor(archiveId: Long)
 }
@@ -263,6 +266,12 @@ interface ArchiveDao {
 
     @Query("UPDATE archive_images SET driveFileId = :fileId, uploadedAt = :at WHERE id = :id")
     suspend fun setUploaded(id: Long, fileId: String, at: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM archive_images WHERE id IN (:ids)")
+    suspend fun deleteImageRows(ids: List<Long>)
+
+    @Query("UPDATE archive_posts SET imageCount = :count, totalBytes = :bytes WHERE id = :id")
+    suspend fun setCounts(id: Long, count: Int, bytes: Long)
 
     @Query("UPDATE archive_images SET thumbPath = :path WHERE id = :id")
     suspend fun setThumb(id: Long, path: String)

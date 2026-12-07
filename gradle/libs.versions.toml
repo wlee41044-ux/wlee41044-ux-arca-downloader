@@ -19,16 +19,8 @@ androidxTest = "1.6.1"
 serialization = "1.7.3"
 coil = "2.7.0"
 playServicesAuth = "21.2.0"
-mlkitTextJa = "16.0.1"
-mlkitTextZh = "16.0.1"
-mlkitTranslate = "17.0.3"
-mlkitLanguageId = "17.0.6"
 
 [libraries]
-mlkit-text-japanese = { group = "com.google.mlkit", name = "text-recognition-japanese", version.ref = "mlkitTextJa" }
-mlkit-text-chinese = { group = "com.google.mlkit", name = "text-recognition-chinese", version.ref = "mlkitTextZh" }
-mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
-mlkit-language-id = { group = "com.google.mlkit", name = "language-id", version.ref = "mlkitLanguageId" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }

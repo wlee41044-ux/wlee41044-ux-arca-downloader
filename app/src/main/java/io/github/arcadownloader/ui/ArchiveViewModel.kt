@@ -90,6 +90,28 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 
     fun setLoupeDp(dp: Int) = viewModelScope.launch { app.settings.setLoupeDp(dp) }
 
+    /**
+     * 책 안의 쪽 빼기 (광고·엉뚱한 사진 같은 불순물): 보관함 기록에서만 빼고 썸네일·임시 파일을 지움.
+     * 드라이브/텔레그램/메가에 올라간 파일은 그대로. 다 빼면 안 되니 한 장은 남김.
+     */
+    fun removePages(archiveId: Long, pages: List<io.github.arcadownloader.data.ArchiveImage>) = viewModelScope.launch {
+        val all = dao.images(archiveId)
+        val gone = pages.map { it.id }.toSet()
+        val rest = all.filter { it.id !in gone }
+        if (rest.isEmpty()) { message.value = "모든 쪽을 뺄 수는 없어요. 글 전체를 지우려면 보관함에서 삭제해 주세요"; return@launch }
+        val removed = all.filter { it.id in gone }
+        dao.deleteImageRows(removed.map { it.id })
+        bookmarkDao.deleteAt(archiveId, removed.map { it.idx })
+        dao.setCounts(archiveId, rest.size, rest.sumOf { it.size })
+        withContext(Dispatchers.IO) {
+            for (img in removed) {
+                img.thumbPath?.let { File(it).delete() }
+                File(io.github.arcadownloader.viewer.ViewCache.dir(app, archiveId), img.fileName).delete()
+            }
+        }
+        message.value = "${removed.size}쪽을 뺐어요"
+    }
+
     /** 책갈피 (쪽 순서) */
     fun bookmarks(archiveId: Long) = bookmarkDao.observe(archiveId)
 

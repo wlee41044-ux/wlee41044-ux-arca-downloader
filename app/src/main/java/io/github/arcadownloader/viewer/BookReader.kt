@@ -93,11 +93,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import io.github.arcadownloader.core.BookPages
 import io.github.arcadownloader.data.Bookmark
-import kotlin.math.sqrt
 
 private val PAPER = Color(0xFFF7F3EA)
 private val INK = Color(0xFF5A5248)
@@ -134,10 +132,6 @@ fun BookReader(
     val count = images.size
     // 펼침 0 = 덮인 책(표지만), 펼침 s(1~) = 왼쪽 2s-3, 오른쪽 2s-2 (-1 = 속표지)
     val lastSpread = (count + 2) / 2
-    /** 안경 모드: 보이는 쪽의 글자를 한국어로 덮어 보여 줌 (임시 역식) */
-    var glasses by rememberSaveable { mutableStateOf(false) }
-    val translator = remember { PageTranslator(scope) }
-    DisposableEffect(Unit) { onDispose { translator.close() } }
     /** 돋보기: 꾹 누른 곳 (책 좌표), 떼면 null */
     var loupe by remember { mutableStateOf<Offset?>(null) }
     val loupeDp by archiveVm.loupeDp.collectAsStateWithLifecycle()
@@ -146,6 +140,7 @@ fun BookReader(
     var addingMark by remember { mutableStateOf(false) }
     var editingMark by remember { mutableStateOf<Bookmark?>(null) }
     var sizing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
 
     BackHandler { if (fullscreen) fullscreen = false else onClose() }
     FullscreenEffect(fullscreen)
@@ -176,16 +171,7 @@ fun BookReader(
         }
     }
 
-    /** 안경 모드에서 번역할 원본 (영상·썸네일만 있는 쪽은 없음) */
-    fun original(i: Int): File? {
-        if (i !in 0 until count) return null
-        val img = images[i]
-        if (FileNames.isVideo(img.fileName)) return null
-        return loads[img.idx]?.file
-    }
     val visiblePages = listOf(leftOf(spread), rightOf(spread)).filter { it in 0 until count }
-    val visibleFiles = visiblePages.mapNotNull { original(it) }
-    LaunchedEffect(glasses, visibleFiles) { if (glasses) visibleFiles.forEach { translator.request(it) } }
     fun jumpTo(page: Int) {
         val i = images.indexOfFirst { it.idx == page }
         if (i < 0 || busy) return
@@ -387,14 +373,6 @@ fun BookReader(
                         ),
                     ),
                 )
-                // 안경 모드: 쪽마다 번역 글을 그림 위 글자 자리에 덮음 (넘기는 중엔 숨김)
-                if (glasses && t == 0f) Row(Modifier.fillMaxSize()) {
-                    for ((idx, isLeft) in listOf(l to true, r to false)) {
-                        Box(Modifier.weight(1f).fillMaxHeight().padding(pagePadding(isLeft))) {
-                            original(idx)?.let { f -> GlassesLayer(translator.states[f.path], Modifier.fillMaxSize()) }
-                        }
-                    }
-                }
                 // 책갈피 꽂힌 쪽: 위에 리본
                 if (t == 0f) Row(Modifier.fillMaxSize()) {
                     for ((idx, isLeft) in listOf(l to true, r to false)) {
@@ -437,15 +415,16 @@ fun BookReader(
                     else listOf(leftOf(spread), rightOf(spread)).filter { it in 0 until count }.map { it + 1 }.joinToString("–").ifEmpty { "속표지" }
                     Text("$shown / $count", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                 }
-                TextButton(onClick = { glasses = !glasses }) {
-                    Text(if (glasses) "안경 끄기" else "안경", color = if (glasses) Color(0xFFFFD54F) else Color.White)
-                }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "더 보기", tint = Color.White) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
                             text = { Text("책갈피 꽂기") }, enabled = visiblePages.isNotEmpty(),
                             onClick = { menu = false; addingMark = true },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("쪽 빼기 (불순물)") }, enabled = visiblePages.isNotEmpty() && count > 1,
+                            onClick = { menu = false; removing = true },
                         )
                         DropdownMenuItem(text = { Text("돋보기 크기") }, onClick = { menu = false; sizing = true })
                     }
@@ -468,26 +447,6 @@ fun BookReader(
                     BookmarkTab(m, here, onClick = { jumpTo(m.page) }, onLongClick = { editingMark = m })
                 }
             }
-        }
-        // 안경 모드 상태 (보이는 쪽 기준)
-        if (glasses) {
-            val status = when {
-                visiblePages.isEmpty() -> null
-                visiblePages.any { i -> images[i].let { FileNames.isVideo(it.fileName) } } && visibleFiles.isEmpty() -> null
-                visibleFiles.isEmpty() && post?.let { io.github.arcadownloader.data.ArchiveStorage.isDrive(it.storage) || it.storage == io.github.arcadownloader.data.ArchiveStorage.CLOUD } == false ->
-                    "기기에 저장한 글은 원본을 못 읽어서 번역이 안 돼요"
-                visibleFiles.size < visiblePages.size -> "원본 받는 중… 받으면 번역해요"
-                else -> visibleFiles.mapNotNull { translator.states[it.path] }.let { st ->
-                    st.filterIsInstance<PageTranslator.State.Failed>().firstOrNull()?.message
-                        ?: st.filterIsInstance<PageTranslator.State.Working>().firstOrNull()?.message
-                        ?: st.filterIsInstance<PageTranslator.State.Done>().takeIf { d -> d.isNotEmpty() && d.all { it.blocks.isEmpty() } }?.let { "번역할 글자를 못 찾았어요" }
-                }
-            }
-            if (status != null) Text(
-                status, color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 16.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 5.dp),
-            )
         }
     }
 
@@ -540,6 +499,53 @@ fun BookReader(
             },
         )
     }
+    if (removing) {
+        var picked by remember { mutableStateOf(setOf<Int>()) }
+        AlertDialog(
+            onDismissRequest = { removing = false },
+            title = { Text("쪽 빼기") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("광고나 엉뚱한 사진처럼 책에 끼면 안 되는 쪽을 골라 빼요. 보관함 기록에서만 빠지고, 드라이브·텔레그램·메가에 올라간 파일은 그대로예요.", fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (i in visiblePages) {
+                            val img = images[i]
+                            val on = i in picked
+                            Column(
+                                Modifier.weight(1f)
+                                    .background(if (on) Color(0x33C62828) else Color.Transparent, RoundedCornerShape(6.dp))
+                                    .combinedClickable(onClick = { picked = if (on) picked - i else picked + i })
+                                    .padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Box(Modifier.fillMaxWidth().aspectRatio(PAGE_ASPECT).background(PAPER)) {
+                                    img.thumbFile()?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+                                    if (on) Text(
+                                        "빼기", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.align(Alignment.Center).background(Color(0xCCC62828), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.material3.Checkbox(checked = on, onCheckedChange = { picked = if (on) picked - i else picked + i })
+                                    Text("${i + 1}쪽", fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = picked.isNotEmpty() && picked.size < count,
+                    onClick = {
+                        archiveVm.removePages(archiveId, picked.map { images[it] })
+                        removing = false
+                    },
+                ) { Text(if (picked.isEmpty()) "빼기" else "${picked.size}쪽 빼기", color = Color(0xFFC62828)) }
+            },
+            dismissButton = { TextButton(onClick = { removing = false }) { Text("취소") } },
+        )
+    }
     if (sizing) {
         var v by remember { mutableFloatStateOf(loupeDp.toFloat()) }
         AlertDialog(
@@ -582,37 +588,6 @@ private fun pagePadding(isLeft: Boolean) = androidx.compose.foundation.layout.Pa
     start = if (isLeft) 8.dp else 12.dp, end = if (isLeft) 12.dp else 8.dp, top = 8.dp, bottom = 18.dp,
 )
 
-/** 안경 모드 한 쪽: 그림(ContentScale.Fit) 안 글자 자리마다 흰 바탕 + 번역문 */
-@Composable
-private fun GlassesLayer(state: PageTranslator.State?, modifier: Modifier) {
-    val done = state as? PageTranslator.State.Done ?: return
-    val density = LocalDensity.current
-    BoxWithConstraints(modifier) {
-        val fit = maxWidth / maxHeight > done.aspect
-        val fw = if (fit) maxHeight * done.aspect else maxWidth
-        val fh = if (fit) maxHeight else maxWidth / done.aspect
-        val ox = (maxWidth - fw) / 2
-        val oy = (maxHeight - fh) / 2
-        for (b in done.blocks) {
-            val w = fw * (b.r - b.l)
-            val h = fh * (b.b - b.t)
-            // 글자 수와 칸 크기로 글씨 크기 (칸에 대충 들어가게)
-            val fs = with(density) {
-                val wp = w.toPx()
-                val hp = h.toPx()
-                val px = minOf(sqrt(wp * hp / (b.text.length.coerceAtLeast(1) * 1.3f)), hp * 0.9f, wp * 0.9f)
-                maxOf(px, 6.dp.toPx()).toSp()
-            }
-            Box(
-                Modifier.offset(ox + fw * b.l - 1.dp, oy + fh * b.t - 1.dp).size(w + 2.dp, h + 2.dp)
-                    .background(Color.White.copy(alpha = 0.95f), RoundedCornerShape(3.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(b.text, color = Color.Black, fontSize = fs, lineHeight = fs * 1.08f, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium)
-            }
-        }
-    }
-}
 
 /** 쪽 번호 대신 쓰는 값: 표지, 종이 없음(덮인 책의 왼쪽) */
 private const val COVER = -2

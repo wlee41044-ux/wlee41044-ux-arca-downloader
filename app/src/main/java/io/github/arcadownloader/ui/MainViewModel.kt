@@ -79,28 +79,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val now = System.currentTimeMillis()
             val tmp = java.io.File(app.cacheDir, "import/$now")
             try {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    tmp.mkdirs()
+                // 1) 고른 파일을 앱 임시 폴더로 복사. ZIP 은 풀어서 안의 사진·영상을 순서대로 꺼냄
+                val total = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val raw = java.io.File(tmp, "raw").apply { mkdirs() }
                     val cr = app.contentResolver
+                    /** (보여 줄 이름, 파일, 확장자 힌트) — 올릴 순서대로 */
+                    val items = mutableListOf<Triple<String?, java.io.File, String?>>()
                     uris.forEachIndexed { i, uri ->
                         var name: String? = null
                         cr.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                             if (c.moveToFirst()) name = c.getString(0)
                         }
-                        val ext = cr.getType(uri)?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
-                        val out = java.io.File(tmp, io.github.arcadownloader.core.FileNames.uploadName(i + 1, uris.size, name, ext))
+                        val mime = cr.getType(uri)
+                        val ext = mime?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                        val copy = java.io.File(raw, "f$i")
                         val input = cr.openInputStream(uri) ?: throw java.io.IOException("파일을 열 수 없어요 (${name ?: (i + 1)})")
-                        input.use { src -> out.outputStream().use { src.copyTo(it, 256 * 1024) } }
+                        input.use { src -> copy.outputStream().use { src.copyTo(it, 256 * 1024) } }
+                        if (io.github.arcadownloader.core.ZipImport.isZip(name, mime)) {
+                            items += unzipMedia(copy, java.io.File(raw, "z$i"), name ?: "ZIP").map { Triple(it.first, it.second, null) }
+                            copy.delete()
+                        } else {
+                            items += Triple(name, copy, ext)
+                        }
                         importing.value = (i + 1) to uris.size
                     }
+                    if (items.isEmpty()) throw java.io.IOException("올릴 사진·영상이 없어요")
+                    // 2) 올릴 이름(001_원래이름)으로 옮김
+                    items.forEachIndexed { k, (name, file, ext) ->
+                        val out = java.io.File(tmp, io.github.arcadownloader.core.FileNames.uploadName(k + 1, items.size, name, ext))
+                        if (!file.renameTo(out)) { file.copyTo(out, overwrite = true); file.delete() }
+                    }
+                    raw.deleteRecursively()
+                    items.size
                 }
                 val id = dao.insert(
                     PostEntity(
                         url = io.github.arcadownloader.core.UrlExtractor.UPLOAD_PREFIX + now,
                         title = title.trim().ifBlank { io.github.arcadownloader.core.FileNames.timestampName() },
                         status = io.github.arcadownloader.data.PostStatus.REVIEW,
-                        total = uris.size,
-                        downloaded = uris.size,
+                        total = total,
+                        downloaded = total,
                     ),
                 )
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -121,6 +139,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 importing.value = null
             }
         }
+    }
+
+    /**
+     * ZIP 풀기: 사진·영상만 사람이 보는 순서(폴더 → 이름, 숫자 크기)로 꺼내 (이름, 파일) 목록으로.
+     * 이름이 UTF-8 이 아니면(윈도우에서 만든 한글 ZIP) CP949 로 다시 읽음. 경로는 쓰지 않으니 ZIP 밖으로 새지 않음.
+     */
+    private fun unzipMedia(zip: java.io.File, dir: java.io.File, label: String): List<Pair<String, java.io.File>> {
+        val charsets = listOf("UTF-8", "x-windows-949", "EUC-KR", "ISO-8859-1").mapNotNull { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() }
+        var lastError: Exception? = null
+        for (cs in charsets) {
+            try {
+                java.util.zip.ZipFile(zip, cs).use { zf ->
+                    val entries = zf.entries().toList()
+                        .filter { io.github.arcadownloader.core.ZipImport.keep(it.name, it.isDirectory) }
+                        .sortedWith(compareBy(io.github.arcadownloader.core.ZipImport.order) { it.name })
+                    dir.mkdirs()
+                    return entries.mapIndexed { k, e ->
+                        val out = java.io.File(dir, "e$k")
+                        zf.getInputStream(e).use { src -> out.outputStream().use { src.copyTo(it, 256 * 1024) } }
+                        io.github.arcadownloader.core.ZipImport.baseName(e.name) to out
+                    }
+                }
+            } catch (e: IllegalArgumentException) {
+                // 이름 글자 인코딩이 안 맞음 → 다음 인코딩으로
+                lastError = e
+                dir.deleteRecursively()
+            } catch (e: java.util.zip.ZipException) {
+                throw java.io.IOException("$label: ZIP 을 풀 수 없어요 (암호가 걸렸거나 깨진 파일)")
+            }
+        }
+        throw java.io.IOException("$label: ZIP 을 풀 수 없어요 (${lastError?.message})")
     }
 
     /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */

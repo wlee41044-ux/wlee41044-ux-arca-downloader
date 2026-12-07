@@ -250,7 +250,7 @@ private fun UploadBox(vm: MainViewModel, onOpenReview: (Long) -> Unit, toast: (S
         }
     } else {
         OutlinedButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text("폰에서 파일 골라 직접 올리기")
+            Text("폰에서 파일·ZIP 골라 직접 올리기")
         }
     }
     if (picked.isNotEmpty()) {
