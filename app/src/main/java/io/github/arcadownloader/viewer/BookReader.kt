@@ -1,5 +1,9 @@
 package io.github.arcadownloader.viewer
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -29,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,9 +53,15 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import io.github.arcadownloader.core.FileNames
@@ -62,13 +73,17 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 private val PAPER = Color(0xFFF7F3EA)
-private val PAPER_BACK = Color(0xFFEFE9DC)
 private val INK = Color(0xFF5A5248)
 private val DESK = Color(0xFF26231F)
 
+/** 쪽 한 장의 가로 : 세로 */
+private const val PAGE_ASPECT = 0.70f
+
 /**
- * 책 읽기 화면 (서재 모드에서 [읽기]): 사진 한 장이 한 쪽.
- * 밀거나 오른쪽/왼쪽 끝을 누르면 종이가 책등(왼쪽)을 축으로 넘어감. 가운데를 누르면 위 막대를 숨기거나 보임.
+ * 책 읽기 화면 (서재 모드에서 [읽기]): 진짜 책처럼 펼친 두 쪽이 한 번에 보임. 사진 한 장 = 한 쪽.
+ * 첫 펼침은 왼쪽 = 속표지(제목), 오른쪽 = 1쪽. 그 뒤로 (2,3), (4,5) ...
+ * 밀거나 오른쪽/왼쪽 끝을 누르면 종이가 가운데 책등을 축으로 넘어감. 가운데를 누르면 위 막대 숨김/보임.
+ * [전체화면]: 상태바·내비게이션 바를 숨기고 가로로 돌려 크게 봄.
  */
 @Composable
 fun BookReader(
@@ -80,27 +95,32 @@ fun BookReader(
     val post by archiveVm.observe(archiveId).collectAsState(initial = null)
     val images by archiveVm.observeImages(archiveId).collectAsState(initial = emptyList())
     val loads by viewer.loads.collectAsStateWithLifecycle()
-    var page by rememberSaveable { mutableIntStateOf(0) }
+    /** 펼침 번호: 왼쪽 쪽 = 2s-1, 오른쪽 쪽 = 2s (0부터 센 사진 순서, -1 = 속표지) */
+    var spread by rememberSaveable { mutableIntStateOf(0) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
     var bars by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
-    /** -1(이전 쪽으로) ~ 0 ~ 1(다음 쪽으로): 넘기는 중인 정도 */
+    /** -1(앞 펼침으로) ~ 0 ~ 1(다음 펼침으로): 넘기는 중인 정도 */
     val turn = remember { Animatable(0f) }
     var busy by remember { mutableStateOf(false) }
     val count = images.size
+    val lastSpread = count / 2
 
-    BackHandler(onBack = onClose)
-    LaunchedEffect(page, images) {
+    BackHandler { if (fullscreen) fullscreen = false else onClose() }
+    FullscreenEffect(fullscreen)
+
+    LaunchedEffect(spread, images) {
         if (images.isEmpty()) return@LaunchedEffect
-        page = page.coerceIn(0, count - 1)
-        val from = images[(page - 1).coerceAtLeast(0)].idx
-        val to = images[(page + 2).coerceAtMost(count - 1)].idx
-        viewer.setVisible(from..to)
+        spread = spread.coerceIn(0, lastSpread)
+        val from = images[(2 * spread - 3).coerceIn(0, count - 1)].idx
+        val to = images[(2 * spread + 3).coerceIn(0, count - 1)].idx
+        viewer.setVisible(minOf(from, to)..maxOf(from, to))
     }
 
     fun flip(dir: Int, from: Float = 0f) {
         if (busy) return
-        val target = page + dir
-        if (target !in 0 until count) {
+        val target = spread + dir
+        if (target !in 0..lastSpread) {
             scope.launch { turn.animateTo(0f, tween(200)) }
             return
         }
@@ -108,40 +128,42 @@ fun BookReader(
         scope.launch {
             if (turn.value != from) turn.snapTo(from)
             val remain = 1f - abs(turn.value)
-            turn.animateTo(dir.toFloat(), tween((520 * remain).toInt().coerceAtLeast(120), easing = FastOutSlowInEasing))
-            page = target
+            turn.animateTo(dir.toFloat(), tween((560 * remain).toInt().coerceAtLeast(120), easing = FastOutSlowInEasing))
+            spread = target
             turn.snapTo(0f)
             busy = false
         }
     }
 
-    fun source(i: Int): PageSource {
-        val img = images.getOrNull(i) ?: return PageSource(null, null, false)
-        val load = loads[img.idx]
-        val file = load?.file ?: img.thumbFile()
-        return PageSource(file, load, FileNames.isVideo(img.fileName))
+    fun page(i: Int): PageContent = when {
+        i == -1 -> PageContent.Title(post?.title.orEmpty())
+        i < 0 || i >= count -> PageContent.Blank
+        else -> {
+            val img = images[i]
+            val load = loads[img.idx]
+            PageContent.Photo(i, load?.file ?: img.thumbFile(), load, FileNames.isVideo(img.fileName))
+        }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.radialGradient(listOf(Color(0xFF3A352F), DESK))),
-    ) {
+    Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF3A352F), DESK)))) {
         BoxWithConstraints(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 14.dp, vertical = 56.dp),
+            Modifier
+                .fillMaxSize()
+                .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
+                .padding(horizontal = if (fullscreen) 8.dp else 10.dp, vertical = if (fullscreen) 6.dp else 56.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val bookW = minOf(maxWidth, maxHeight * 0.70f)
+            val bookW = minOf(maxWidth, maxHeight * PAGE_ASPECT * 2)
             var dragAcc by remember { mutableFloatStateOf(0f) }
             Box(
                 Modifier
                     .width(bookW)
-                    .aspectRatio(0.70f)
+                    .aspectRatio(PAGE_ASPECT * 2)
                     .pointerInput(count) {
                         detectTapGestures { o ->
                             when {
-                                o.x > size.width * 0.66f -> flip(1)
-                                o.x < size.width * 0.34f -> flip(-1)
+                                o.x > size.width * 0.7f -> flip(1)
+                                o.x < size.width * 0.3f -> flip(-1)
                                 else -> bars = !bars
                             }
                         }
@@ -162,123 +184,191 @@ fun BookReader(
                             if (busy) return@detectHorizontalDragGestures
                             change.consume()
                             dragAcc += dx
-                            var t = (-dragAcc / size.width).coerceIn(-1f, 1f)
-                            if (t > 0 && page >= count - 1) t = 0f
-                            if (t < 0 && page <= 0) t = 0f
+                            // 한 쪽 너비만큼 밀면 다 넘어감
+                            var t = (-dragAcc / (size.width / 2f)).coerceIn(-1f, 1f)
+                            if (t > 0 && spread >= lastSpread) t = 0f
+                            if (t < 0 && spread <= 0) t = 0f
                             scope.launch { turn.snapTo(t) }
                         }
                     },
             ) {
-                // 책 두께: 오른쪽·아래로 겹친 종이 단면
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer { translationX = 5f; translationY = 5f }
-                        .background(Color(0xFFD9D1C1)),
-                )
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer { translationX = 2.5f; translationY = 2.5f }
-                        .background(Color(0xFFE8E1D3)),
-                )
                 val t = turn.value
-                // 아래에 깔린 쪽: 다음으로 넘길 땐 다음 쪽, 이전으로 넘길 땐 지금 쪽
-                val under = if (t >= 0f) page + (if (t > 0f) 1 else 0) else page
-                PaperPage(source(under), under, count, shade = if (t != 0f) 0.35f * (1f - abs(t)) else 0f, modifier = Modifier.shadow(10.dp))
+                val left = 2 * spread - 1
+                val right = 2 * spread
+                // 책 두께: 아래로 겹친 종이 단면
+                Box(Modifier.fillMaxSize().graphicsLayer { translationY = 6f; scaleX = 1.01f }.background(Color(0xFFD9D1C1)))
+                Box(Modifier.fillMaxSize().graphicsLayer { translationY = 3f; scaleX = 1.005f }.background(Color(0xFFE8E1D3)))
+                Row(Modifier.fillMaxSize().shadow(14.dp)) {
+                    // 넘기는 동안 밑에 깔린 쪽: 앞으로 넘기면 오른쪽에 다음 펼침의 오른쪽, 뒤로 넘기면 왼쪽에 앞 펼침의 왼쪽
+                    val l = if (t < 0f) left - 2 else left
+                    val r = if (t > 0f) right + 2 else right
+                    PaperPage(page(l), isLeft = true, shade = if (t < 0f) 0.35f * (1f - abs(t)) else 0f, modifier = Modifier.weight(1f))
+                    PaperPage(page(r), isLeft = false, shade = if (t > 0f) 0.35f * (1f - abs(t)) else 0f, modifier = Modifier.weight(1f))
+                }
+                // 가운데 책등의 접힘
+                Box(
+                    Modifier.align(Alignment.Center).fillMaxHeight().width(28.dp).background(
+                        Brush.horizontalGradient(
+                            0f to Color.Transparent, 0.42f to Color.Black.copy(alpha = 0.16f), 0.5f to Color.Black.copy(alpha = 0.3f),
+                            0.58f to Color.Black.copy(alpha = 0.16f), 1f to Color.Transparent,
+                        ),
+                    ),
+                )
                 // 넘어가는 종이
                 if (t > 0f) {
-                    TurningPage(source(page), page, count, progress = t)
+                    TurningSheet(front = page(right), back = page(right + 1), fromRight = true, progress = t, modifier = Modifier.align(Alignment.CenterEnd))
                 } else if (t < 0f) {
-                    TurningPage(source(page - 1), page - 1, count, progress = 1f + t)
+                    TurningSheet(front = page(left), back = page(left - 1), fromRight = false, progress = -t, modifier = Modifier.align(Alignment.CenterStart))
                 }
             }
         }
 
         AnimatedVisibility(bars, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
             Row(
-                Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 4.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = if (fullscreen) 0.45f else 0f))
+                    .then(if (fullscreen) Modifier else Modifier.safeDrawingPadding())
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, "닫기", tint = Color.White) }
                 Text(
-                    post?.title.orEmpty(), color = Color.White, maxLines = 1, fontSize = 15.sp,
+                    post?.title.orEmpty(), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp,
                     modifier = Modifier.weight(1f),
                 )
-                Text(if (count > 0) "${page + 1} / $count" else "", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
-                TextButton(onClick = { flip(-1) }, enabled = page > 0) { Text("이전", color = Color.White) }
-                TextButton(onClick = { flip(1) }, enabled = page < count - 1) { Text("다음", color = Color.White) }
+                if (count > 0) {
+                    // 사람이 세는 쪽수 (1부터): 첫 펼침 = 1, 그 뒤 = 2s ~ 2s+1
+                    val shown = if (spread == 0) "1" else listOf(2 * spread, 2 * spread + 1).filter { it <= count }.joinToString("–")
+                    Text("$shown / $count", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                }
+                TextButton(onClick = { fullscreen = !fullscreen; if (fullscreen) bars = false }) {
+                    Text(if (fullscreen) "전체화면 끝" else "전체화면", color = Color.White)
+                }
             }
         }
     }
 }
 
-private class PageSource(val file: File?, val load: ImageLoad?, val video: Boolean)
-
-/** 넘어가는 종이: 왼쪽(책등)을 축으로 0→180° 돌아감. 반을 넘으면 종이 뒷면 */
+/** 전체화면: 상태바·내비게이션 바 숨기고 가로로. 끄거나 화면을 나가면 원래대로 */
 @Composable
-private fun TurningPage(src: PageSource, index: Int, count: Int, progress: Float) {
+private fun FullscreenEffect(on: Boolean) {
+    val activity = LocalContext.current.findActivity() ?: return
+    DisposableEffect(on) {
+        val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        if (on) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        onDispose {
+            // 가로로 돌면서 화면을 다시 만드는 중이면 그대로 둠 (새 화면에서 다시 켬)
+            if (on && !activity.isChangingConfigurations) {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+}
+
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
+private sealed interface PageContent {
+    data object Blank : PageContent
+    data class Title(val title: String) : PageContent
+    data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean) : PageContent
+}
+
+/**
+ * 넘어가는 종이 한 장: 책등(가운데)을 축으로 180° 돌아감.
+ * 반을 넘기 전엔 앞면, 넘으면 뒷면(다음 쪽) — 뒷면은 거울상이 되지 않게 다시 뒤집어 그림.
+ */
+@Composable
+private fun TurningSheet(front: PageContent, back: PageContent, fromRight: Boolean, progress: Float, modifier: Modifier) {
+    val showBack = progress > 0.5f
+    val lift = sin(progress * Math.PI.toFloat())
     Box(
-        Modifier
-            .fillMaxSize()
+        modifier
+            .fillMaxHeight()
+            .aspectRatio(PAGE_ASPECT)
             .graphicsLayer {
-                transformOrigin = TransformOrigin(0f, 0.5f)
-                rotationY = -180f * progress
-                cameraDistance = 12f * density
-                shadowElevation = 18f * sin(progress * Math.PI.toFloat())
+                transformOrigin = TransformOrigin(if (fromRight) 0f else 1f, 0.5f)
+                rotationY = (if (fromRight) -180f else 180f) * progress
+                cameraDistance = 14f * density
+                shadowElevation = 20f * lift
             },
     ) {
-        if (progress < 0.5f) {
-            PaperPage(src, index, count, shade = 0f)
-            // 들리는 쪽 끝에 생기는 빛
+        Box(Modifier.fillMaxSize().graphicsLayer { if (showBack) scaleX = -1f }) {
+            // 뒷면은 반대쪽 쪽이 됨 (오른쪽에서 넘기면 다음 펼침의 왼쪽)
+            val asLeft = if (showBack) fromRight else !fromRight
+            PaperPage(if (showBack) back else front, isLeft = asLeft, shade = 0f, modifier = Modifier.fillMaxSize())
+            // 들리는 바깥 끝 쪽에 생기는 그늘
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.horizontalGradient(
-                        0f to Color.Transparent, 0.7f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.25f * sin(progress * Math.PI.toFloat())),
+                        if (asLeft) listOf(Color.Black.copy(alpha = 0.22f * lift), Color.Transparent, Color.Transparent)
+                        else listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.22f * lift)),
                     ),
-                ),
-            )
-        } else {
-            // 뒷면: 비치는 종이
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.horizontalGradient(listOf(PAPER_BACK, PAPER, Color(0xFFE4DDCE))),
                 ),
             )
         }
     }
 }
 
-/** 종이 한 쪽: 크림색 종이, 그림은 여백을 두고 맞춤, 책등 쪽 그늘, 쪽 번호 */
+/** 종이 한 쪽: 크림색, 그림은 여백 두고 맞춤, 책등 쪽 그늘, 바깥 아래 모서리에 쪽 번호 */
 @Composable
-private fun PaperPage(src: PageSource, index: Int, count: Int, shade: Float, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().background(PAPER)) {
-        if (index in 0 until count) {
-            Box(Modifier.fillMaxSize().padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 22.dp), contentAlignment = Alignment.Center) {
-                when {
-                    src.video -> Text(
-                        "영상은 글 정보 화면에서 재생해요", color = INK, textAlign = TextAlign.Center, fontSize = 13.sp,
-                    )
-                    src.file != null -> AsyncImage(
-                        model = src.file, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
-                    )
-                    src.load?.error != null -> Text(src.load?.error.orEmpty(), color = INK, textAlign = TextAlign.Center, fontSize = 13.sp)
-                    else -> {
-                        val pr = src.load?.progress
-                        if (src.load?.loading == true && pr != null) {
-                            CircularProgressIndicator(progress = { pr }, color = INK, modifier = Modifier.size(32.dp))
-                        } else {
-                            CircularProgressIndicator(color = INK.copy(alpha = 0.5f), modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+private fun PaperPage(content: PageContent, isLeft: Boolean, shade: Float, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxHeight().background(PAPER)) {
+        val inner = Modifier.fillMaxSize().padding(
+            start = if (isLeft) 8.dp else 12.dp, end = if (isLeft) 12.dp else 8.dp, top = 8.dp, bottom = 18.dp,
+        )
+        when (content) {
+            PageContent.Blank -> {}
+            is PageContent.Title -> Box(inner, contentAlignment = Alignment.Center) {
+                Text(
+                    content.title, color = Color(0xFF3A342C), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                    fontSize = 15.sp, maxLines = 5, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            is PageContent.Photo -> {
+                Box(inner, contentAlignment = Alignment.Center) {
+                    val error = content.load?.error
+                    when {
+                        content.video -> Text("영상은 글 정보 화면에서 재생해요", color = INK, textAlign = TextAlign.Center, fontSize = 12.sp)
+                        content.file != null -> AsyncImage(
+                            model = content.file, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                        )
+                        error != null -> Text(error, color = INK, textAlign = TextAlign.Center, fontSize = 12.sp)
+                        else -> {
+                            val pr = content.load?.progress
+                            if (content.load?.loading == true && pr != null) {
+                                CircularProgressIndicator(progress = { pr }, color = INK, modifier = Modifier.size(28.dp))
+                            } else {
+                                CircularProgressIndicator(color = INK.copy(alpha = 0.5f), modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            }
                         }
                     }
                 }
+                Text(
+                    "${content.index + 1}", color = INK.copy(alpha = 0.7f), fontSize = 10.sp,
+                    modifier = Modifier.align(if (isLeft) Alignment.BottomStart else Alignment.BottomEnd).padding(horizontal = 10.dp, vertical = 3.dp),
+                )
             }
-            Text(
-                "${index + 1}", color = INK.copy(alpha = 0.7f), fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp),
-            )
         }
         // 책등 쪽 그늘
         Box(
-            Modifier.align(Alignment.CenterStart).fillMaxHeight().width(22.dp)
-                .background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.22f), Color.Transparent))),
+            Modifier.align(if (isLeft) Alignment.CenterEnd else Alignment.CenterStart).fillMaxHeight().width(18.dp).background(
+                Brush.horizontalGradient(
+                    if (isLeft) listOf(Color.Transparent, Color.Black.copy(alpha = 0.2f)) else listOf(Color.Black.copy(alpha = 0.2f), Color.Transparent),
+                ),
+            ),
         )
         if (shade > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
     }
