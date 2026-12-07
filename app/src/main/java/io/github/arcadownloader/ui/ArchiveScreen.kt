@@ -93,7 +93,6 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
     var migrating by remember { mutableStateOf<List<ArchivePost>?>(null) }
     val drivePosts by vm.drivePosts.collectAsStateWithLifecycle()
     val shelf by vm.shelf.collectAsStateWithLifecycle()
-    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     var pulled by remember { mutableStateOf<ArchiveRow?>(null) }
     val selectedPosts = rows.map { it.post }.filter { it.id in selected }
     val catNames = categories.associate { it.id to it.name }
@@ -223,13 +222,12 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                 )
             }
             if (shelf) {
-                val slotWidth = Bookshelf.slotWidth(screenWidth - 32.dp)
-                val cases = Bookshelf.pack(rows, slotWidth).chunked(Bookshelf.SLOTS_PER_CASE)
-                cases.forEachIndexed { i, slots ->
+                val cases = Bookshelf.pack(rows).chunked(Bookshelf.SHELVES_PER_CASE)
+                cases.forEachIndexed { i, shelves ->
                     item(key = "case-$i") {
                         BookCase(
                             number = i + 1,
-                            slots = slots,
+                            shelves = shelves,
                             selected = selected,
                             pulledId = pulled?.post?.id,
                             onTap = { row ->
