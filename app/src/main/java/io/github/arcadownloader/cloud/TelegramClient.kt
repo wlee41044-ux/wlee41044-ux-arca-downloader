@@ -25,7 +25,7 @@ import java.io.File
 import java.io.IOException
 
 /** 텔레그램 오류 (토큰이 틀림, 채널 권한 없음 등 다시 시도해도 안 되는 것) */
-class TelegramException(message: String, val retryable: Boolean = false) : IOException(message)
+class TelegramException(message: String, val retryable: Boolean = false, val code: Int = 0) : IOException(message)
 
 /** 텔레그램 봇 API 호출 (토큰은 로그에 남기지 않음) */
 class TelegramClient(private val http: OkHttpClient, private val token: String) {
@@ -47,23 +47,25 @@ class TelegramClient(private val http: OkHttpClient, private val token: String) 
         return Telegram.messageIds(r).firstOrNull() ?: 0L
     }
 
-    /** 파일 여러 개(최대 10)를 원본 그대로(문서로) 보내기 → 파일마다 메시지 번호 */
-    suspend fun sendDocuments(chatId: Long, files: List<File>, caption: String?): List<Long> {
+    /** 파일 여러 개(최대 10)를 원본 그대로(문서로) 보내기 → 파일마다 (메시지 번호, file_id) */
+    suspend fun sendDocuments(chatId: Long, files: List<File>, caption: String?): List<Pair<Long, String?>> {
         require(files.size in 1..Telegram.GROUP)
         if (files.size == 1) {
             val f = files[0]
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
                 .addFormDataPart("chat_id", chatId.toString())
                 .apply { if (caption != null) addFormDataPart("caption", caption) }
+                .addFormDataPart("disable_content_type_detection", "true")
                 .addFormDataPart("document", f.name, f.asRequestBody(FileNames.mimeType(f.name).toMediaType()))
                 .build()
-            return Telegram.messageIds(call("sendDocument", body))
+            return Telegram.documents(call("sendDocument", body))
         }
         val media = buildJsonArray {
             files.forEachIndexed { i, _ ->
                 add(buildJsonObject {
                     put("type", "document")
                     put("media", "attach://f$i")
+                    put("disable_content_type_detection", true)
                     if (i == 0 && caption != null) put("caption", caption)
                 })
             }
@@ -73,7 +75,37 @@ class TelegramClient(private val http: OkHttpClient, private val token: String) 
             .addFormDataPart("media", media.toString())
             .apply { files.forEachIndexed { i, f -> addFormDataPart("f$i", f.name, f.asRequestBody(FileNames.mimeType(f.name).toMediaType())) } }
             .build()
-        return Telegram.messageIds(call("sendMediaGroup", body))
+        return Telegram.documents(call("sendMediaGroup", body))
+    }
+
+    /** 채널에 올린 파일을 다시 받기 (앱 안 뷰어용, 20MB 까지) */
+    suspend fun download(fileId: String, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit) {
+        val path = Telegram.filePath(call("getFile", form(mapOf("file_id" to fileId))))
+            ?: throw TelegramException("텔레그램 파일 경로를 받지 못했어요")
+        withContext(Dispatchers.IO) {
+            try {
+                http.newCall(Request.Builder().url(Telegram.fileUrl(token, path)).build()).execute().use { r ->
+                    if (!r.isSuccessful) throw TelegramException("텔레그램 파일 받기 실패 (HTTP ${r.code})", retryable = r.code >= 500)
+                    val body = r.body ?: throw IOException("빈 응답")
+                    val total = body.contentLength()
+                    body.byteStream().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        var done = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            done += n
+                            onProgress(done, total)
+                        }
+                    }
+                }
+            } catch (e: TelegramException) {
+                throw e
+            } catch (e: IOException) {
+                throw IOException("텔레그램 연결 실패: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     private fun form(fields: Map<String, String>): RequestBody =
@@ -93,7 +125,7 @@ class TelegramClient(private val http: OkHttpClient, private val token: String) 
             when (val r = Telegram.parse(text)) {
                 is TgResult.Ok -> return r.result
                 is TgResult.Wait -> delay((r.seconds + 1) * 1000L)
-                is TgResult.Error -> throw TelegramException(describe(r), retryable = r.code >= 500 || r.code == 0)
+                is TgResult.Error -> throw TelegramException(describe(r), retryable = r.code >= 500 || r.code == 0, code = r.code)
             }
         }
         throw TelegramException("텔레그램이 계속 기다리라고 해요. 잠시 뒤 다시 시도해 주세요", retryable = true)
@@ -102,6 +134,7 @@ class TelegramClient(private val http: OkHttpClient, private val token: String) 
     private fun describe(e: TgResult.Error): String = when {
         e.code == 401 || e.code == 404 -> "텔레그램 봇 토큰이 틀렸어요"
         e.code == 403 -> "봇이 채널에 글을 쓸 수 없어요. 봇을 채널 관리자로 추가하고 '메시지 보내기' 권한을 켜 주세요"
+        e.code == 400 && e.description.contains("file is too big", true) -> "파일이 너무 커요 (텔레그램 봇은 20MB 넘는 파일을 앱으로 다시 받을 수 없어요)"
         e.code == 413 -> "파일이 너무 커요 (텔레그램 50MB 제한)"
         e.description.contains("chat not found", true) -> "채널을 찾을 수 없어요. 봇을 채널 관리자로 다시 추가해 주세요"
         else -> "텔레그램 오류: ${e.description}"

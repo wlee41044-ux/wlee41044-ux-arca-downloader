@@ -61,6 +61,39 @@ object Telegram {
         else -> emptyList()
     }
 
+    /** 보낸 문서들의 (메시지 번호, file_id) — file_id 는 나중에 앱 안에서 다시 받을 때 씀 */
+    fun documents(result: kotlinx.serialization.json.JsonElement): List<Pair<Long, String?>> {
+        val list = when (result) {
+            is JsonArray -> result.filterIsInstance<JsonObject>()
+            is JsonObject -> listOf(result)
+            else -> emptyList()
+        }
+        return list.mapNotNull { m ->
+            val id = (m["message_id"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+            val media = (m["document"] ?: m["video"] ?: m["animation"]) as? JsonObject
+            val photo = (m["photo"] as? JsonArray)?.lastOrNull() as? JsonObject
+            val fileId = ((media ?: photo)?.get("file_id") as? JsonPrimitive)?.contentOrNull
+            id to fileId
+        }
+    }
+
+    /** getFile 결과의 file_path → 받을 주소 */
+    fun filePath(result: kotlinx.serialization.json.JsonElement): String? =
+        ((result as? JsonObject)?.get("file_path") as? JsonPrimitive)?.contentOrNull
+
+    fun fileUrl(token: String, path: String) = "https://api.telegram.org/file/bot$token/$path"
+
+    /** 봇이 받을 수 있는 파일 크기 (getFile 제한) */
+    const val MAX_DOWNLOAD = 20L * 1024 * 1024
+
+    /** 보관함 기록 "tg:<메시지>:<file_id>" 풀기 */
+    fun parseRef(ref: String?): Pair<Long, String?>? {
+        if (ref == null || !ref.startsWith("tg:")) return null
+        val rest = ref.removePrefix("tg:")
+        val msg = rest.substringBefore(':').toLongOrNull() ?: return null
+        return msg to rest.substringAfter(':', "").ifEmpty { null }
+    }
+
     /** 비공개 채널 메시지 링크: -100XXXX → https://t.me/c/XXXX/<번호> */
     fun messageLink(chatId: Long, messageId: Long): String {
         val s = chatId.toString()

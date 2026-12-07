@@ -111,7 +111,17 @@ fun ViewerDialog(
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, "닫기", tint = Color.White) }
                 Text("${pager.currentPage + 1} / ${images.size}", color = Color.White, modifier = Modifier.weight(1f))
                 val current = images.getOrNull(pager.currentPage)
-                val url = current?.driveFileId?.let(DriveApi::fileUrl) ?: post.driveFolderId?.let(DriveApi::folderUrl)
+                if (post.storage == io.github.arcadownloader.data.ArchiveStorage.CLOUD) {
+                    val link = io.github.arcadownloader.ui.cloudItemUrl(post, current)
+                    if (link != null) {
+                        OutlinedButton(
+                            onClick = { io.github.arcadownloader.ui.openUrl(context, link) },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        ) { Text(if (link.contains("t.me")) "텔레그램에서 열기" else "메가에서 열기") }
+                    }
+                }
+                val url = if (post.storage == io.github.arcadownloader.data.ArchiveStorage.CLOUD) null
+                else current?.driveFileId?.let(DriveApi::fileUrl) ?: post.driveFolderId?.let(DriveApi::folderUrl)
                 if (url != null) {
                     OutlinedButton(
                         onClick = { openDriveUrl(context, url, post.accountEmail) },

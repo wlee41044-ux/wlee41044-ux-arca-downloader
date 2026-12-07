@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import io.github.arcadownloader.ArcaApp
+import io.github.arcadownloader.core.MegaCrypto
+import io.github.arcadownloader.core.Telegram
 import io.github.arcadownloader.core.ViewerLogic
 import io.github.arcadownloader.data.ArchiveImage
 import io.github.arcadownloader.data.ArchivePost
@@ -64,7 +66,9 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         viewModelScope.launch {
             val p = dao.get(archiveId) ?: return@launch
             post = p
-            if (!ArchiveStorage.isDrive(p.storage)) return@launch
+            val cloud = p.storage == ArchiveStorage.CLOUD
+            if (!ArchiveStorage.isDrive(p.storage) && !cloud) return@launch
+            if (cloud) cloudConfig = app.settings.cloudConfig()
             val list = dao.images(archiveId)
             images = list.associateBy { it.idx }
             withContext(Dispatchers.IO) { ViewCache.touch(app, archiveId) }
@@ -77,6 +81,11 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                         f.isFile -> initial[img.idx] = ImageLoad(progress = 1f, file = f)
                         p.storage == ArchiveStorage.DRIVE_FILES && (img.missing || img.driveFileId == null) ->
                             initial[img.idx] = ImageLoad(error = "드라이브에 없음")
+                        cloud -> {
+                            val problem = cloudProblem(img)
+                            if (problem != null) initial[img.idx] = ImageLoad(error = problem)
+                            else { initial[img.idx] = ImageLoad(); pending += img.idx }
+                        }
                         else -> { initial[img.idx] = ImageLoad(); pending += img.idx }
                     }
                 }
@@ -100,6 +109,10 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         val p = post ?: return@launch
         val img = images[idx] ?: return@launch
         if (p.storage == ArchiveStorage.DRIVE_FILES && img.driveFileId == null) return@launch
+        if (p.storage == ArchiveStorage.CLOUD) {
+            cloudConfig = app.settings.cloudConfig()
+            cloudProblem(img)?.let { setError(idx, it); return@launch }
+        }
         lock.withLock { pending += idx }
         needsReauth.value = false
         _loads.update { it + (idx to ImageLoad()) }
@@ -130,9 +143,52 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         }
     }
 
+    private var cloudConfig: io.github.arcadownloader.data.CloudConfig? = null
+
+    /** 텔레그램/메가 글에서 앱 안에서 못 여는 이유 (열 수 있으면 null) */
+    private fun cloudProblem(img: ArchiveImage): String? {
+        val ref = img.driveFileId ?: return "업로드 안 됨"
+        val c = cloudConfig ?: return "설정 없음"
+        Telegram.parseRef(ref)?.let { (_, fileId) ->
+            return when {
+                fileId == null -> "텔레그램에서 열어 주세요"
+                img.size > Telegram.MAX_DOWNLOAD -> "20MB 넘는 파일은 텔레그램에서 열어 주세요"
+                !c.telegramReady -> "텔레그램 연결 필요 (설정)"
+                else -> null
+            }
+        }
+        if (ref.startsWith("mega:")) {
+            return when {
+                ref.split(':').size < 3 -> "메가에서 열어 주세요"
+                !c.megaReady -> "메가 로그인 필요 (설정)"
+                else -> null
+            }
+        }
+        return "열 수 없음"
+    }
+
+    /** 원본 받기: 드라이브 / 텔레그램 / 메가 */
+    private suspend fun fetch(img: ArchiveImage, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit) {
+        val ref = img.driveFileId ?: throw java.io.IOException("파일 없음")
+        val c = cloudConfig
+        if (c != null) {
+            val tg = Telegram.parseRef(ref)
+            if (tg != null) {
+                io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(tg.second!!, out, onProgress)
+            } else {
+                val parts = ref.split(':')
+                io.github.arcadownloader.cloud.MegaClient(app.http, c.megaSid, MegaCrypto.b64decode(c.megaMasterKey!!))
+                    .download(parts[1], MegaCrypto.b64decode(parts[2]), out, onProgress)
+            }
+            return
+        }
+        val api = api ?: throw java.io.IOException("계정 정보 없음")
+        api.download(ref, out, onProgress)
+    }
+
     private suspend fun loadOne(img: ArchiveImage) {
-        val api = api ?: return setError(img.idx, "계정 정보 없음")
-        val fileId = img.driveFileId ?: return setError(img.idx, "드라이브에 없음")
+        if (cloudConfig == null && api == null) return setError(img.idx, "계정 정보 없음")
+        if (img.driveFileId == null) return setError(img.idx, "드라이브에 없음")
         val target = File(dir, img.fileName)
         val part = File(dir, img.fileName + ".part")
         set(img.idx, ImageLoad(progress = 0f, loading = true))
@@ -141,7 +197,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                 dir.mkdirs()
                 part.outputStream().use { out ->
                     var last = 0f
-                    api.download(fileId, out) { done, total ->
+                    fetch(img, out) { done, total ->
                         val t = if (total > 0) total else img.size
                         val pr = if (t > 0) (done.toFloat() / t).coerceIn(0f, 1f) else null
                         if (pr == null || pr - last >= 0.02f) {
@@ -226,7 +282,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                 setError(idx, "드라이브에 없음")
                 images[idx]?.let { img -> viewModelScope.launch { dao.setMissing(img.id, true) } }
             }
-            else -> setError(idx, "불러오기 실패")
+            else -> setError(idx, if (cloudConfig != null) (e.message ?: "불러오기 실패") else "불러오기 실패")
         }
     }
 

@@ -180,12 +180,8 @@ fun ArchiveDetailScreen(
                 }
             }
             items(images, key = { it.id }) { img ->
-                ArchiveThumb(img, if (drive) loads[img.idx] else null, onClick = {
-                    when {
-                        drive -> viewing = images.indexOf(img)
-                        cloud -> openCloudItem(context, p, img)
-                        else -> openDeviceLocation(context, p)
-                    }
+                ArchiveThumb(img, if (drive || cloud) loads[img.idx] else null, onClick = {
+                    if (drive || cloud) viewing = images.indexOf(img) else openDeviceLocation(context, p)
                 })
             }
         }
@@ -271,16 +267,15 @@ private fun openDriveFolder(context: Context, p: ArchivePost) {
 }
 
 /** 텔레그램 사진은 그 메시지(같은 채널의 번호), 메가 파일은 글 폴더 */
-private fun openCloudItem(context: Context, p: ArchivePost, img: io.github.arcadownloader.data.ArchiveImage) {
-    val id = img.driveFileId
-    val tgMsg = id?.removePrefix("tg:")?.takeIf { id.startsWith("tg:") }?.toLongOrNull()
+fun cloudItemUrl(p: ArchivePost, img: io.github.arcadownloader.data.ArchiveImage?): String? {
+    val id = img?.driveFileId
+    val tgMsg = io.github.arcadownloader.core.Telegram.parseRef(id)?.first
     val first = p.location
-    val url = when {
+    return when {
         tgMsg != null && first != null && first.startsWith("https://t.me/c/") -> first.substringBeforeLast('/') + "/" + tgMsg
         id?.startsWith("mega:") == true && p.driveFolderId != null -> io.github.arcadownloader.core.Mega.folderUrl(p.driveFolderId)
         else -> first ?: p.driveFolderId?.let { io.github.arcadownloader.core.Mega.folderUrl(it) }
-    } ?: return
-    openUrl(context, url)
+    }
 }
 
 private fun openDeviceLocation(context: Context, p: ArchivePost) {

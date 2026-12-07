@@ -104,8 +104,8 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
 
     // ---------------- 업로드 ----------------
 
-    /** 파일 하나 올리기 → 새 파일 핸들. onBytes(올린 바이트) 로 진행률 */
-    suspend fun upload(file: File, parent: String, onBytes: suspend (Long) -> Unit = {}): String {
+    /** 파일 하나 올리기 → (새 파일 핸들, 노드 키 32바이트). onBytes(올린 바이트) 로 진행률 */
+    suspend fun upload(file: File, parent: String, onBytes: suspend (Long) -> Unit = {}): Pair<String, ByteArray> {
         val key = masterKey ?: throw MegaException(-15)
         val size = file.length()
         val target = (Mega.first(request(buildJsonObject { put("a", "u"); put("s", size) })) as JsonObject).str("p")
@@ -139,7 +139,40 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
                 })
             }
         })) as JsonObject
-        return newHandle(r)
+        return newHandle(r) to nodeKey
+    }
+
+    /** 올린 파일을 다시 받아 풀기 (앱 안 뷰어용). nodeKey = 업로드 때 기억한 32바이트 키 */
+    suspend fun download(handle: String, nodeKey: ByteArray, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit) {
+        val info = Mega.first(request(buildJsonObject { put("a", "g"); put("g", 1); put("n", handle); put("ssl", 2) })) as JsonObject
+        val url = info.str("g") ?: throw MegaException(-9)
+        val total = (info["s"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: -1L
+        val key = MegaCrypto.foldFileKey(nodeKey)
+        val iv = nodeKey.copyOfRange(16, 24) + ByteArray(8)
+        val cipher = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding").apply {
+            init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.IvParameterSpec(iv))
+        }
+        withContext(Dispatchers.IO) {
+            try {
+                http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    if (!r.isSuccessful) throw IOException("MEGA 파일 받기 실패 (HTTP ${r.code})")
+                    r.body!!.byteStream().use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        var done = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            cipher.update(buf, 0, n)?.let { out.write(it) }
+                            done += n
+                            onProgress(done, total)
+                        }
+                        cipher.doFinal()?.let { out.write(it) }
+                    }
+                }
+            } catch (e: IOException) {
+                throw IOException("MEGA 받기 실패: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
     }
 
     /** 조각 하나 보내기 (서버가 바쁘면 몇 번 다시) */

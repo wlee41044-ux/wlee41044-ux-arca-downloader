@@ -15,6 +15,7 @@ import io.github.arcadownloader.data.ArchiveStorage
 import io.github.arcadownloader.data.CloudConfig
 import io.github.arcadownloader.data.PostEntity
 import io.github.arcadownloader.save.Thumbnails
+import android.util.Log
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -62,11 +63,27 @@ class CloudUploader(
             groups.forEachIndexed { gi, group ->
                 progress("텔레그램 업로드 중", done, total, title)
                 val caption = Telegram.caption(title, post.url, gi + 1, groups.size)
-                val ids = tg.sendDocuments(chatId, group.map { byName.getValue(it.fileName) }, caption)
-                group.forEachIndexed { i, img -> ids.getOrNull(i)?.let { archive.setUploaded(img.id, "tg:$it") } }
+                val sent = try {
+                    tg.sendDocuments(chatId, group.map { byName.getValue(it.fileName) }, caption)
+                } catch (e: TelegramException) {
+                    // 묶음 전송이 거부되면(Bad Request) 한 장씩 보내 보기
+                    if (e.code != 400 || group.size == 1) throw e
+                    Log.w(TAG, "묶음 전송 실패 → 한 장씩: ${e.message}")
+                    group.mapIndexed { i, img ->
+                        if (i > 0) delay(Telegram.pauseAfter(1))
+                        try {
+                            tg.sendDocuments(chatId, listOf(byName.getValue(img.fileName)), if (i == 0) caption else null).first()
+                        } catch (e2: TelegramException) {
+                            throw TelegramException("${img.fileName}: ${e2.message}", e2.retryable, e2.code)
+                        }
+                    }
+                }
+                group.forEachIndexed { i, img ->
+                    sent.getOrNull(i)?.let { (msg, fileId) -> archive.setUploaded(img.id, "tg:$msg" + (fileId?.let { ":$it" } ?: "")) }
+                }
                 done += group.size
-                if (record.location == null && ids.isNotEmpty() && gi == 0) {
-                    archive.setLocation(record.id, Telegram.messageLink(chatId, ids.first()))
+                if (archive.get(record.id)?.location == null && sent.isNotEmpty()) {
+                    archive.setLocation(record.id, Telegram.messageLink(chatId, sent.first().first))
                 }
                 if (gi < groups.lastIndex) delay(Telegram.pauseAfter(group.size))
             }
@@ -82,11 +99,11 @@ class CloudUploader(
                 for (img in megaItems) {
                     val f = byName.getValue(img.fileName)
                     progress("메가 업로드 중", done, total, "$title · ${f.name}")
-                    val handle = mega.upload(f, megaFolder!!) { bytes ->
+                    val (handle, nodeKey) = mega.upload(f, megaFolder!!) { bytes ->
                         val pct = (bytes * 100 / f.length().coerceAtLeast(1)).toInt()
                         progress("메가 업로드 중", done, total, "$title · ${f.name} $pct%")
                     }
-                    archive.setUploaded(img.id, "mega:$handle")
+                    archive.setUploaded(img.id, "mega:$handle:${MegaCrypto.b64encode(nodeKey)}")
                     done++
                 }
             } catch (e: MegaException) {
@@ -162,5 +179,6 @@ class CloudUploader(
 
     companion object {
         const val FOLDER_NAME = "아카 다운로더"
+        private const val TAG = "CloudUploader"
     }
 }
