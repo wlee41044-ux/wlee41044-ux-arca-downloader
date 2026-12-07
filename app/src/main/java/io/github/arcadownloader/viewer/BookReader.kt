@@ -110,7 +110,8 @@ fun BookReader(
     val turn = remember { Animatable(0f) }
     var busy by remember { mutableStateOf(false) }
     val count = images.size
-    val lastSpread = count / 2
+    // 펼침 0 = 덮인 책(표지만), 펼침 s(1~) = 왼쪽 2s-3, 오른쪽 2s-2 (-1 = 속표지)
+    val lastSpread = (count + 2) / 2
 
     BackHandler { if (fullscreen) fullscreen = false else onClose() }
     FullscreenEffect(fullscreen)
@@ -118,8 +119,8 @@ fun BookReader(
     LaunchedEffect(spread, images) {
         if (images.isEmpty()) return@LaunchedEffect
         spread = spread.coerceIn(0, lastSpread)
-        val from = images[(2 * spread - 3).coerceIn(0, count - 1)].idx
-        val to = images[(2 * spread + 3).coerceIn(0, count - 1)].idx
+        val from = images[(2 * spread - 4).coerceIn(0, count - 1)].idx
+        val to = images[(2 * spread + 1).coerceIn(0, count - 1)].idx
         viewer.setVisible(minOf(from, to)..maxOf(from, to))
     }
 
@@ -142,6 +143,8 @@ fun BookReader(
     }
 
     fun page(i: Int): PageContent = when {
+        i == COVER -> PageContent.Cover(post?.title.orEmpty(), images.firstOrNull()?.thumbFile())
+        i == NONE -> PageContent.None
         i == -1 -> PageContent.Title(post?.title.orEmpty())
         i < 0 || i >= count -> PageContent.Blank
         else -> {
@@ -186,6 +189,7 @@ fun BookReader(
                         ) { o ->
                             when {
                                 zoom > 1f -> bars = !bars
+                                spread == 0 -> flip(1) // 덮인 책: 어디를 눌러도 표지를 넘김
                                 o.x > size.width * 0.7f -> flip(1)
                                 o.x < size.width * 0.3f -> flip(-1)
                                 else -> bars = !bars
@@ -258,25 +262,38 @@ fun BookReader(
                     .graphicsLayer {
                         scaleX = zoom
                         scaleY = zoom
-                        translationX = pan.x
+                        // 덮인 책은 오른쪽 반만 있으니 가운데로 (펼치면서 제자리로)
+                        val tt = turn.value
+                        val closed = when {
+                            spread == 0 -> 1f - tt.coerceAtLeast(0f)
+                            spread == 1 && tt < 0f -> -tt
+                            else -> 0f
+                        }
+                        translationX = pan.x - size.width / 4f * closed
                         translationY = pan.y
                     },
             ) {
                 val t = turn.value
-                val left = 2 * spread - 1
-                val right = 2 * spread
-                // 책 두께: 아래로 겹친 종이 단면
-                Box(Modifier.fillMaxSize().graphicsLayer { translationY = 6f; scaleX = 1.01f }.background(Color(0xFFD9D1C1)))
-                Box(Modifier.fillMaxSize().graphicsLayer { translationY = 3f; scaleX = 1.005f }.background(Color(0xFFE8E1D3)))
-                Row(Modifier.fillMaxSize().shadow(14.dp)) {
-                    // 넘기는 동안 밑에 깔린 쪽: 앞으로 넘기면 오른쪽에 다음 펼침의 오른쪽, 뒤로 넘기면 왼쪽에 앞 펼침의 왼쪽
-                    val l = if (t < 0f) left - 2 else left
-                    val r = if (t > 0f) right + 2 else right
-                    PaperPage(page(l), isLeft = true, shade = if (t < 0f) 0.35f * (1f - abs(t)) else 0f, modifier = Modifier.weight(1f))
-                    PaperPage(page(r), isLeft = false, shade = if (t > 0f) 0.35f * (1f - abs(t)) else 0f, modifier = Modifier.weight(1f))
+                val left = leftOf(spread)
+                val right = rightOf(spread)
+                // 넘기는 동안 밑에 깔린 쪽: 앞으로 넘기면 오른쪽에 다음 펼침의 오른쪽, 뒤로 넘기면 왼쪽에 앞 펼침의 왼쪽
+                val l = if (t < 0f) leftOf(spread - 1) else left
+                val r = if (t > 0f) rightOf(spread + 1) else right
+                Row(Modifier.fillMaxSize()) {
+                    for ((idx, isLeft) in listOf(l to true, r to false)) {
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            if (idx != NONE) {
+                                // 책 두께: 아래로 겹친 종이 단면 (표지만 남은 덮인 책은 표지 두께)
+                                Box(Modifier.fillMaxSize().graphicsLayer { translationY = 6f; scaleX = 1.01f }.background(Color(0xFFD9D1C1)))
+                                Box(Modifier.fillMaxSize().graphicsLayer { translationY = 3f; scaleX = 1.005f }.background(Color(0xFFE8E1D3)))
+                                val shade = if ((isLeft && t < 0f) || (!isLeft && t > 0f)) 0.35f * (1f - abs(t)) else 0f
+                                PaperPage(page(idx), isLeft = isLeft, shade = shade, modifier = Modifier.fillMaxSize().shadow(10.dp))
+                            }
+                        }
+                    }
                 }
-                // 가운데 책등의 접힘
-                Box(
+                // 가운데 책등의 접힘 (양쪽이 다 있을 때)
+                if (l != NONE && r != NONE) Box(
                     Modifier.align(Alignment.Center).fillMaxHeight().width(28.dp).background(
                         Brush.horizontalGradient(
                             0f to Color.Transparent, 0.42f to Color.Black.copy(alpha = 0.16f), 0.5f to Color.Black.copy(alpha = 0.3f),
@@ -286,9 +303,9 @@ fun BookReader(
                 )
                 // 넘어가는 종이
                 if (t > 0f) {
-                    TurningSheet(front = page(right), back = page(right + 1), fromRight = true, progress = t, modifier = Modifier.align(Alignment.CenterEnd))
+                    TurningSheet(front = page(right), back = page(leftOf(spread + 1)), fromRight = true, progress = t, modifier = Modifier.align(Alignment.CenterEnd))
                 } else if (t < 0f) {
-                    TurningSheet(front = page(left), back = page(left - 1), fromRight = false, progress = -t, modifier = Modifier.align(Alignment.CenterStart))
+                    TurningSheet(front = page(left), back = page(rightOf(spread - 1)), fromRight = false, progress = -t, modifier = Modifier.align(Alignment.CenterStart))
                 }
             }
         }
@@ -308,8 +325,9 @@ fun BookReader(
                     modifier = Modifier.weight(1f),
                 )
                 if (count > 0) {
-                    // 사람이 세는 쪽수 (1부터): 첫 펼침 = 1, 그 뒤 = 2s ~ 2s+1
-                    val shown = if (spread == 0) "1" else listOf(2 * spread, 2 * spread + 1).filter { it <= count }.joinToString("–")
+                    // 사람이 세는 쪽수 (1부터). 덮인 책이면 "표지"
+                    val shown = if (spread == 0) "표지"
+                    else listOf(leftOf(spread), rightOf(spread)).filter { it in 0 until count }.map { it + 1 }.joinToString("–").ifEmpty { "속표지" }
                     Text("$shown / $count", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                 }
                 TextButton(onClick = { fullscreen = !fullscreen; if (fullscreen) bars = false }) {
@@ -319,6 +337,16 @@ fun BookReader(
         }
     }
 }
+
+/** 쪽 번호 대신 쓰는 값: 표지, 종이 없음(덮인 책의 왼쪽) */
+private const val COVER = -2
+private const val NONE = -3
+
+/** 펼침 s 의 왼쪽 쪽 (사진 순서 0부터, -1 = 속표지) */
+private fun leftOf(s: Int) = if (s <= 0) NONE else 2 * s - 3
+
+/** 펼침 s 의 오른쪽 쪽 */
+private fun rightOf(s: Int) = if (s <= 0) COVER else 2 * s - 2
 
 /** 확대했을 때 책이 화면 밖으로 다 빠지지 않게 움직일 수 있는 범위 */
 private fun clampPan(p: Offset, zoom: Float, w: Float, h: Float): Offset {
@@ -359,6 +387,10 @@ private fun Context.findActivity(): Activity? {
 
 private sealed interface PageContent {
     data object Blank : PageContent
+    /** 종이 없음 (덮인 책의 왼쪽) */
+    data object None : PageContent
+    /** 표지: 첫 장 썸네일을 꽉 채우고 제목 */
+    data class Cover(val title: String, val thumb: File?) : PageContent
     data class Title(val title: String) : PageContent
     data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean) : PageContent
 }
@@ -407,7 +439,26 @@ private fun PaperPage(content: PageContent, isLeft: Boolean, shade: Float, modif
             start = if (isLeft) 8.dp else 12.dp, end = if (isLeft) 12.dp else 8.dp, top = 8.dp, bottom = 18.dp,
         )
         when (content) {
-            PageContent.Blank -> {}
+            PageContent.Blank, PageContent.None -> {}
+            is PageContent.Cover -> Box(Modifier.fillMaxSize().background(Color(0xFF3B4A5A))) {
+                if (content.thumb != null) {
+                    AsyncImage(model = content.thumb, contentDescription = content.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Text(
+                        content.title, color = Color(0xFFEDE6D8), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        fontSize = 16.sp, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                    )
+                }
+                // 표지 책등 쪽 접힌 자국과 광택
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(
+                            if (isLeft) listOf(Color.Black.copy(alpha = 0.1f), Color.Transparent, Color.White.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.35f))
+                            else listOf(Color.Black.copy(alpha = 0.35f), Color.White.copy(alpha = 0.18f), Color.Transparent, Color.Black.copy(alpha = 0.1f)),
+                        ),
+                    ),
+                )
+            }
             is PageContent.Title -> Box(inner, contentAlignment = Alignment.Center) {
                 Text(
                     content.title, color = Color(0xFF3A342C), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
