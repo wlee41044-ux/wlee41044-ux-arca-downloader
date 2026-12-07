@@ -155,8 +155,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addFromText(text: String, onResult: (String) -> Unit, onSite: (String) -> Unit = {}) = viewModelScope.launch {
         val urls = io.github.arcadownloader.source.Sources.extract(text)
         // 지원하지 않는 사이트 주소면: 그 페이지를 열어 [다운로드]/[Download] 를 눌러 받기
-        val site = if (urls.isEmpty() && !io.github.arcadownloader.source.Sources.onlyDisabled(text)) io.github.arcadownloader.core.SiteLinks.first(text) else null
-        if (site != null) { onSite(site); return@launch }
+        // 주소가 여러 개면 탭 여러 개로 한꺼번에
+        val sites = if (urls.isEmpty() && !io.github.arcadownloader.source.Sources.onlyDisabled(text)) io.github.arcadownloader.core.SiteLinks.all(text) else emptyList()
+        if (sites.size > 1) {
+            sites.take(SiteTabs.MAX).forEach { SiteTabs.add(app, it) }
+            SiteTabs.tabs.value.firstOrNull { it.startUrl == sites.first() }?.let { SiteTabs.select(it) }
+            onSite("")
+            return@launch
+        }
+        if (sites.size == 1) { onSite(sites.first()); return@launch }
         if (urls.isEmpty()) {
             onResult(
                 if (io.github.arcadownloader.source.Sources.onlyDisabled(text)) "테라박스는 꺼 두었어요"

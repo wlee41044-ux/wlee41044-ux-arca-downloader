@@ -22,7 +22,14 @@ class ShareActivity : ComponentActivity() {
 
         val urls = io.github.arcadownloader.source.Sources.extract(text)
         // 지원 사이트가 아닌 주소: 앱을 열어 그 페이지의 [다운로드]/[Download] 를 눌러 받기
-        val site = if (urls.isEmpty() && !io.github.arcadownloader.source.Sources.onlyDisabled(text)) text?.let { io.github.arcadownloader.core.SiteLinks.first(it) } else null
+        val sites = if (urls.isEmpty() && !io.github.arcadownloader.source.Sources.onlyDisabled(text)) text?.let { io.github.arcadownloader.core.SiteLinks.all(it) }.orEmpty() else emptyList()
+        // 주소가 여러 개면 탭 여러 개로 한꺼번에 (첫 주소 탭을 보여 줌)
+        if (sites.size > 1) {
+            val app = ArcaApp.from(this)
+            sites.take(SiteTabs.MAX).forEach { SiteTabs.add(app, it) }
+            SiteTabs.tabs.value.firstOrNull { it.startUrl == sites.first() }?.let { SiteTabs.select(it) }
+        }
+        val site = when { sites.size > 1 -> ""; sites.size == 1 -> sites.first(); else -> null }
         if (site != null) {
             startActivity(
                 Intent(this, MainActivity::class.java)

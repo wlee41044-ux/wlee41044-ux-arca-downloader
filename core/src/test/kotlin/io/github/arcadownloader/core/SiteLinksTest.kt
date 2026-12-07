@@ -23,4 +23,13 @@ class SiteLinksTest {
         assertTrue(SiteLinks.rank("Download") < SiteLinks.rank("Download (12MB)"))
         assertTrue(SiteLinks.rank("다운로드 (12MB)") < SiteLinks.rank("고속 다운로드"))
     }
+
+    @Test
+    fun allLinks() {
+        assertEquals(
+            listOf("https://a.example.com/x", "http://b.example.org/y?z=1"),
+            SiteLinks.all("하나 https://a.example.com/x, 둘 http://b.example.org/y?z=1 또 https://a.example.com/x."),
+        )
+        assertEquals(emptyList<String>(), SiteLinks.all("주소 없음"))
+    }
 }

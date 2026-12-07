@@ -8,6 +8,10 @@ object SiteLinks {
     fun first(text: String): String? =
         URL.find(text)?.value?.trimEnd('.', ',', ')', ']', '}', '!', '?', ';', ':', '。', '、')?.takeIf { it.length > 10 }
 
+    /** 글 안의 모든 웹 주소 (겹치는 것 빼고, 순서대로) — 여러 탭으로 한꺼번에 열기 */
+    fun all(text: String): List<String> =
+        URL.findAll(text).map { it.value.trimEnd('.', ',', ')', ']', '}', '!', '?', ';', ':', '。', '、') }.filter { it.length > 10 }.distinct().toList()
+
     /** 다운로드 버튼으로 볼 글씨 (한국어/영어, 대소문자 무시) */
     private val LABEL = Regex("다운로드|다운 로드|download", RegexOption.IGNORE_CASE)
 

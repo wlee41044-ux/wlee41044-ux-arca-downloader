@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -235,33 +237,48 @@ class SiteTab(private val app: ArcaApp, val startUrl: String) {
     }
 
     /** 이 탭에서 넣은 글들의 지금 상태 (지워진 글은 빠짐) */
-    fun posts(): Flow<List<PostEntity>> {
-        val dao = app.database.postDao()
-        val ids = postIds.toList()
-        if (ids.isEmpty()) return flowOf(emptyList())
-        return combine(ids.map { dao.observeById(it) }) { arr -> arr.filterNotNull() }
-    }
+    fun posts(): Flow<List<PostEntity>> = sitePosts(app, postIds.toList())
 }
 
-object SiteTabs {
-    /** 열려 있는 탭 (없으면 null) */
-    val current = MutableStateFlow<SiteTab?>(null)
+/** 글 ID 들의 지금 상태 (지워진 글은 빠짐) */
+fun sitePosts(app: ArcaApp, ids: List<Long>): Flow<List<PostEntity>> {
+    val dao = app.database.postDao()
+    if (ids.isEmpty()) return flowOf(emptyList())
+    return combine(ids.map { dao.observeById(it) }) { arr -> arr.filterNotNull() }
+}
 
-    /** 같은 주소로 열면 그 탭을 그대로, 다른 주소면 열린 탭에서 그 주소로 (넣어 둔 현황은 유지) */
-    fun open(app: ArcaApp, url: String): SiteTab {
-        current.value?.let { tab ->
-            if (url.isNotBlank() && url != tab.startUrl && url != tab.pageUrl) {
-                tab.autoCount = 0
-                tab.web.loadUrl(url)
-            }
-            return tab
+/** 여러 사이트 탭 (한꺼번에 여러 페이지에서 받기). 각 탭은 따로 훑고 누르고 받음 */
+object SiteTabs {
+    const val MAX = 8
+    val tabs = MutableStateFlow<List<SiteTab>>(emptyList())
+    val selected = MutableStateFlow<SiteTab?>(null)
+
+    /** 새 탭으로 열기 (같은 주소의 탭이 있으면 그 탭을 고름). 탭이 [MAX]개면 고른 탭에서 그 주소로 */
+    fun add(app: ArcaApp, url: String): SiteTab {
+        tabs.value.firstOrNull { it.startUrl == url || it.pageUrl == url }?.let { selected.value = it; return it }
+        val sel = selected.value
+        if (tabs.value.size >= MAX && sel != null) {
+            sel.autoCount = 0
+            sel.web.loadUrl(url)
+            return sel
         }
-        return SiteTab(app, url).also { current.value = it }
+        return SiteTab(app, url).also { tabs.value = tabs.value + it; selected.value = it }
     }
 
-    fun close() {
-        current.value?.close()
-        current.value = null
+    fun select(tab: SiteTab) { selected.value = tab }
+
+    fun close(tab: SiteTab) {
+        val list = tabs.value
+        val i = list.indexOf(tab)
+        tab.close()
+        tabs.value = list - tab
+        if (selected.value == tab) selected.value = tabs.value.getOrNull(i.coerceAtMost(tabs.value.size - 1))
+    }
+
+    fun closeAll() {
+        tabs.value.forEach { it.close() }
+        tabs.value = emptyList()
+        selected.value = null
     }
 }
 
@@ -269,14 +286,21 @@ object SiteTabs {
  * 지원 사이트가 아닌 주소: 그 페이지를 앱 안에서 열고 "다운로드"/"Download" 라고 쓰인 글씨(링크·버튼)를 찾아 눌러 줌.
  * 눌러서 파일이 내려오면 대기열에 넣고(백그라운드에서 받음, 여러 개 가능) 다 받으면(ZIP 이면 풀어서) 확인 대기 글 → 평소처럼 저장.
  * 다음 페이지에 또 다운로드 버튼이 있으면(대기 화면 등) 그것도 누름 (자동은 최대 [MAX_AUTO]번, 같은 페이지의 같은 버튼은 한 번).
- * 캡차·로그인 같은 건 사람이 화면에서 직접. [백그라운드로]/뒤로 = 탭 유지, [×] = 탭 닫기.
+ * 캡차·로그인 같은 건 사람이 화면에서 직접. 여러 탭을 열어 한꺼번에. [백그라운드로]/뒤로 = 탭 유지, 탭의 × = 그 탭 닫기.
+ * [startUrl] 이 비어 있으면 고른 탭을 보여 줌.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
     val app = ArcaApp.from(LocalContext.current)
-    val tab = remember { SiteTabs.open(app, startUrl) }
+    remember(startUrl) { if (startUrl.isNotBlank()) SiteTabs.add(app, startUrl) else null }
+    val tabs by SiteTabs.tabs.collectAsState()
+    val sel by SiteTabs.selected.collectAsState()
     var showStatus by remember { mutableStateOf(true) }
+    var adding by remember { mutableStateOf(false) }
+    val tab = sel
+    androidx.compose.runtime.LaunchedEffect(tab == null) { if (tab == null) onBack() }
+    if (tab == null) return
 
     BackHandler {
         if (tab.web.canGoBack()) tab.web.goBack() else onBack()
@@ -294,14 +318,23 @@ fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "백그라운드로") } },
                 actions = {
                     Text("자동", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = tab.auto, onCheckedChange = { tab.auto = it; if (it) tab.autoCount = 0 })
-                    IconButton(onClick = { SiteTabs.close(); onBack() }) { Icon(Icons.Default.Close, "탭 닫기") }
+                    Switch(checked = tab.auto, onCheckedChange = { tab.auto = it; if (it) tab.autoCount = 0 }, modifier = Modifier.padding(end = 8.dp))
                 },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // 탭 줄: 누르면 그 탭, × 로 닫기, + 로 새 탭
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (t in tabs) TabChip(t, selected = t == tab, onClick = { SiteTabs.select(t) }, onClose = { SiteTabs.close(t) })
+                if (tabs.size < SiteTabs.MAX) TextButton(onClick = { adding = true }) { Text("+ 새 탭") }
+                if (tabs.size > 1) TextButton(onClick = { SiteTabs.closeAll() }) { Text("모두 닫기") }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(tab.status, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     TextButton(onClick = onBack) { Text("백그라운드로") }
@@ -315,28 +348,64 @@ fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
                         AssistChip(onClick = { tab.click(f) }, enabled = f.enabled, label = { Text(f.text, maxLines = 1) })
                     }
                 }
-                if (tab.postIds.isNotEmpty()) {
+                val allIds = tabs.flatMap { it.postIds }
+                if (allIds.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth().clickable { showStatus = !showStatus }, verticalAlignment = Alignment.CenterVertically) {
-                        Text("받기 현황 (${tab.postIds.size}개)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        Text("받기 현황 · 모든 탭 (${allIds.size}개)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
                         Text(if (showStatus) "접기" else "펼치기", style = MaterialTheme.typography.bodySmall)
                     }
-                    if (showStatus) SiteQueueStatus(tab, Modifier.heightIn(max = 180.dp))
+                    if (showStatus) SiteQueueStatus(app, allIds, Modifier.heightIn(max = 180.dp))
                 }
             }
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx -> tab.attach(ctx) },
-                onRelease = { tab.detach() },
-            )
+            androidx.compose.runtime.key(tab) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx -> tab.attach(ctx) },
+                    onRelease = { tab.detach() },
+                )
+            }
+        }
+    }
+    if (adding) {
+        TextInputDialog(
+            title = "새 탭",
+            initial = "",
+            label = "사이트 주소",
+            hint = "주소를 넣으면 새 탭에서 열고 다운로드 버튼을 찾아 눌러요. 여러 탭이 한꺼번에 받아요 (최대 ${SiteTabs.MAX}개).",
+            confirm = "열기",
+            onDismiss = { adding = false },
+            onConfirm = { v ->
+                adding = false
+                val urls = SiteLinks.all(v).ifEmpty { listOfNotNull(v.trim().takeIf { it.isNotEmpty() }?.let { if (it.contains("://")) it else "https://$it" }) }
+                urls.forEach { SiteTabs.add(app, it) }
+            },
+        )
+    }
+}
+
+/** 탭 하나: 제목 + 받는 중 개수 + × */
+@Composable
+private fun TabChip(t: SiteTab, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
+    val posts by remember(t.postIds.toList()) { t.posts() }.collectAsState(initial = emptyList())
+    val active = posts.count { it.status == PostStatus.QUEUED || it.status == PostStatus.RUNNING }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val name = t.pageTitle.ifBlank { android.net.Uri.parse(t.pageUrl).host ?: t.pageUrl }
+            Text(name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
+            if (active > 0) Text(" · $active", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, "탭 닫기", modifier = Modifier.size(16.dp)) }
         }
     }
 }
 
-/** 이 탭에서 넣은 파일들: 대기 / 받는 중(%) / 다 받음 / 저장 중 / 실패 */
+/** 넣은 파일들: 대기 / 받는 중(%) / 다 받음 / 저장 중 / 실패 */
 @Composable
-fun SiteQueueStatus(tab: SiteTab, modifier: Modifier = Modifier) {
-    val ids = tab.postIds.toList()
-    val posts by remember(ids) { tab.posts() }.collectAsState(initial = emptyList())
+fun SiteQueueStatus(app: ArcaApp, ids: List<Long>, modifier: Modifier = Modifier) {
+    val posts by remember(ids) { sitePosts(app, ids) }.collectAsState(initial = emptyList())
     val progress by ProgressTracker.state.collectAsState()
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (p in posts.reversed()) {
@@ -366,13 +435,16 @@ fun SiteQueueStatus(tab: SiteTab, modifier: Modifier = Modifier) {
     }
 }
 
-/** 다른 화면에 있을 때 아래에 뜨는 사이트 탭 막대: 누르면 돌아감, ×로 닫기 */
+/** 다른 화면에 있을 때 아래에 뜨는 사이트 탭 막대: 누르면 돌아감, ×로 모든 탭 닫기 */
 @Composable
 fun SiteTabBar(onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    val tab by SiteTabs.current.collectAsState()
-    val t = tab ?: return
-    val posts by remember(t.postIds.toList()) { t.posts() }.collectAsState(initial = emptyList())
+    val tabs by SiteTabs.tabs.collectAsState()
+    if (tabs.isEmpty()) return
+    val app = ArcaApp.from(LocalContext.current)
+    val ids = tabs.flatMap { it.postIds }
+    val posts by remember(ids) { sitePosts(app, ids) }.collectAsState(initial = emptyList())
     val active = posts.count { it.status == PostStatus.QUEUED || it.status == PostStatus.RUNNING }
+    val first = tabs.first()
     Surface(
         modifier = modifier.padding(12.dp).fillMaxWidth().clickable(onClick = onOpen),
         shape = RoundedCornerShape(14.dp), tonalElevation = 6.dp, shadowElevation = 6.dp,
@@ -380,13 +452,16 @@ fun SiteTabBar(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("사이트 탭 · " + (t.pageTitle.ifBlank { t.pageUrl }), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    if (posts.isEmpty()) t.status else "받는 중·대기 ${active}개 / 넣은 것 ${posts.size}개",
+                    if (tabs.size == 1) "사이트 탭 · " + first.pageTitle.ifBlank { first.pageUrl } else "사이트 탭 ${tabs.size}개",
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (posts.isEmpty()) (if (tabs.size == 1) first.status else "다운로드 버튼 찾는 중") else "받는 중·대기 ${active}개 / 넣은 것 ${posts.size}개",
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = { SiteTabs.close() }) { Icon(Icons.Default.Close, "탭 닫기") }
+            IconButton(onClick = { SiteTabs.closeAll() }) { Icon(Icons.Default.Close, "모든 탭 닫기") }
         }
     }
 }
