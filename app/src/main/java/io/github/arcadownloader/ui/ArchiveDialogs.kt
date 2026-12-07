@@ -215,3 +215,24 @@ fun DeleteArchiveDialog(posts: List<ArchivePost>, onDismiss: () -> Unit, onConfi
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
 }
+
+/** 드라이브 글 → 텔레그램 + 메가로 옮기기 확인 */
+@Composable
+fun MigrateDialog(posts: List<ArchivePost>, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("텔레그램 + 메가로 옮기기") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (posts.size == 1) "\"${posts[0].title}\" 을(를) 옮길까요?" else "드라이브 글 ${posts.size}개를 옮길까요?")
+                Text(
+                    "드라이브에서 원본을 받아 사진은 텔레그램, 영상은 메가에 올리고, 끝나면 보관함의 드라이브 기록을 바꿔요. " +
+                        "드라이브의 파일은 지우지 않아요. 글이 많으면 텔레그램 속도 제한 때문에 오래 걸려요.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("옮기기") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}

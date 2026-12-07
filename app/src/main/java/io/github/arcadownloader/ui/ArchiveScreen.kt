@@ -90,6 +90,8 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
     var renaming by remember { mutableStateOf<ArchivePost?>(null) }
     var moving by remember { mutableStateOf<List<ArchivePost>?>(null) }
     var managing by remember { mutableStateOf(false) }
+    var migrating by remember { mutableStateOf<List<ArchivePost>?>(null) }
+    val drivePosts by vm.drivePosts.collectAsStateWithLifecycle()
     val selectedPosts = rows.map { it.post }.filter { it.id in selected }
     val catNames = categories.associate { it.id to it.name }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
@@ -113,6 +115,9 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                     title = { Text("${selected.size}개 선택") },
                     navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, "선택 취소") } },
                     actions = {
+                        if (selectedPosts.any { ArchiveStorage.isDrive(it.storage) }) {
+                            TextButton(onClick = { migrating = selectedPosts.filter { ArchiveStorage.isDrive(it.storage) } }) { Text("옮기기") }
+                        }
                         TextButton(onClick = { moving = selectedPosts }) { Text("분류 이동") }
                         if (selectedPosts.size == 1) IconButton(onClick = { renaming = selectedPosts[0] }) { Icon(Icons.Default.Edit, "이름 바꾸기") }
                         IconButton(onClick = { deleting = selectedPosts }) { Icon(Icons.Default.Delete, "삭제") }
@@ -126,6 +131,18 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (drivePosts.isNotEmpty() && selected.isEmpty()) item {
+                androidx.compose.material3.Card {
+                    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("구글 드라이브 글 ${drivePosts.size}개")
+                        Text(
+                            "텔레그램(사진) + 메가(영상)로 옮길 수 있어요. 분류와 날짜는 그대로예요.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        androidx.compose.material3.Button(onClick = { migrating = drivePosts }) { Text("모두 텔레그램 + 메가로 옮기기") }
+                    }
+                }
+            }
             item {
                 OutlinedTextField(
                     value = filter.query,
@@ -232,6 +249,13 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
         }
     }
 
+    migrating?.let { list ->
+        MigrateDialog(list, onDismiss = { migrating = null }, onConfirm = {
+            vm.migrate(list)
+            migrating = null
+            selected = emptySet()
+        })
+    }
     deleting?.let { list ->
         DeleteArchiveDialog(list, onDismiss = { deleting = null }, onConfirm = { alsoDrive ->
             list.forEach { vm.delete(it, alsoDrive) }

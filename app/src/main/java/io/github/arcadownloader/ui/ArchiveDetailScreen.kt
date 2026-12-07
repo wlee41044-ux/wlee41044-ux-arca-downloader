@@ -91,6 +91,7 @@ fun ArchiveDetailScreen(
     var deleting by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
+    var migrating by remember { mutableStateOf(false) }
     val categories by vm.categories.collectAsStateWithLifecycle()
     val working by vm.working.collectAsStateWithLifecycle()
     var viewing by remember { mutableStateOf<Int?>(null) }
@@ -159,6 +160,9 @@ fun ArchiveDetailScreen(
                         if (drive && p.driveFolderId != null) {
                             Button(onClick = { openDriveFolder(context, p) }) { Text("드라이브 폴더 열기") }
                         }
+                        if (drive) {
+                            OutlinedButton(onClick = { migrating = true }) { Text("텔레그램 + 메가로 옮기기") }
+                        }
                         if (cloud) {
                             p.location?.let { link -> Button(onClick = { openUrl(context, link) }) { Text("텔레그램에서 열기") } }
                             p.driveFolderId?.let { h ->
@@ -200,6 +204,9 @@ fun ArchiveDetailScreen(
         )
     }
 
+    if (migrating && p != null) {
+        MigrateDialog(listOf(p), onDismiss = { migrating = false }, onConfirm = { migrating = false; vm.migrate(listOf(p)) })
+    }
     if (renaming && p != null) {
         RenameArchiveDialog(p, onDismiss = { renaming = false }, onConfirm = { t -> renaming = false; vm.rename(p, t) })
     }

@@ -41,13 +41,25 @@ class CloudUploader(
     private enum class Dest { TELEGRAM, MEGA }
 
     suspend fun upload(post: PostEntity, title: String, files: List<File>): CloudUploadResult {
+        val config = readyConfig()
+        files.forEach { destination(it, config) }
+        val record = archive.findUploading(post.id)?.takeIf { it.storage == ArchiveStorage.CLOUD } ?: create(post, title, files)
+        return uploadRecord(record, title, post.url, files)
+    }
+
+    /** 텔레그램 연결 확인 */
+    suspend fun readyConfig(): CloudConfig {
         val config = app.settings.cloudConfig()
         if (!config.telegramReady) {
             throw CloudNotReadyException("텔레그램이 연결되지 않았어요. 설정 > 텔레그램 + 메가 에서 봇을 연결해 주세요")
         }
-        val dest = files.associate { it.name to destination(it, config) }
+        return config
+    }
 
-        val record = archive.findUploading(post.id)?.takeIf { it.storage == ArchiveStorage.CLOUD } ?: create(post, title, files)
+    /** 이미 만든 보관함 기록(state UPLOADING)에 맞춰 올리기. 다 올리면 DONE */
+    suspend fun uploadRecord(record: ArchivePost, title: String, url: String, files: List<File>): CloudUploadResult {
+        val config = readyConfig()
+        val dest = files.associate { it.name to destination(it, config) }
         val images = archive.images(record.id)
         val byName = files.associateBy { it.name }
         val total = images.size
@@ -62,7 +74,7 @@ class CloudUploader(
             // 묶음 번호는 이번에 올리는 것 기준 (이어 올릴 때는 남은 것만)
             groups.forEachIndexed { gi, group ->
                 progress("텔레그램 업로드 중", done, total, title)
-                val caption = Telegram.caption(title, post.url, gi + 1, groups.size)
+                val caption = Telegram.caption(title, url, gi + 1, groups.size)
                 val sent = try {
                     tg.sendDocuments(chatId, group.map { byName.getValue(it.fileName) }, caption)
                 } catch (e: TelegramException) {

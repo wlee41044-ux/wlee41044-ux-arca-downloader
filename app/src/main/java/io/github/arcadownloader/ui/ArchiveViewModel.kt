@@ -69,6 +69,22 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         posts.map { p -> ArchiveRow(p, thumbs[p.id], needsReauth(p, accs)) }
     }
 
+    /** 텔레그램 + 메가로 옮길 수 있는 드라이브 글 */
+    val drivePosts: StateFlow<List<ArchivePost>> = dao.observeDone().map { list -> list.filter { ArchiveStorage.isDrive(it.storage) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 드라이브 글을 텔레그램(사진) + 메가(영상)로 옮기기 예약 (하나씩 차례로) */
+    fun migrate(posts: List<ArchivePost>) = viewModelScope.launch {
+        val ids = posts.filter { ArchiveStorage.isDrive(it.storage) }.map { it.id }
+        if (ids.isEmpty()) { message.value = "옮길 드라이브 글이 없어요"; return@launch }
+        if (!app.settings.cloudConfig().telegramReady) {
+            message.value = "먼저 설정 > 텔레그램 + 메가 에서 텔레그램을 연결해 주세요"
+            return@launch
+        }
+        io.github.arcadownloader.save.MigrateWorker.enqueue(app, ids)
+        message.value = "${ids.size}개를 차례로 옮겨요. 알림에서 진행 상황을 볼 수 있어요"
+    }
+
     /** 필터 고를 때 보여줄 채널/계정 목록 */
     val channels: StateFlow<List<String>> = dao.observeDone().map { list -> list.mapNotNull { it.channel }.distinct().sorted() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

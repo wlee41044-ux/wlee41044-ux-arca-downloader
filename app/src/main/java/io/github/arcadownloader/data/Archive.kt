@@ -179,6 +179,10 @@ interface ArchiveDao {
     @Query("SELECT * FROM archive_posts WHERE sourcePostId = :postId AND state = 'UPLOADING' ORDER BY id DESC LIMIT 1")
     suspend fun findUploading(postId: Long): ArchivePost?
 
+    /** 드라이브 → 텔레그램 옮기기 중인 기록 (같은 원본 주소, CLOUD, UPLOADING) */
+    @Query("SELECT * FROM archive_posts WHERE postUrl = :url AND storage = 'CLOUD' AND state = 'UPLOADING' AND sourcePostId IS NULL ORDER BY id DESC LIMIT 1")
+    suspend fun findMigrating(url: String): ArchivePost?
+
     @Insert
     suspend fun insert(post: ArchivePost): Long
 
