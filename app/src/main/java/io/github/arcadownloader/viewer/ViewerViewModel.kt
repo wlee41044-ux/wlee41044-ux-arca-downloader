@@ -160,11 +160,17 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         if (ref.startsWith("mega:")) {
             return when {
                 ref.split(':').size < 3 -> "메가에서 열어 주세요"
-                !c.megaReady -> "메가 로그인 필요 (설정)"
+                megaAccountFor(ref, c) == null -> "메가 로그인 필요 (설정)"
                 else -> null
             }
         }
         return "열 수 없음"
+    }
+
+    /** "mega:<핸들>:<키>:<이메일>" 의 계정 (예전 기록은 이메일이 없어서 글의 계정 → 첫 계정) */
+    private fun megaAccountFor(ref: String, c: io.github.arcadownloader.data.CloudConfig): io.github.arcadownloader.data.MegaAccount? {
+        val email = ref.split(':', limit = 4).getOrNull(3) ?: post?.accountEmail
+        return c.megaAccounts.firstOrNull { it.email == email } ?: if (email == null) c.megaAccounts.firstOrNull() else null
     }
 
     /** 원본 받기: 드라이브 / 텔레그램 / 메가 */
@@ -176,8 +182,9 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
             if (tg != null) {
                 io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(tg.second!!, out, onProgress)
             } else {
-                val parts = ref.split(':')
-                io.github.arcadownloader.cloud.MegaClient(app.http, c.megaSid, MegaCrypto.b64decode(c.megaMasterKey!!))
+                val parts = ref.split(':', limit = 4)
+                val acc = megaAccountFor(ref, c) ?: throw java.io.IOException("메가 로그인 필요 (설정)")
+                io.github.arcadownloader.cloud.MegaClient(app.http, acc.sid, MegaCrypto.b64decode(acc.masterKey))
                     .download(parts[1], MegaCrypto.b64decode(parts[2]), out, onProgress)
             }
             return

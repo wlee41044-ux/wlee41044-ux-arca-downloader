@@ -32,6 +32,7 @@ import io.github.arcadownloader.cloud.TelegramClient
 import io.github.arcadownloader.core.MegaCrypto
 import io.github.arcadownloader.core.MegaException
 import io.github.arcadownloader.data.CloudConfig
+import io.github.arcadownloader.data.MegaAccount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -85,16 +86,18 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.settings.clearTelegram(); tgMessage.value = "텔레그램 연결을 끊었어요" }
     }
 
-    fun loginMega(email: String, password: String) {
+    fun loginMega(email: String, password: String, onSuccess: () -> Unit) {
         if (email.isBlank() || password.isEmpty()) { megaMessage.value = "이메일과 비밀번호를 넣어 주세요"; return }
         viewModelScope.launch {
             megaBusy.value = true
             megaMessage.value = "로그인 중... (10초쯤 걸릴 수 있어요)"
             try {
                 val s = MegaClient(app.http).login(email, password)
-                app.settings.setMega(s.email, s.sid, MegaCrypto.b64encode(s.masterKey), s.user)
-                megaMessage.value = "로그인됐어요"
-                refreshQuota()
+                val acc = MegaAccount(s.email, s.sid, MegaCrypto.b64encode(s.masterKey), s.user)
+                app.settings.addMegaAccount(acc)
+                megaMessage.value = "로그인됐어요 (${s.email})"
+                onSuccess()
+                quota(acc)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: MegaException) {
@@ -107,26 +110,33 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 모든 계정 용량 새로 확인 */
     fun refreshQuota() {
-        val c = config.value
-        if (!c.megaReady) return
+        val list = config.value.megaAccounts
+        if (list.isEmpty()) return
         viewModelScope.launch {
-            try {
-                val (used, total) = MegaClient(app.http, c.megaSid, MegaCrypto.b64decode(c.megaMasterKey!!)).quota()
-                megaMessage.value = "사용 ${gb(used)} / ${gb(total)}"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                megaMessage.value = "용량 확인 실패: ${e.message}"
-            }
+            megaMessage.value = "용량 확인 중..."
+            var failed = 0
+            for (acc in list) if (!quota(acc)) failed++
+            megaMessage.value = if (failed == 0) "용량을 새로 확인했어요" else "${failed}개 계정 확인 실패 (로그인 만료면 로그아웃 후 다시 로그인)"
         }
     }
 
-    fun logoutMega() {
-        viewModelScope.launch { app.settings.clearMega(); megaMessage.value = "메가에서 로그아웃했어요" }
+    private suspend fun quota(acc: MegaAccount): Boolean = try {
+        val (used, total) = MegaClient(app.http, acc.sid, MegaCrypto.b64decode(acc.masterKey)).quota()
+        app.settings.setMegaQuota(acc.email, used, total)
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
     }
 
-    private fun gb(bytes: Long) = String.format(Locale.US, "%.2fGB", bytes / 1024.0 / 1024 / 1024)
+    fun logoutMega(email: String) {
+        viewModelScope.launch { app.settings.removeMegaAccount(email); megaMessage.value = "$email 로그아웃했어요" }
+    }
+
+    fun gb(bytes: Long) = String.format(Locale.US, "%.1fGB", bytes / 1024.0 / 1024 / 1024)
 }
 
 @Composable
@@ -168,14 +178,25 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
         tgMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
         Text("메가 (영상·기타 파일)", fontWeight = FontWeight.SemiBold)
-        if (config.megaReady) {
-            Text("로그인됨: ${config.megaEmail}")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = vm::refreshQuota) { Text("용량 확인") }
-                OutlinedButton(onClick = vm::logoutMega) { Text("로그아웃") }
+        config.megaAccounts.forEachIndexed { i, acc ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                    Text("${i + 1}. ${acc.email}")
+                    val q = if (acc.totalBytes > 0) "사용 ${vm.gb(acc.usedBytes)} / ${vm.gb(acc.totalBytes)}" +
+                        (if (acc.totalBytes - acc.usedBytes < 200L * 1024 * 1024) " · 거의 가득" else "")
+                    else "용량 모름"
+                    Hint(q)
+                }
+                androidx.compose.material3.TextButton(onClick = { vm.logoutMega(acc.email) }) { Text("로그아웃") }
             }
-        } else {
-            var email by remember(config.megaEmail) { mutableStateOf(config.megaEmail.orEmpty()) }
+        }
+        if (config.megaAccounts.isNotEmpty()) {
+            OutlinedButton(onClick = vm::refreshQuota) { Text("용량 확인") }
+            Hint("위 계정부터 쓰고, 가득 차면 다음 계정으로 넘어가요")
+        }
+        var adding by remember { mutableStateOf(false) }
+        if (config.megaAccounts.isEmpty() || adding) {
+            var email by remember { mutableStateOf(if (config.megaAccounts.isEmpty()) config.megaEmail.orEmpty() else "") }
             var password by remember { mutableStateOf("") }
             OutlinedTextField(
                 value = email, onValueChange = { email = it.trim() }, singleLine = true, label = { Text("메가 이메일") },
@@ -189,10 +210,13 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.loginMega(email, password); password = "" }, enabled = !megaBusy) { Text("로그인") }
+                Button(onClick = { vm.loginMega(email, password) { adding = false; email = "" }; password = "" }, enabled = !megaBusy) { Text("로그인") }
+                if (adding) androidx.compose.material3.TextButton(onClick = { adding = false }) { Text("취소") }
                 if (megaBusy) CircularProgressIndicator(Modifier)
             }
             Hint("비밀번호는 저장하지 않고 로그인 세션만 폰에 보관해요. 2단계 인증을 켠 계정은 아직 안 돼요. 메가에 로그인하지 않으면 50MB 이하 영상은 텔레그램으로 보내요")
+        } else {
+            OutlinedButton(onClick = { adding = true }) { Text("메가 계정 추가") }
         }
         megaMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 

@@ -66,18 +66,66 @@ data class CloudConfig(
     val telegramToken: String? = null,
     val telegramChatId: Long? = null,
     val telegramChatTitle: String? = null,
+    /** 마지막으로 로그인한 메가 이메일 (입력 칸 채우기용) */
     val megaEmail: String? = null,
-    val megaSid: String? = null,
-    /** base64 */
-    val megaMasterKey: String? = null,
-    val megaUser: String? = null,
-    /** MEGA 의 "아카 다운로더" 폴더 핸들 (없으면 다음 업로드 때 찾거나 만듦) */
-    val megaRoot: String? = null,
+    /** 메가 계정들 (위에서부터 먼저 씀, 가득 차면 다음 계정) */
+    val megaAccounts: List<MegaAccount> = emptyList(),
 ) {
     val telegramReady get() = !telegramToken.isNullOrBlank() && telegramChatId != null
-    val megaReady get() = !megaSid.isNullOrBlank() && !megaMasterKey.isNullOrBlank()
+    val megaReady get() = megaAccounts.isNotEmpty()
 
     override fun toString() = "CloudConfig(telegram=$telegramReady, mega=$megaReady)"
+}
+
+/** 메가 계정 하나: 로그인 세션만 (비밀번호 없음) */
+data class MegaAccount(
+    val email: String,
+    val sid: String,
+    /** base64 */
+    val masterKey: String,
+    val user: String,
+    /** "아카 다운로더" 폴더 핸들 */
+    val root: String? = null,
+    val usedBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val checkedAt: Long = 0,
+) {
+    override fun toString() = "MegaAccount($email)"
+
+    fun toJson(): kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.buildJsonObject {
+        put("email", kotlinx.serialization.json.JsonPrimitive(email))
+        put("sid", kotlinx.serialization.json.JsonPrimitive(sid))
+        put("key", kotlinx.serialization.json.JsonPrimitive(masterKey))
+        put("user", kotlinx.serialization.json.JsonPrimitive(user))
+        root?.let { put("root", kotlinx.serialization.json.JsonPrimitive(it)) }
+        put("used", kotlinx.serialization.json.JsonPrimitive(usedBytes))
+        put("total", kotlinx.serialization.json.JsonPrimitive(totalBytes))
+        put("at", kotlinx.serialization.json.JsonPrimitive(checkedAt))
+    }
+
+    companion object {
+        fun listToJson(list: List<MegaAccount>): String =
+            kotlinx.serialization.json.JsonArray(list.map { it.toJson() }).toString()
+
+        fun listFromJson(text: String?): List<MegaAccount> = runCatching {
+            val arr = kotlinx.serialization.json.Json.parseToJsonElement(text ?: return emptyList()) as kotlinx.serialization.json.JsonArray
+            arr.mapNotNull { e ->
+                val o = e as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                fun str(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+                fun num(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull() ?: 0L
+                MegaAccount(
+                    email = str("email") ?: return@mapNotNull null,
+                    sid = str("sid") ?: return@mapNotNull null,
+                    masterKey = str("key") ?: return@mapNotNull null,
+                    user = str("user") ?: "",
+                    root = str("root"),
+                    usedBytes = num("used"),
+                    totalBytes = num("total"),
+                    checkedAt = num("at"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
 }
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
@@ -105,6 +153,37 @@ class SettingsRepository(private val context: Context) {
     private val keyMegaMaster = stringPreferencesKey("mega_master_key")
     private val keyMegaUser = stringPreferencesKey("mega_user")
     private val keyMegaRoot = stringPreferencesKey("mega_root")
+    /** 여러 메가 계정 (JSON). 예전 한 계정 키(mega_session 등)는 처음 읽을 때 이리로 옮김 */
+    private val keyMegaAccounts = stringPreferencesKey("mega_accounts")
+
+    private fun readMegaAccounts(p: androidx.datastore.preferences.core.Preferences): List<MegaAccount> {
+        p[keyMegaAccounts]?.let { return MegaAccount.listFromJson(it) }
+        val sid = p[keyMegaSid]
+        val key = p[keyMegaMaster]
+        val email = p[keyMegaEmail]
+        return if (sid != null && key != null && email != null) listOf(MegaAccount(email, sid, key, p[keyMegaUser] ?: "", p[keyMegaRoot])) else emptyList()
+    }
+
+    private suspend fun editMega(change: (List<MegaAccount>) -> List<MegaAccount>) {
+        context.dataStore.edit { p ->
+            p[keyMegaAccounts] = MegaAccount.listToJson(change(readMegaAccounts(p)))
+            p.remove(keyMegaSid); p.remove(keyMegaMaster); p.remove(keyMegaUser); p.remove(keyMegaRoot)
+        }
+    }
+
+    /** 계정 추가 (같은 이메일이면 새 세션으로 바꿈, 순서 유지) */
+    suspend fun addMegaAccount(acc: MegaAccount) {
+        editMega { list -> if (list.any { it.email == acc.email }) list.map { if (it.email == acc.email) acc else it } else list + acc }
+        context.dataStore.edit { it[keyMegaEmail] = acc.email }
+    }
+
+    suspend fun removeMegaAccount(email: String) = editMega { list -> list.filter { it.email != email } }
+
+    suspend fun setMegaRoot(email: String, handle: String?) =
+        editMega { list -> list.map { if (it.email == email) it.copy(root = handle) else it } }
+
+    suspend fun setMegaQuota(email: String, used: Long, total: Long) =
+        editMega { list -> list.map { if (it.email == email) it.copy(usedBytes = used, totalBytes = total, checkedAt = System.currentTimeMillis()) else it } }
     private val keyMigrateUrls = androidx.datastore.preferences.core.stringSetPreferencesKey("migrate_urls")
 
     /** 드라이브 → 텔레그램 + 메가로 옮기려고 원본 글에서 다시 받는 주소들 */
@@ -124,10 +203,7 @@ class SettingsRepository(private val context: Context) {
             telegramChatId = p[keyTgChat],
             telegramChatTitle = p[keyTgChatTitle],
             megaEmail = p[keyMegaEmail],
-            megaSid = p[keyMegaSid],
-            megaMasterKey = p[keyMegaMaster],
-            megaUser = p[keyMegaUser],
-            megaRoot = p[keyMegaRoot],
+            megaAccounts = readMegaAccounts(p),
         )
     }
 
@@ -141,21 +217,6 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it.remove(keyTgToken); it.remove(keyTgChat); it.remove(keyTgChatTitle) }
     }
 
-    suspend fun setMega(email: String, sid: String, masterKey: String, user: String) {
-        context.dataStore.edit {
-            it[keyMegaEmail] = email; it[keyMegaSid] = sid; it[keyMegaMaster] = masterKey; it[keyMegaUser] = user
-            it.remove(keyMegaRoot)
-        }
-    }
-
-    suspend fun setMegaRoot(handle: String?) {
-        context.dataStore.edit { if (handle == null) it.remove(keyMegaRoot) else it[keyMegaRoot] = handle }
-    }
-
-    /** 로그아웃 (이메일은 다음 로그인 칸에 채워 두려고 남김) */
-    suspend fun clearMega() {
-        context.dataStore.edit { it.remove(keyMegaSid); it.remove(keyMegaMaster); it.remove(keyMegaUser); it.remove(keyMegaRoot) }
-    }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(

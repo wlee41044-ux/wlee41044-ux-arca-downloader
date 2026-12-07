@@ -13,6 +13,7 @@ import io.github.arcadownloader.data.ArchivePost
 import io.github.arcadownloader.data.ArchiveState
 import io.github.arcadownloader.data.ArchiveStorage
 import io.github.arcadownloader.data.CloudConfig
+import io.github.arcadownloader.data.MegaAccount
 import io.github.arcadownloader.data.PostEntity
 import io.github.arcadownloader.save.Thumbnails
 import android.util.Log
@@ -103,25 +104,19 @@ class CloudUploader(
 
         // 2) MEGA (영상·기타)
         val megaItems = images.filter { it.driveFileId == null && dest[it.fileName] == Dest.MEGA && byName[it.fileName] != null }
-        var megaFolder = archive.get(record.id)?.driveFolderId
         if (megaItems.isNotEmpty()) {
-            val mega = megaClient(config)
-            try {
-                megaFolder = megaFolder ?: postFolder(mega, config, title).also { archive.setFolder(record.id, it) }
-                for (img in megaItems) {
-                    val f = byName.getValue(img.fileName)
-                    progress("메가 업로드 중", done, total, "$title · ${f.name}")
-                    val (handle, nodeKey) = mega.upload(f, megaFolder!!) { bytes ->
-                        val pct = (bytes * 100 / f.length().coerceAtLeast(1)).toInt()
-                        progress("메가 업로드 중", done, total, "$title · ${f.name} $pct%")
-                    }
-                    archive.setUploaded(img.id, "mega:$handle:${MegaCrypto.b64encode(nodeKey)}")
-                    done++
+            val mega = MegaRouter(config.megaAccounts.ifEmpty {
+                throw CloudNotReadyException("메가에 로그인되지 않았어요. 설정 > 텔레그램 + 메가 에서 로그인해 주세요")
+            }, archive.get(record.id)!!, title)
+            for (img in megaItems) {
+                val f = byName.getValue(img.fileName)
+                progress("메가 업로드 중", done, total, "$title · ${f.name}")
+                val ref = mega.upload(f) { acc, bytes ->
+                    val pct = (bytes * 100 / f.length().coerceAtLeast(1)).toInt()
+                    progress("메가 업로드 중", done, total, "$title · ${f.name} $pct% · $acc")
                 }
-            } catch (e: MegaException) {
-                if (Mega.sessionExpired(e.code)) throw CloudNotReadyException(Mega.errorMessage(e.code))
-                if (e.code == -17) throw CloudNotReadyException("MEGA 저장 공간이 가득 찼어요. 공간을 비운 뒤 다시 저장해 주세요. 파일은 폰에 보관 중이에요")
-                throw e
+                archive.setUploaded(img.id, ref)
+                done++
             }
         }
         progress("업로드 완료", total, total, title)
@@ -145,24 +140,85 @@ class CloudUploader(
         throw CloudNotReadyException("50MB 넘는 파일(${f.name})은 메가로만 올릴 수 있어요. 설정 > 텔레그램 + 메가 에서 메가에 로그인해 주세요")
     }
 
-    private fun megaClient(config: CloudConfig): MegaClient {
-        if (!config.megaReady) throw CloudNotReadyException("메가에 로그인되지 않았어요. 설정 > 텔레그램 + 메가 에서 로그인해 주세요")
-        return MegaClient(app.http, config.megaSid, MegaCrypto.b64decode(config.megaMasterKey!!))
-    }
+    /**
+     * 메가 여러 계정 돌려 쓰기: 위 계정부터, 남은 공간(파일 크기 + 여유 100MB)이 있는 계정에 올림.
+     * 올리다 가득 차면(-17) 다음 계정으로. 글 폴더는 계정마다 하나씩 만듦.
+     */
+    private inner class MegaRouter(private val accounts: List<MegaAccount>, private val record: ArchivePost, private val title: String) {
+        private val free = mutableMapOf<String, Long>()
+        private val skip = mutableSetOf<String>()
+        private val expired = mutableListOf<String>()
+        private val folders = mutableMapOf<String, String>().apply {
+            val email = record.accountEmail
+            val folder = record.driveFolderId
+            if (email != null && folder != null) put(email, folder)
+        }
 
-    /** "아카 다운로더" 폴더 아래 글 폴더 만들기. 저장해 둔 상위 폴더가 지워졌으면 다시 찾기/만들기 */
-    private suspend fun postFolder(mega: MegaClient, config: CloudConfig, title: String): String {
-        config.megaRoot?.let { root ->
-            try {
-                return mega.createFolder(title, root)
-            } catch (e: MegaException) {
-                if (Mega.sessionExpired(e.code) || Mega.retryable(e.code)) throw e
-                app.settings.setMegaRoot(null)
+        private fun client(acc: MegaAccount) = MegaClient(app.http, acc.sid, MegaCrypto.b64decode(acc.masterKey))
+
+        /** 올리고 보관함 기록용 "mega:<핸들>:<키>:<이메일>" 을 돌려줌 */
+        suspend fun upload(f: File, onProgress: suspend (String, Long) -> Unit): String {
+            while (true) {
+                val acc = pick(f.length())
+                val mega = client(acc)
+                try {
+                    val folder = folders[acc.email] ?: postFolder(mega, acc).also { h ->
+                        folders[acc.email] = h
+                        if (record.driveFolderId == null) {
+                            archive.setFolder(record.id, h)
+                            archive.setAccountEmail(record.id, acc.email)
+                        }
+                    }
+                    val (handle, nodeKey) = mega.upload(f, folder) { bytes -> onProgress(acc.email, bytes) }
+                    free[acc.email] = (free[acc.email] ?: 0L) - f.length()
+                    return "mega:$handle:${MegaCrypto.b64encode(nodeKey)}:${acc.email}"
+                } catch (e: MegaException) {
+                    when {
+                        e.code == -17 -> { Log.w(TAG, "메가 ${acc.email} 가득 참 → 다음 계정"); skip += acc.email }
+                        Mega.sessionExpired(e.code) -> { skip += acc.email; expired += acc.email }
+                        else -> throw e
+                    }
+                }
             }
         }
-        val root = mega.ensureTopFolder(FOLDER_NAME)
-        app.settings.setMegaRoot(root)
-        return mega.createFolder(title, root)
+
+        private suspend fun pick(size: Long): MegaAccount {
+            for (acc in accounts) {
+                if (acc.email in skip) continue
+                val room = free[acc.email] ?: try {
+                    val (used, total) = client(acc).quota()
+                    app.settings.setMegaQuota(acc.email, used, total)
+                    (total - used).also { free[acc.email] = it }
+                } catch (e: MegaException) {
+                    if (Mega.sessionExpired(e.code)) { skip += acc.email; expired += acc.email; continue }
+                    throw e
+                }
+                if (room >= size + MEGA_MARGIN) return acc
+                skip += acc.email
+            }
+            if (expired.isNotEmpty() && expired.size == accounts.size) {
+                throw CloudNotReadyException("메가 로그인이 만료됐어요 (${expired.joinToString()}). 설정에서 다시 로그인해 주세요")
+            }
+            throw CloudNotReadyException(
+                "메가 계정이 모두 가득 찼어요" + (if (expired.isNotEmpty()) " (로그인 만료: ${expired.joinToString()})" else "") +
+                    ". 계정을 추가하거나 공간을 비운 뒤 다시 저장해 주세요. 파일은 폰에 보관 중이에요"
+            )
+        }
+
+        /** "아카 다운로더" 폴더 아래 글 폴더. 저장해 둔 상위 폴더가 지워졌으면 다시 찾기/만들기 */
+        private suspend fun postFolder(mega: MegaClient, acc: MegaAccount): String {
+            acc.root?.let { root ->
+                try {
+                    return mega.createFolder(title, root)
+                } catch (e: MegaException) {
+                    if (Mega.sessionExpired(e.code) || Mega.retryable(e.code) || e.code == -17) throw e
+                    app.settings.setMegaRoot(acc.email, null)
+                }
+            }
+            val root = mega.ensureTopFolder(FOLDER_NAME)
+            app.settings.setMegaRoot(acc.email, root)
+            return mega.createFolder(title, root)
+        }
     }
 
     private suspend fun create(post: PostEntity, title: String, files: List<File>): ArchivePost {
@@ -192,5 +248,7 @@ class CloudUploader(
     companion object {
         const val FOLDER_NAME = "아카 다운로더"
         private const val TAG = "CloudUploader"
+        /** 계정을 넘길 때 남겨 둘 여유 공간 */
+        private const val MEGA_MARGIN = 100L * 1024 * 1024
     }
 }

@@ -207,6 +207,9 @@ interface ArchiveDao {
     @Query("UPDATE archive_posts SET location = :location WHERE id = :id")
     suspend fun setLocation(id: Long, location: String?)
 
+    @Query("UPDATE archive_posts SET accountEmail = :email WHERE id = :id")
+    suspend fun setAccountEmail(id: Long, email: String?)
+
     @Query("UPDATE archive_posts SET driveFolderId = :folderId WHERE id = :id")
     suspend fun setFolder(id: Long, folderId: String?)
 
