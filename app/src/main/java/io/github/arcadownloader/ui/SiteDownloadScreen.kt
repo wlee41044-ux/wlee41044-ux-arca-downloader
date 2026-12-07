@@ -1,46 +1,74 @@
 package io.github.arcadownloader.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.SiteLinks
+import io.github.arcadownloader.core.Sizes
+import io.github.arcadownloader.data.PostEntity
+import io.github.arcadownloader.data.PostStatus
+import io.github.arcadownloader.download.ProgressTracker
+import io.github.arcadownloader.download.SiteJobs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
@@ -48,70 +76,130 @@ import org.json.JSONTokener
 import kotlin.coroutines.resume
 
 /**
- * 지원 사이트가 아닌 주소: 그 페이지를 앱 안에서 열고 "다운로드"/"Download" 라고 쓰인 글씨(링크·버튼)를 찾아 눌러 줌.
- * 눌러서 파일이 내려오면 대기열에 넣고(백그라운드에서 받음, 여러 개 가능) 다 받으면(ZIP 이면 풀어서) 확인 대기 글 → 평소처럼 저장.
- * 다음 페이지에 또 다운로드 버튼이 있으면(대기 화면 등) 그것도 누름 (자동은 최대 [MAX_AUTO]번, 같은 페이지의 같은 버튼은 한 번).
- * 캡차·로그인 같은 건 사람이 화면에서 직접.
+ * 사이트 탭: 웹 화면과 그 상태를 화면 밖에 둬서, [백그라운드로] 나가도 페이지가 그대로 살아 있음
+ * (대기 시간이 지나야 생기는 버튼도 계속 찾아 누르고, 브라우저가 만든 파일도 계속 꺼냄).
+ * [닫기](×)를 누를 때까지 유지. 한 번에 한 탭.
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var web by remember { mutableStateOf<WebView?>(null) }
-    var pageUrl by remember { mutableStateOf(startUrl) }
-    var pageTitle by remember { mutableStateOf("") }
-    /** 지금 페이지의 다운로드 글씨들 (번호, 글씨, 누를 수 있는지) */
-    var found by remember { mutableStateOf<List<Found>>(emptyList()) }
-    var auto by remember { mutableStateOf(true) }
-    var autoCount by remember { mutableIntStateOf(0) }
-    val clicked = remember { mutableSetOf<String>() }
-    var status by remember { mutableStateOf("페이지 여는 중…") }
-    val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
-    /** 이 화면에서 대기열에 넣은 수 */
-    var queued by remember { mutableIntStateOf(0) }
-    val queuedUrls = remember { mutableSetOf<String>() }
+class SiteTab(private val app: ArcaApp, val startUrl: String) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ctx = MutableContextWrapper(app)
+    var pageUrl by mutableStateOf(startUrl)
+    var pageTitle by mutableStateOf("")
+    var found by mutableStateOf<List<Found>>(emptyList())
+    var auto by mutableStateOf(true)
+    var autoCount by mutableIntStateOf(0)
+    private val clicked = mutableSetOf<String>()
+    var status by mutableStateOf("페이지 여는 중…")
+    /** 이 탭에서 대기열에 넣은 글 ID (현황) */
+    val postIds = mutableStateListOf<Long>()
+    private val queuedUrls = mutableSetOf<String>()
 
-    BackHandler {
-        val w = web
-        when {
-            w != null && w.canGoBack() -> w.goBack()
-            else -> onBack()
+    private val bridge = BlobBridge(
+        java.io.File(app.filesDir, "site-blobs"),
+        onProgress = { bytes -> scope.launch { status = "브라우저가 만든 파일 꺼내는 중… ${Sizes.human(bytes)}" } },
+        onDone = { f, name -> scope.launch { queueLocal(f, name) } },
+        onFail = { msg -> scope.launch { status = "파일을 꺼내지 못했어요: $msg" } },
+    )
+
+    @SuppressLint("SetJavaScriptEnabled")
+    val web: WebView = WebView(ctx).apply {
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+        settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
+        // 새 창(광고 팝업)은 열지 않음. target=_blank 링크는 이 화면에서 열림
+        settings.setSupportMultipleWindows(false)
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val scheme = request.url.scheme?.lowercase()
+                // 앱 열기(intent:, market: 등)는 막음
+                return scheme != "http" && scheme != "https"
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                url?.let { pageUrl = it }
+                found = emptyList()
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                url?.let { pageUrl = it }
+                pageTitle = view.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: pageTitle
+                view.evaluateJavascript(HOOK_JS, null)
+            }
+        }
+        addJavascriptInterface(bridge, BlobBridge.NAME)
+        setDownloadListener { url, userAgent, disposition, mime, _ -> startDownload(url, userAgent, disposition, mime) }
+        loadUrl(startUrl)
+    }
+
+    init {
+        // 페이지를 계속 훑어 다운로드 글씨를 찾고, 자동이면 가장 그럴듯한 것을 누름 (백그라운드에서도)
+        scope.launch {
+            while (true) {
+                delay(1500)
+                val list = scan(web)
+                found = list
+                if (list.isEmpty()) {
+                    if (!status.startsWith("대기열") && !status.startsWith("이미") && !status.startsWith("브라우저")) status = "다운로드 글씨를 찾는 중… (직접 눌러도 돼요)"
+                    continue
+                }
+                val best = list.filter { it.enabled && "$pageUrl#${it.text}" !in clicked }.minByOrNull { SiteLinks.rank(it.text) }
+                if (auto && best != null && autoCount < MAX_AUTO) {
+                    autoCount++
+                    click(best)
+                } else if (!status.startsWith("\"") && !status.startsWith("대기열") && !status.startsWith("이미") && !status.startsWith("브라우저")) {
+                    status = "위에서 누를 버튼을 고르거나 화면에서 직접 눌러요"
+                }
+            }
         }
     }
 
+    /** 화면에 붙임: 웹뷰가 지금 화면(액티비티)을 쓰게 */
+    fun attach(context: Context): WebView {
+        ctx.baseContext = context
+        (web.parent as? android.view.ViewGroup)?.removeView(web)
+        return web
+    }
+
+    /** 화면에서 뗌 (탭은 그대로) */
+    fun detach() {
+        (web.parent as? android.view.ViewGroup)?.removeView(web)
+        ctx.baseContext = app
+    }
+
+    fun close() {
+        scope.cancel()
+        detach()
+        web.stopLoading()
+        web.destroy()
+    }
+
     fun click(f: Found) {
-        val w = web ?: return
         clicked += "$pageUrl#${f.text}"
         status = "\"${f.text}\" 누름"
-        w.evaluateJavascript(
+        web.evaluateJavascript(
             "(function(){var e=document.querySelector('[data-arca-dl=\"${f.index}\"]');if(!e)return;" +
                 "e.scrollIntoView({block:'center'});e.click();})()",
             null,
         )
     }
 
-    /** 잡은 파일 → 대기열 (받기는 다운로드 탭의 다른 링크처럼 백그라운드에서, 화면을 나가도 계속) */
     /** 브라우저 안에서 만든 파일을 꺼내 둔 것 → 대기열 */
-    fun queueLocal(file: java.io.File, name: String) {
+    private fun queueLocal(file: java.io.File, name: String) {
         val title = pageTitle.ifBlank { name.substringBeforeLast('.') }
         scope.launch {
-            io.github.arcadownloader.download.SiteJobs.enqueue(
-                app, io.github.arcadownloader.download.SiteJobs.Job(file.path, null, pageUrl, null, name, title, local = file.path),
-            )
-            queued++
-            status = "대기열에 넣었어요: $name (${io.github.arcadownloader.core.Sizes.human(file.length())})"
+            postIds += SiteJobs.enqueue(app, SiteJobs.Job(file.path, null, pageUrl, null, name, title, local = file.path))
+            status = "대기열에 넣었어요: $name (${Sizes.human(file.length())})"
         }
     }
-    val bridge = remember {
-        BlobBridge(java.io.File(app.filesDir, "site-blobs"),
-            onProgress = { bytes -> scope.launch { status = "브라우저가 만든 파일 꺼내는 중… ${io.github.arcadownloader.core.Sizes.human(bytes)}" } },
-            onDone = { f, name -> scope.launch { queueLocal(f, name) } },
-            onFail = { msg -> scope.launch { status = "파일을 꺼내지 못했어요: $msg" } },
-        )
-    }
 
-    fun startDownload(url: String, userAgent: String?, disposition: String?, mime: String?) {
+    /** 잡은 파일 → 대기열 (받기는 다운로드 탭의 다른 링크처럼 백그라운드에서, 화면을 나가도 계속) */
+    private fun startDownload(url: String, userAgent: String?, disposition: String?, mime: String?) {
         if (url.startsWith("data:", ignoreCase = true)) {
             // data: 주소는 내용이 주소 안에 있음 → 바로 풀어서
             if (url in queuedUrls) return
@@ -126,9 +214,8 @@ fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
             // blob: 은 그 페이지 안에서만 읽힘 → 페이지 JS 로 읽어 조금씩 앱으로 넘김
             if (url in queuedUrls) return
             queuedUrls += url
-            val w = web ?: return
             status = "브라우저가 만든 파일 꺼내는 중…"
-            w.evaluateJavascript(bridge.fetchJs(url, mime), null)
+            web.evaluateJavascript(bridge.fetchJs(url, mime), null)
             return
         }
         if (!url.startsWith("http", ignoreCase = true)) {
@@ -142,31 +229,57 @@ fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
         val cookie = CookieManager.getInstance().getCookie(url)
         val title = pageTitle.ifBlank { name.substringBeforeLast('.') }
         scope.launch {
-            io.github.arcadownloader.download.SiteJobs.enqueue(app, io.github.arcadownloader.download.SiteJobs.Job(url, userAgent, pageUrl, cookie, name, title))
-            queued++
+            postIds += SiteJobs.enqueue(app, SiteJobs.Job(url, userAgent, pageUrl, cookie, name, title))
             status = "대기열에 넣었어요: $name — 백그라운드에서 받아요 (다른 것도 더 눌러도 돼요)"
         }
     }
 
-    // 페이지를 계속 훑어 다운로드 글씨를 찾고, 자동이면 가장 그럴듯한 것을 누름 (대기 시간이 지나야 생기는 버튼도)
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1500)
-            val w = web ?: continue
-            val list = scan(w)
-            found = list
-            if (list.isEmpty()) {
-                if (!status.startsWith("대기열") && !status.startsWith("이미") && !status.startsWith("이 사이트")) status = "다운로드 글씨를 찾는 중… (직접 눌러도 돼요)"
-                continue
+    /** 이 탭에서 넣은 글들의 지금 상태 (지워진 글은 빠짐) */
+    fun posts(): Flow<List<PostEntity>> {
+        val dao = app.database.postDao()
+        val ids = postIds.toList()
+        if (ids.isEmpty()) return flowOf(emptyList())
+        return combine(ids.map { dao.observeById(it) }) { arr -> arr.filterNotNull() }
+    }
+}
+
+object SiteTabs {
+    /** 열려 있는 탭 (없으면 null) */
+    val current = MutableStateFlow<SiteTab?>(null)
+
+    /** 같은 주소로 열면 그 탭을 그대로, 다른 주소면 열린 탭에서 그 주소로 (넣어 둔 현황은 유지) */
+    fun open(app: ArcaApp, url: String): SiteTab {
+        current.value?.let { tab ->
+            if (url.isNotBlank() && url != tab.startUrl && url != tab.pageUrl) {
+                tab.autoCount = 0
+                tab.web.loadUrl(url)
             }
-            val best = list.filter { it.enabled && "$pageUrl#${it.text}" !in clicked }.minByOrNull { SiteLinks.rank(it.text) }
-            if (auto && best != null && autoCount < MAX_AUTO) {
-                autoCount++
-                click(best)
-            } else if (!status.startsWith("\"") && !status.startsWith("대기열") && !status.startsWith("이미")) {
-                status = "아래에서 누를 버튼을 고르거나 화면에서 직접 눌러요"
-            }
+            return tab
         }
+        return SiteTab(app, url).also { current.value = it }
+    }
+
+    fun close() {
+        current.value?.close()
+        current.value = null
+    }
+}
+
+/**
+ * 지원 사이트가 아닌 주소: 그 페이지를 앱 안에서 열고 "다운로드"/"Download" 라고 쓰인 글씨(링크·버튼)를 찾아 눌러 줌.
+ * 눌러서 파일이 내려오면 대기열에 넣고(백그라운드에서 받음, 여러 개 가능) 다 받으면(ZIP 이면 풀어서) 확인 대기 글 → 평소처럼 저장.
+ * 다음 페이지에 또 다운로드 버튼이 있으면(대기 화면 등) 그것도 누름 (자동은 최대 [MAX_AUTO]번, 같은 페이지의 같은 버튼은 한 번).
+ * 캡차·로그인 같은 건 사람이 화면에서 직접. [백그라운드로]/뒤로 = 탭 유지, [×] = 탭 닫기.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
+    val app = ArcaApp.from(LocalContext.current)
+    val tab = remember { SiteTabs.open(app, startUrl) }
+    var showStatus by remember { mutableStateOf(true) }
+
+    BackHandler {
+        if (tab.web.canGoBack()) tab.web.goBack() else onBack()
     }
 
     Scaffold(
@@ -175,84 +288,112 @@ fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
                 title = {
                     Column {
                         Text("사이트에서 받기", style = MaterialTheme.typography.titleMedium)
-                        Text(pageUrl, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tab.pageUrl, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "백그라운드로") } },
                 actions = {
                     Text("자동", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = auto, onCheckedChange = { auto = it; if (it) autoCount = 0 }, modifier = Modifier.padding(end = 8.dp))
+                    Switch(checked = tab.auto, onCheckedChange = { tab.auto = it; if (it) tab.autoCount = 0 })
+                    IconButton(onClick = { SiteTabs.close(); onBack() }) { Icon(Icons.Default.Close, "탭 닫기") }
                 },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (queued > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("이 화면에서 ${queued}개 대기열에 넣음", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    androidx.compose.material3.TextButton(onClick = onBack) { Text("다운로드 탭에서 보기") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tab.status, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onBack) { Text("백그라운드로") }
                 }
-                if (found.isNotEmpty()) Row(
+                if (tab.found.isNotEmpty()) Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    for (f in found.sortedBy { SiteLinks.rank(it.text) }) {
-                        AssistChip(onClick = { click(f) }, enabled = f.enabled, label = { Text(f.text, maxLines = 1) })
+                    for (f in tab.found.sortedBy { SiteLinks.rank(it.text) }) {
+                        AssistChip(onClick = { tab.click(f) }, enabled = f.enabled, label = { Text(f.text, maxLines = 1) })
                     }
+                }
+                if (tab.postIds.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().clickable { showStatus = !showStatus }, verticalAlignment = Alignment.CenterVertically) {
+                        Text("받기 현황 (${tab.postIds.size}개)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        Text(if (showStatus) "접기" else "펼치기", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (showStatus) SiteQueueStatus(tab, Modifier.heightIn(max = 180.dp))
                 }
             }
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        // 새 창(광고 팝업)은 열지 않음. target=_blank 링크는 이 화면에서 열림
-                        settings.setSupportMultipleWindows(false)
-                        settings.javaScriptCanOpenWindowsAutomatically = false
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                val scheme = request.url.scheme?.lowercase()
-                                // 앱 열기(intent:, market: 등)는 막음
-                                return scheme != "http" && scheme != "https"
-                            }
-
-                            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-                                url?.let { pageUrl = it }
-                                found = emptyList()
-                            }
-
-                            override fun onPageFinished(view: WebView, url: String?) {
-                                url?.let { pageUrl = it }
-                                pageTitle = view.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: pageTitle
-                                view.evaluateJavascript(HOOK_JS, null)
-                            }
-                        }
-                        addJavascriptInterface(bridge, BlobBridge.NAME)
-                        setDownloadListener { url, userAgent, disposition, mime, _ ->
-                            startDownload(url, userAgent, disposition, mime)
-                        }
-                        web = this
-                        loadUrl(startUrl)
-                    }
-                },
-                onRelease = { it.stopLoading(); it.destroy() },
+                factory = { ctx -> tab.attach(ctx) },
+                onRelease = { tab.detach() },
             )
+        }
+    }
+}
+
+/** 이 탭에서 넣은 파일들: 대기 / 받는 중(%) / 다 받음 / 저장 중 / 실패 */
+@Composable
+fun SiteQueueStatus(tab: SiteTab, modifier: Modifier = Modifier) {
+    val ids = tab.postIds.toList()
+    val posts by remember(ids) { tab.posts() }.collectAsState(initial = emptyList())
+    val progress by ProgressTracker.state.collectAsState()
+    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (p in posts.reversed()) {
+            val running = p.status == PostStatus.RUNNING && progress.postId == p.id
+            val file = if (running) progress.files.firstOrNull() else null
+            val label = when (p.status) {
+                PostStatus.QUEUED -> "대기"
+                PostStatus.RUNNING -> file?.let { f -> f.percent?.let { "받는 중 $it%" } ?: "받는 중 ${Sizes.human(f.bytes)}" } ?: "받는 중"
+                PostStatus.REVIEW -> "다 받음 · 확인 대기"
+                PostStatus.SAVING -> "저장 중"
+                PostStatus.FAILED -> "실패" + (p.error?.let { ": $it" } ?: "")
+                else -> "완료"
+            }
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.title ?: "사이트 파일", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+                if (p.status == PostStatus.RUNNING) {
+                    val pct = file?.percent
+                    if (pct != null) LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+/** 다른 화면에 있을 때 아래에 뜨는 사이트 탭 막대: 누르면 돌아감, ×로 닫기 */
+@Composable
+fun SiteTabBar(onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val tab by SiteTabs.current.collectAsState()
+    val t = tab ?: return
+    val posts by remember(t.postIds.toList()) { t.posts() }.collectAsState(initial = emptyList())
+    val active = posts.count { it.status == PostStatus.QUEUED || it.status == PostStatus.RUNNING }
+    Surface(
+        modifier = modifier.padding(12.dp).fillMaxWidth().clickable(onClick = onOpen),
+        shape = RoundedCornerShape(14.dp), tonalElevation = 6.dp, shadowElevation = 6.dp,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("사이트 탭 · " + (t.pageTitle.ifBlank { t.pageUrl }), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (posts.isEmpty()) t.status else "받는 중·대기 ${active}개 / 넣은 것 ${posts.size}개",
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = { SiteTabs.close() }) { Icon(Icons.Default.Close, "탭 닫기") }
         }
     }
 }
 
 private const val MAX_AUTO = 4
 
-private data class Found(val index: Int, val text: String, val enabled: Boolean)
+data class Found(val index: Int, val text: String, val enabled: Boolean)
 
 /** 페이지에서 다운로드 글씨가 있는 링크·버튼을 찾아 data-arca-dl 번호를 붙이고 목록을 돌려줌 */
 private suspend fun scan(w: WebView): List<Found> = suspendCancellableCoroutine { cont ->

@@ -13,6 +13,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.navArgument
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 
 object Routes {
     const val HOME = "home"
@@ -43,6 +48,8 @@ fun AppNav(vm: MainViewModel) {
         }
     }
 
+    val entry by nav.currentBackStackEntryAsState()
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
     NavHost(navController = nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
             HomeScreen(
@@ -119,4 +126,13 @@ fun AppNav(vm: MainViewModel) {
     }
 
     UpdateDialogHost(vm)
+    // 사이트 탭이 열려 있으면 다른 화면 아래에 막대 (누르면 그 탭으로)
+    if (entry?.destination?.route == Routes.HOME || entry?.destination?.route == Routes.REVIEW) {
+        SiteTabBar(
+            onOpen = { nav.navigate(Routes.site("")) { launchSingleTop = true } },
+            modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp),
+        )
+    }
+    }
 }
+
