@@ -1,5 +1,6 @@
 package io.github.arcadownloader.ui
 
+import kotlinx.coroutines.ensureActive
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -80,7 +81,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val tmp = java.io.File(app.cacheDir, "import/$now")
             try {
                 // 1) 고른 파일을 앱 임시 폴더로 복사. ZIP 은 풀어서 안의 사진·영상을 순서대로 꺼냄
-                val total = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val raw = java.io.File(tmp, "raw").apply { mkdirs() }
                     val cr = app.contentResolver
                     /** (보여 줄 이름, 파일, 확장자 힌트) — 올릴 순서대로 */
@@ -103,33 +104,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         importing.value = (i + 1) to uris.size
                     }
-                    if (items.isEmpty()) throw java.io.IOException("올릴 사진·영상이 없어요")
-                    // 2) 올릴 이름(001_원래이름)으로 옮김
-                    items.forEachIndexed { k, (name, file, ext) ->
-                        val out = java.io.File(tmp, io.github.arcadownloader.core.FileNames.uploadName(k + 1, items.size, name, ext))
-                        if (!file.renameTo(out)) { file.copyTo(out, overwrite = true); file.delete() }
-                    }
-                    raw.deleteRecursively()
-                    items.size
+                    items
                 }
-                val id = dao.insert(
-                    PostEntity(
-                        url = io.github.arcadownloader.core.UrlExtractor.UPLOAD_PREFIX + now,
-                        title = title.trim().ifBlank { io.github.arcadownloader.core.FileNames.timestampName() },
-                        status = io.github.arcadownloader.data.PostStatus.REVIEW,
-                        total = total,
-                        downloaded = total,
-                    ),
-                )
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val dest = io.github.arcadownloader.download.PendingFiles.dir(app, id)
-                    dest.parentFile?.mkdirs()
-                    if (!tmp.renameTo(dest)) {
-                        tmp.copyRecursively(dest, overwrite = true)
-                        tmp.deleteRecursively()
-                    }
-                }
-                onDone(id)
+                onDone(finishImport(now, tmp, title, items))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -138,6 +115,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 importing.value = null
             }
+        }
+    }
+
+    /**
+     * 가져온 파일들(올릴 순서대로)을 "001_원래이름"으로 옮기고 확인 대기 글을 만듦. 글 ID 를 돌려줌.
+     * [tmp] 는 cacheDir/import/<now> (그 안의 raw/ 는 지움).
+     */
+    private suspend fun finishImport(now: Long, tmp: java.io.File, title: String, items: List<Triple<String?, java.io.File, String?>>): Long {
+        val total = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (items.isEmpty()) throw java.io.IOException("올릴 사진·영상이 없어요")
+            items.forEachIndexed { k, (name, file, ext) ->
+                val out = java.io.File(tmp, io.github.arcadownloader.core.FileNames.uploadName(k + 1, items.size, name, ext))
+                if (!file.renameTo(out)) { file.copyTo(out, overwrite = true); file.delete() }
+            }
+            java.io.File(tmp, "raw").deleteRecursively()
+            items.size
+        }
+        val id = dao.insert(
+            PostEntity(
+                url = io.github.arcadownloader.core.UrlExtractor.UPLOAD_PREFIX + now,
+                title = title.trim().ifBlank { io.github.arcadownloader.core.FileNames.timestampName() },
+                status = io.github.arcadownloader.data.PostStatus.REVIEW,
+                total = total,
+                downloaded = total,
+            ),
+        )
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val dest = io.github.arcadownloader.download.PendingFiles.dir(app, id)
+            dest.parentFile?.mkdirs()
+            if (!tmp.renameTo(dest)) {
+                tmp.copyRecursively(dest, overwrite = true)
+                tmp.deleteRecursively()
+            }
+        }
+        return id
+    }
+
+    /**
+     * 사이트에서 [다운로드]/[Download] 를 눌러 받은 파일 → 확인 대기 글 (ZIP 이면 풀어서 사진·영상만).
+     * 화면의 코루틴에서 부름 (화면을 나가면 취소). 쿠키·User-Agent·Referer 는 웹뷰 것을 그대로 씀.
+     */
+    suspend fun importFromSite(
+        url: String,
+        userAgent: String?,
+        referer: String?,
+        cookie: String?,
+        fileName: String,
+        mime: String?,
+        title: String,
+        onProgress: (done: Long, total: Long) -> Unit,
+    ): Long {
+        val now = System.currentTimeMillis()
+        val tmp = java.io.File(app.cacheDir, "import/$now")
+        try {
+            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val raw = java.io.File(tmp, "raw").apply { mkdirs() }
+                val copy = java.io.File(raw, "f0")
+                val req = okhttp3.Request.Builder().url(url).apply {
+                    userAgent?.let { header("User-Agent", it) }
+                    referer?.let { header("Referer", it) }
+                    cookie?.let { header("Cookie", it) }
+                }.build()
+                app.http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) throw java.io.IOException("서버 응답 ${res.code}")
+                    val body = res.body ?: throw java.io.IOException("빈 응답")
+                    val total = body.contentLength()
+                    body.byteStream().use { src ->
+                        copy.outputStream().use { out ->
+                            val buf = ByteArray(256 * 1024)
+                            var done = 0L
+                            var last = 0L
+                            while (true) {
+                                ensureActive()
+                                val n = src.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                if (done - last > 512 * 1024) { last = done; onProgress(done, total) }
+                            }
+                            onProgress(done, total)
+                        }
+                    }
+                }
+                if (io.github.arcadownloader.core.ZipImport.isZip(fileName, mime)) {
+                    unzipMedia(copy, java.io.File(raw, "z0"), fileName).map { Triple<String?, java.io.File, String?>(it.first, it.second, null) }
+                        .also { copy.delete() }
+                } else {
+                    val ext = mime?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+                    listOf(Triple<String?, java.io.File, String?>(fileName, copy, ext))
+                }
+            }
+            return finishImport(now, tmp, title, items)
+        } catch (e: Throwable) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) { tmp.deleteRecursively() }
+            throw e
         }
     }
 
@@ -173,8 +245,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */
-    fun addFromText(text: String, onResult: (String) -> Unit) = viewModelScope.launch {
+    fun addFromText(text: String, onResult: (String) -> Unit, onSite: (String) -> Unit = {}) = viewModelScope.launch {
         val urls = io.github.arcadownloader.source.Sources.extract(text)
+        // 지원하지 않는 사이트 주소면: 그 페이지를 열어 [다운로드]/[Download] 를 눌러 받기
+        val site = if (urls.isEmpty() && !io.github.arcadownloader.source.Sources.onlyDisabled(text)) io.github.arcadownloader.core.SiteLinks.first(text) else null
+        if (site != null) { onSite(site); return@launch }
         if (urls.isEmpty()) {
             onResult(
                 if (io.github.arcadownloader.source.Sources.onlyDisabled(text)) "테라박스는 꺼 두었어요"

@@ -21,6 +21,17 @@ class ShareActivity : ComponentActivity() {
         } else intent?.dataString
 
         val urls = io.github.arcadownloader.source.Sources.extract(text)
+        // 지원 사이트가 아닌 주소: 앱을 열어 그 페이지의 [다운로드]/[Download] 를 눌러 받기
+        val site = if (urls.isEmpty() && !io.github.arcadownloader.source.Sources.onlyDisabled(text)) text?.let { io.github.arcadownloader.core.SiteLinks.first(it) } else null
+        if (site != null) {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_ROUTE, Routes.site(site))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+            finish()
+            return
+        }
         if (urls.isEmpty()) {
             val msg = if (io.github.arcadownloader.source.Sources.onlyDisabled(text)) "테라박스는 꺼 두었어요"
             else "받을 수 있는 링크(${io.github.arcadownloader.source.Sources.label})를 찾지 못했어요"

@@ -29,6 +29,7 @@ fun HomeScreen(
     onOpenArchive: (Long) -> Unit,
     onReadArchive: (Long) -> Unit,
     onPlayArchive: (Long) -> Unit,
+    onOpenSite: (String) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val shelf by archiveVm.shelf.collectAsStateWithLifecycle()
@@ -54,7 +55,7 @@ fun HomeScreen(
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
-                0 -> MainScreen(vm, onOpenSettings = onOpenSettings, onOpenReview = onOpenReview)
+                0 -> MainScreen(vm, onOpenSettings = onOpenSettings, onOpenReview = onOpenReview, onOpenSite = onOpenSite)
                 else -> ArchiveScreen(archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 })
             }
         }

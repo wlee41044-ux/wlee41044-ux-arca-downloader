@@ -27,6 +27,8 @@ object Routes {
     fun read(id: Long) = "read/$id"
     const val DISC = "disc/{archiveId}"
     fun disc(id: Long) = "disc/$id"
+    const val SITE = "site?url={url}"
+    fun site(url: String) = "site?url=" + android.net.Uri.encode(url)
 }
 
 @Composable
@@ -51,6 +53,18 @@ fun AppNav(vm: MainViewModel) {
                 onOpenArchive = { nav.navigate(Routes.archive(it)) },
                 onReadArchive = { nav.navigate(Routes.read(it)) },
                 onPlayArchive = { nav.navigate(Routes.disc(it)) },
+                onOpenSite = { nav.navigate(Routes.site(it)) },
+            )
+        }
+        composable(
+            Routes.SITE,
+            arguments = listOf(navArgument("url") { type = NavType.StringType; defaultValue = "" }),
+        ) { entry ->
+            SiteDownloadScreen(
+                vm,
+                entry.arguments?.getString("url").orEmpty(),
+                onDone = { id -> nav.navigate(Routes.review(id)) { popUpTo(Routes.SITE) { inclusive = true } } },
+                onBack = { nav.popBackStack() },
             )
         }
         composable(

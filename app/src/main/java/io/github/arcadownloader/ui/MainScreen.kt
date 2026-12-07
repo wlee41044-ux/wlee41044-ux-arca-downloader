@@ -68,7 +68,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Long) -> Unit) {
+fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Long) -> Unit, onOpenSite: (String) -> Unit = {}) {
     val context = LocalContext.current
     val active by vm.active.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
@@ -95,7 +95,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Lon
         ) {
             item { UpdateBanner(vm) }
             item { PermissionCard() }
-            item { PasteBox(onAdd = { vm.addFromText(it, toast) }) }
+            item { PasteBox(onAdd = { vm.addFromText(it, toast, onSite = onOpenSite) }) }
             item { UploadBox(vm, onOpenReview = onOpenReview, toast = toast) }
 
             val running = active.firstOrNull { it.status == PostStatus.RUNNING }
@@ -220,7 +220,7 @@ private fun PasteBox(onAdd: (String) -> Unit) {
             modifier = Modifier.weight(1f),
             singleLine = true,
             label = { Text("링크 붙여넣기") },
-            placeholder = { Text("아카라이브 / 트위터(X) / 테라박스 링크") },
+            placeholder = { Text("아카라이브 / 트위터(X) / 테라박스 / 다른 사이트 링크") },
         )
         Spacer(Modifier.width(8.dp))
         Button(onClick = { onAdd(text); text = "" }, enabled = text.isNotBlank()) { Text("추가") }
