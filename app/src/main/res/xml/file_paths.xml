@@ -2,4 +2,6 @@
 <paths>
     <!-- 업데이트 APK -->
     <cache-path name="updates" path="updates/" />
+    <!-- 짤 스티커북 공유 -->
+    <files-path name="stickers" path="stickers/" />
 </paths>

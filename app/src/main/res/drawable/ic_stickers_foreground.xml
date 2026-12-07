@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 짤 스티커북 아이콘: 귀퉁이가 살짝 떨어진 스티커 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M36,34 L72,34 Q76,34 76,38 L76,60 L58,76 L36,76 Q32,76 32,72 L32,38 Q32,34 36,34 Z" />
+    <path android:fillColor="#7A2E3A"
+        android:pathData="M39,41 L69,41 L69,57 L57,69 L39,69 Z" />
+    <path android:fillColor="#FFD54F"
+        android:pathData="M48,52 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    <path android:fillColor="#E0E0E0"
+        android:pathData="M76,60 L58,76 Q60,64 76,60 Z" />
+</vector>
