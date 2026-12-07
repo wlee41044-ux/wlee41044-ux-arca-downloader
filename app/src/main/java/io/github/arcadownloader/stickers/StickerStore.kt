@@ -62,6 +62,12 @@ object StickerStore {
         }
     }
 
+    suspend fun removeAll(context: Context, files: List<File>) = withContext(Dispatchers.IO) {
+        val d = dir(context)
+        for (f in files) if (f.parentFile == d) f.delete()
+        refresh(context)
+    }
+
     suspend fun remove(context: Context, file: File) = withContext(Dispatchers.IO) {
         if (file.parentFile == dir(context)) file.delete()
         refresh(context)
