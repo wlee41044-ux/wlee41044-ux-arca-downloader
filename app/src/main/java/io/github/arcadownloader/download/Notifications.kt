@@ -22,8 +22,6 @@ object Notifications {
     const val CHANNEL_UPDATE = "update"
     const val ID_UPDATE = 3
     const val ID_SAVE_BASE = 20000
-    /** 옮기기 진행(포그라운드)은 ID_MIGRATE_BASE + 50000 + 글ID */
-    const val ID_MIGRATE_BASE = 40000
     const val ID_DRIVE_SWITCH = 5
     private const val ID_REVIEW_BASE = 10000
     const val EXTRA_SHOW_UPDATE = "show_update"
@@ -217,26 +215,6 @@ object Notifications {
             .setContentIntent(content)
             .build()
         notify(context, ID_RESULT_BASE + postId.toInt(), n)
-    }
-
-    /** 드라이브 → 텔레그램 + 메가 옮기기 결과 */
-    fun migrateResult(context: Context, archiveId: Long, title: String, ok: Boolean, text: String, link: Uri?) {
-        val content = link?.let {
-            PendingIntent.getActivity(
-                context, ID_MIGRATE_BASE + archiveId.toInt(),
-                Intent(Intent.ACTION_VIEW, it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        } ?: openAppIntent(context)
-        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
-            .setSmallIcon(R.drawable.ic_stat_download)
-            .setContentTitle(if (ok) "텔레그램 + 메가로 옮김: $title" else "옮기기 실패: $title")
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setAutoCancel(true)
-            .setContentIntent(content)
-            .build()
-        notify(context, ID_MIGRATE_BASE + archiveId.toInt(), n)
     }
 
     fun saveFailed(context: Context, postId: Long, title: String, message: String) {

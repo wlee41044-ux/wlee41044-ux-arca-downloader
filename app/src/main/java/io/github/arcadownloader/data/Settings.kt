@@ -105,6 +105,18 @@ class SettingsRepository(private val context: Context) {
     private val keyMegaMaster = stringPreferencesKey("mega_master_key")
     private val keyMegaUser = stringPreferencesKey("mega_user")
     private val keyMegaRoot = stringPreferencesKey("mega_root")
+    private val keyMigrateUrls = androidx.datastore.preferences.core.stringSetPreferencesKey("migrate_urls")
+
+    /** 드라이브 → 텔레그램 + 메가로 옮기려고 원본 글에서 다시 받는 주소들 */
+    suspend fun migrateUrls(): Set<String> = context.dataStore.data.first()[keyMigrateUrls] ?: emptySet()
+
+    suspend fun addMigrateUrls(urls: Collection<String>) {
+        context.dataStore.edit { it[keyMigrateUrls] = (it[keyMigrateUrls] ?: emptySet()) + urls }
+    }
+
+    suspend fun removeMigrateUrl(url: String) {
+        context.dataStore.edit { it[keyMigrateUrls] = (it[keyMigrateUrls] ?: emptySet()) - url }
+    }
 
     val cloud: Flow<CloudConfig> = context.dataStore.data.map { p ->
         CloudConfig(

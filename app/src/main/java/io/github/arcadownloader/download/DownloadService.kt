@@ -139,7 +139,11 @@ class DownloadService : Service() {
                 }
                 val error = if (result.downloaded < result.total) "${result.total - result.downloaded}장 실패" else null
                 dao.markReview(post.id, result.downloaded, result.total, error)
-                if (settings.autoSave) {
+                if (post.url in app.settings.migrateUrls()) {
+                    // 드라이브 글 옮기기: 확인 없이 텔레그램 + 메가로
+                    dao.setStatus(post.id, PostStatus.SAVING, error)
+                    SaveWorker.enqueue(this@DownloadService, post.id, io.github.arcadownloader.data.SaveMode.CLOUD, null)
+                } else if (settings.autoSave) {
                     // 확인 없이 바로 저장
                     dao.setStatus(post.id, PostStatus.SAVING, error)
                     SaveWorker.enqueue(this@DownloadService, post.id, settings.defaultSaveMode, null)

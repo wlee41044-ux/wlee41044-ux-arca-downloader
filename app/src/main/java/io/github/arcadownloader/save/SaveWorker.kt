@@ -198,7 +198,35 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private suspend fun saveToCloud(post: PostEntity, title: String, files: List<File>): SaveResult {
         val r = io.github.arcadownloader.cloud.CloudUploader(applicationContext) { label, done, total, text -> progress(label, done, total, text) }
             .upload(post, title, files)
+        if (post.url in app.settings.migrateUrls()) replaceDriveRecords(post.url, r.archiveId)
         return SaveResult(r.uploaded, r.openUrl?.let(Uri::parse), r.location)
+    }
+
+    /** 드라이브 글 옮기기 끝: 분류·날짜를 새 기록으로 옮기고 드라이브 기록은 지움 (드라이브 파일은 그대로) */
+    private suspend fun replaceDriveRecords(url: String, newId: Long) {
+        try {
+            val archive = app.database.archiveDao()
+            val olds = archive.driveByUrl(url)
+            val first = olds.firstOrNull()
+            val fresh = archive.get(newId)
+            if (first != null && fresh != null) {
+                archive.update(fresh.copy(title = first.title, categoryId = first.categoryId, createdAt = first.createdAt))
+            }
+            for (old in olds) {
+                val imgs = archive.images(old.id)
+                archive.deleteImages(old.id)
+                archive.deletePost(old.id)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    imgs.mapNotNull { it.thumbPath }.forEach { File(it).delete() }
+                    io.github.arcadownloader.viewer.ViewCache.delete(applicationContext, old.id)
+                }
+            }
+            app.settings.removeMigrateUrl(url)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "드라이브 기록 바꾸기 실패 (저장은 완료됨)", e)
+        }
     }
 
     companion object {

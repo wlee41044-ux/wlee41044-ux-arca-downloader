@@ -22,7 +22,7 @@ import java.io.File
 /** 설정이 안 돼 있거나 로그인이 끊김: 다시 시도해도 안 됨 (파일은 폰에 보관) */
 class CloudNotReadyException(message: String) : Exception(message)
 
-data class CloudUploadResult(val uploaded: Int, val openUrl: String?, val location: String)
+data class CloudUploadResult(val uploaded: Int, val openUrl: String?, val location: String, val archiveId: Long = 0)
 
 /**
  * 텔레그램 + 메가 저장.
@@ -133,7 +133,7 @@ class CloudUploader(
             if (images.any { dest[it.fileName] == Dest.TELEGRAM }) add("텔레그램 ${config.telegramChatTitle ?: "채널"}")
             if (images.any { dest[it.fileName] == Dest.MEGA }) add("메가 ${FOLDER_NAME}/$title")
         }.joinToString(" · ")
-        return CloudUploadResult(files.size, openUrl, where)
+        return CloudUploadResult(files.size, openUrl, where, record.id)
     }
 
     /** 사진은 텔레그램, 나머지는 메가. 메가가 없으면 50MB 이하만 텔레그램으로 */

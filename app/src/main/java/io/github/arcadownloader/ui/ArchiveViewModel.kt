@@ -73,17 +73,6 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     val drivePosts: StateFlow<List<ArchivePost>> = dao.observeDone().map { list -> list.filter { ArchiveStorage.isDrive(it.storage) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 옮기기 진행 상황 (WorkManager 기록) */
-    val migrateStatus: StateFlow<MigrateStatus?> =
-        androidx.work.WorkManager.getInstance(app).getWorkInfosByTagFlow(io.github.arcadownloader.save.MigrateWorker.TAG_MIGRATE)
-            .map { infos -> MigrateStatus.from(infos) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
-    /** 끝난 옮기기 기록 지우기 */
-    fun clearMigrateHistory() {
-        androidx.work.WorkManager.getInstance(app).pruneWork()
-    }
-
     /** 드라이브 글을 텔레그램(사진) + 메가(영상)로 옮기기 예약 (하나씩 차례로) */
     fun migrate(posts: List<ArchivePost>) = viewModelScope.launch {
         val ids = posts.filter { ArchiveStorage.isDrive(it.storage) }.map { it.id }
@@ -92,8 +81,13 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             message.value = "먼저 설정 > 텔레그램 + 메가 에서 텔레그램을 연결해 주세요"
             return@launch
         }
-        io.github.arcadownloader.save.MigrateWorker.enqueue(app, ids)
-        message.value = "${ids.size}개를 차례로 옮겨요. 알림에서 진행 상황을 볼 수 있어요"
+        // 드라이브는 로그인이 막혀 있을 수 있어서 원본 글에서 다시 받아 텔레그램 + 메가로 저장
+        val urls = posts.filter { ArchiveStorage.isDrive(it.storage) }.map { it.postUrl }.distinct()
+        app.settings.addMigrateUrls(urls)
+        var added = 0
+        for (u in urls) if (app.enqueue(u)) added++
+        message.value = "${urls.size}개를 원본 글에서 다시 받아 텔레그램 + 메가로 저장해요. 다운로드 탭에서 진행 상황을 볼 수 있어요" +
+            if (added < urls.size) " (${urls.size - added}개는 이미 받는 중)" else ""
     }
 
     /** 필터 고를 때 보여줄 채널/계정 목록 */
@@ -328,30 +322,3 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 /** 이미지 목록에서 화면에 쓸 정보 */
 fun ArchiveImage.thumbFile(): File? = thumbPath?.let(::File)?.takeIf { it.isFile }
 
-/** 보관함 화면에 보여 줄 옮기기 상태 */
-data class MigrateStatus(
-    val running: String?,
-    val waiting: Int,
-    val done: Int,
-    val failures: List<String>,
-) {
-    val visible get() = running != null || waiting > 0 || failures.isNotEmpty()
-
-    companion object {
-        fun from(infos: List<androidx.work.WorkInfo>): MigrateStatus? {
-            if (infos.isEmpty()) return null
-            val W = io.github.arcadownloader.save.MigrateWorker
-            val running = infos.firstOrNull { it.state == androidx.work.WorkInfo.State.RUNNING }?.let { i ->
-                val t = i.progress.getString(W.KEY_TITLE)
-                val text = i.progress.getString(W.KEY_TEXT) ?: "시작하는 중"
-                if (t.isNullOrEmpty()) text else "$t · $text"
-            }
-            val waiting = infos.count { it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED }
-            val finished = infos.filter { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
-            val failures = finished.mapNotNull { i ->
-                i.outputData.getString(W.KEY_ERROR)?.let { "${i.outputData.getString(W.KEY_TITLE) ?: "?"}: $it" }
-            } + infos.filter { it.state == androidx.work.WorkInfo.State.FAILED }.map { "옮기기 작업 오류" }
-            return MigrateStatus(running, waiting, finished.count { it.outputData.getString(W.KEY_ERROR) == null }, failures)
-        }
-    }
-}
