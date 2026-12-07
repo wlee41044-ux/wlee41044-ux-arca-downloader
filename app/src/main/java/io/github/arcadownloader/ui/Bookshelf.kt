@@ -266,7 +266,7 @@ private fun CoverFace(row: ArchiveRow, modifier: Modifier, titleSize: Int = 8) {
 
 /**
  * 꺼낸 책: 진열대에서 기운 채로 빠져나와 똑바로 서며 다가옴.
- * [읽기](또는 표지 누르기) → 표지가 책등을 축으로 펼쳐지고 읽기 화면으로.
+ * [읽기](또는 표지 누르기) → 책이 다가오며 읽기 화면으로 (읽기 화면은 덮인 책 표지부터).
  * 영상 글은 카세트테이프: [재생] → 릴이 돌며 커지고 재생 화면으로 (onRead 를 부르는 쪽이 화면을 고름).
  */
 @Composable
@@ -294,7 +294,7 @@ fun PulledBook(
         if (opening) return
         opening = true
         scope.launch {
-            open.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+            open.animateTo(1f, tween(if (row.video) 650 else 380, easing = FastOutSlowInEasing))
             onRead()
         }
     }
@@ -367,10 +367,11 @@ fun PulledBook(
                             Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    transformOrigin = TransformOrigin(0f, 0.5f)
-                                    rotationY = -175f * open.value
-                                    cameraDistance = 10f * density
-                                    alpha = if (open.value > 0.5f) 0f else 1f
+                                    // 읽기 화면이 덮인 책(표지)부터 시작하니 여기서는 펼치지 않고 커지며 들어감
+                                    val sc = 1f + 0.35f * open.value
+                                    scaleX = sc
+                                    scaleY = sc
+                                    alpha = 1f - open.value * 0.6f
                                 }
                                 .shadow(14.dp, RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 4.dp, bottomEnd = 4.dp))
                                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
