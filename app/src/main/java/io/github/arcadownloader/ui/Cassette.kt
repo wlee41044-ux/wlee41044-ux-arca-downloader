@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -220,4 +221,96 @@ private fun DrawScope.drawWindow(spin: Float, wound: Float) {
         Color.Black.copy(alpha = 0.5f), topLeft = Offset(wl, wt), size = Size(ww, wh),
         cornerRadius = CornerRadius(h * 0.05f), style = Stroke(width = h * 0.008f),
     )
+}
+
+/** 카세트테이프 케이스 (세워 둔 앞면: J카드가 보이는 투명 플라스틱 집) */
+object CassetteCase {
+    /** 실제 케이스 앞면(약 70×109mm) */
+    const val ASPECT = 70f / 109f
+    /** 왼쪽 경첩 부분 폭 */
+    const val HINGE = 0.075f
+}
+
+/**
+ * 카세트 케이스. 안쪽 J카드에 영상 썸네일(없으면 색 + 제목)이 인쇄돼 있고,
+ * 아래 띠에 제목, 왼쪽에 경첩, 위에 플라스틱 반사.
+ */
+@Composable
+fun CassetteCaseArt(
+    title: String,
+    seed: Long,
+    modifier: Modifier = Modifier,
+    thumb: String? = null,
+    titleSize: TextUnit = 6.sp,
+) {
+    val stripe = Cassette.stripe(seed)
+    val body = Cassette.body(seed)
+    BoxWithConstraints(modifier.aspectRatio(CassetteCase.ASPECT)) {
+        val w = maxWidth
+        val h = maxHeight
+        val hinge = w * CassetteCase.HINGE
+        val cardX = hinge + w * 0.035f
+        val cardY = h * 0.025f
+        val cardW = w - cardX - w * 0.035f
+        val cardH = h - cardY * 2
+        val band = cardH * 0.2f
+        // 케이스 바닥 (진한 플라스틱)
+        Canvas(Modifier.fillMaxSize()) {
+            drawRoundRect(Color(0xFF1C1D20), cornerRadius = CornerRadius(size.width * 0.03f))
+        }
+        // J카드: 그림 부분
+        Box(Modifier.offset(cardX, cardY).size(cardW, cardH - band)) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Brush.verticalGradient(listOf(stripe, body)))
+            }
+            if (thumb != null) {
+                AsyncImage(
+                    model = java.io.File(thumb), contentDescription = title, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                // 썸네일이 없으면 작은 카세트 그림
+                CassetteArt("", seed, Modifier.align(Alignment.Center).fillMaxSize(0.8f))
+            }
+        }
+        // J카드: 아래 제목 띠
+        Box(
+            Modifier.offset(cardX, cardY + cardH - band).size(cardW, band),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Color(0xFFF4EFE3))
+                drawRect(stripe, size = Size(size.width, size.height * 0.12f))
+            }
+            Text(
+                title, color = Color(0xFF2B2622), fontSize = titleSize, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, lineHeight = titleSize * 1.1f,
+                modifier = Modifier.padding(horizontal = w * 0.04f),
+            )
+        }
+        // 경첩, 테두리, 플라스틱 반사
+        Canvas(Modifier.fillMaxSize()) {
+            val sw = size.width
+            val sh = size.height
+            val hw = sw * CassetteCase.HINGE
+            drawRect(Brush.horizontalGradient(listOf(Color(0xFF3A3C41), Color(0xFF15161A))), size = Size(hw, sh))
+            for (k in 1..7) {
+                val y = sh * k / 8f
+                drawLine(Color.White.copy(alpha = 0.18f), Offset(hw * 0.2f, y), Offset(hw * 0.8f, y), strokeWidth = sh * 0.004f)
+            }
+            drawLine(Color.White.copy(alpha = 0.35f), Offset(hw, 0f), Offset(hw, sh), strokeWidth = sw * 0.008f)
+            // 사선 광택
+            drawRect(
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = 0.22f), 0.28f to Color.White.copy(alpha = 0.04f),
+                    0.42f to Color.Transparent, 0.62f to Color.White.copy(alpha = 0.10f), 0.7f to Color.Transparent,
+                    start = Offset(0f, 0f), end = Offset(sw, sh),
+                ),
+            )
+            drawRoundRect(
+                Color.White.copy(alpha = 0.55f), cornerRadius = CornerRadius(sw * 0.03f),
+                style = Stroke(width = sw * 0.012f),
+            )
+        }
+    }
 }

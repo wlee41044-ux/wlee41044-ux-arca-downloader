@@ -9,6 +9,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -220,9 +222,9 @@ private fun RackCassette(
     val density = LocalDensity.current
     Box(
         Modifier
-            .padding(horizontal = 1.dp)
-            .fillMaxWidth()
-            .aspectRatio(Cassette.ASPECT * 0.94f)
+            .padding(horizontal = 3.dp)
+            .fillMaxHeight()
+            .aspectRatio(CassetteCase.ASPECT, matchHeightConstraintsFirst = true)
             .graphicsLayer {
                 transformOrigin = TransformOrigin(0.5f, 1f)
                 rotationX = Bookshelf.LEAN * (1f - lift)
@@ -230,15 +232,12 @@ private fun RackCassette(
                 translationY = -with(density) { 22.dp.toPx() } * lift
                 alpha = 1f - lift
             }
-            .shadow(5.dp, RoundedCornerShape(3.dp))
-            // 투명 케이스
-            .background(Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x33D8DDE2))))
-            .border(if (isSelected) 2.dp else 0.5.dp, if (isSelected) MaterialTheme.colorScheme.primary else Color(0x88FFFFFF), RoundedCornerShape(3.dp))
-            .combinedClickable(onClick = { onTap(row) }, onLongClick = { onLongPress(row) })
-            .padding(horizontal = 2.dp, vertical = 2.5.dp),
-        contentAlignment = Alignment.Center,
+            .shadow(5.dp, RoundedCornerShape(2.dp))
+            .then(if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp)) else Modifier)
+            .combinedClickable(onClick = { onTap(row) }, onLongClick = { onLongPress(row) }),
     ) {
-        CassetteArt(row.post.title, row.post.id, Modifier.fillMaxSize(), titleSize = 5.sp, thumb = row.thumb)
+        // 카세트 케이스: J카드에 영상 썸네일
+        CassetteCaseArt(row.post.title, row.post.id, Modifier.fillMaxSize(), thumb = row.thumb, titleSize = 5.sp)
     }
 }
 
@@ -294,7 +293,7 @@ fun PulledBook(
         if (opening) return
         opening = true
         scope.launch {
-            open.animateTo(1f, tween(if (row.video) 650 else 380, easing = FastOutSlowInEasing))
+            open.animateTo(1f, tween(if (row.video) 900 else 380, easing = FastOutSlowInEasing))
             onRead()
         }
     }
@@ -308,29 +307,64 @@ fun PulledBook(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (row.video) {
-                    // 카세트: 케이스에서 빠져나와 다가오고, [재생]하면 릴이 돌며 창 쪽으로 커짐
+                    // 카세트 케이스: 빠져나와 다가오고, [재생]하면 뚜껑(J카드 면)이 왼쪽 경첩으로 열리며
+                    // 안에 든 카세트(릴이 돎)가 보이고 커짐 → 재생 화면
                     val spin by rememberReelSpin(opening)
                     Box(
                         Modifier
-                            .fillMaxWidth(0.86f)
-                            .aspectRatio(Cassette.ASPECT)
+                            .fillMaxWidth(0.62f)
+                            .aspectRatio(CassetteCase.ASPECT)
                             .graphicsLayer {
                                 val t = pull.value
-                                val o = open.value
                                 translationY = (1f - t) * 700f
                                 rotationX = (1f - t) * Bookshelf.LEAN * 2
                                 rotationZ = (1f - t) * -6f
-                                val sc = (0.35f + 0.65f * t) * (1f + 0.5f * o)
+                                val sc = 0.35f + 0.65f * t
                                 scaleX = sc
                                 scaleY = sc
-                                transformOrigin = TransformOrigin(0.5f, Cassette.REEL_Y)
                                 alpha = t
                                 cameraDistance = 14f * density
-                            }
-                            .shadow(16.dp, RoundedCornerShape(6.dp))
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
+                            },
                     ) {
-                        CassetteArt(p.title, p.id, Modifier.fillMaxSize(), spin = spin, titleSize = 13.sp, thumb = row.thumb)
+                        // 케이스 안쪽 + 세워 넣은 카세트
+                        BoxWithConstraints(
+                            Modifier
+                                .fillMaxSize()
+                                .shadow(12.dp, RoundedCornerShape(4.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF2B2D31), Color(0xFF1A1B1E)))),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val cw = maxHeight * 0.9f
+                            val ch = cw / Cassette.ASPECT
+                            Box(
+                                Modifier
+                                    .requiredSize(cw, ch)
+                                    .graphicsLayer {
+                                        rotationZ = 90f
+                                        val sc = 1f + 0.25f * open.value
+                                        scaleX = sc
+                                        scaleY = sc
+                                    },
+                            ) {
+                                CassetteArt(p.title, p.id, Modifier.fillMaxSize(), spin = spin, titleSize = 11.sp, thumb = row.thumb)
+                            }
+                        }
+                        // 뚜껑: 왼쪽 경첩을 축으로 열림. 반 넘게 열리면 뒷면이라 숨김
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    val r = -170f * (open.value * 1.6f).coerceAtMost(1f)
+                                    rotationY = r
+                                    alpha = if (r < -90f) 0f else 1f
+                                    cameraDistance = 14f * density
+                                }
+                                .shadow(14.dp, RoundedCornerShape(4.dp))
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
+                        ) {
+                            CassetteCaseArt(p.title, p.id, Modifier.fillMaxSize(), thumb = row.thumb, titleSize = 13.sp)
+                        }
                     }
                 } else {
                     Box(
