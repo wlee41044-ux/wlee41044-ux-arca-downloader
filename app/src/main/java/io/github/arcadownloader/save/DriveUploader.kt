@@ -3,7 +3,6 @@ package io.github.arcadownloader.save
 import android.content.Context
 import android.util.Log
 import io.github.arcadownloader.ArcaApp
-import io.github.arcadownloader.core.ArcaApi
 import io.github.arcadownloader.core.DriveQuota
 import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.data.ArchiveImage
@@ -130,7 +129,7 @@ class DriveUploader(
                     sourcePostId = post.id,
                     postUrl = post.url,
                     title = title,
-                    channel = ArcaApi.parsePostUrl(post.url)?.channel,
+                    channel = io.github.arcadownloader.core.UrlExtractor.channelOf(post.url),
                     storage = if (form == DriveForm.ZIP) ArchiveStorage.DRIVE_ZIP else ArchiveStorage.DRIVE_FILES,
                     state = ArchiveState.UPLOADING,
                     accountId = acc.id,

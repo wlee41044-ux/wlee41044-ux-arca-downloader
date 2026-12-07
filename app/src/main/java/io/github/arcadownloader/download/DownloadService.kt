@@ -116,7 +116,12 @@ class DownloadService : Service() {
         var total = 0
         val job = scope.launch {
             try {
-                val downloader = PostDownloader(app.http, app.settings.deviceToken())
+                val downloader = PostDownloader(
+                    app.http,
+                    app.settings.deviceToken(),
+                    teraClient = io.github.arcadownloader.source.TeraBoxSession.client(app.http),
+                    teraLoggedIn = withContext(Dispatchers.Main) { io.github.arcadownloader.source.TeraBoxSession.isLoggedIn() },
+                )
                 val dir = PendingFiles.dir(this@DownloadService, post.id)
                 val result = downloader.download(
                     postUrl = post.url,

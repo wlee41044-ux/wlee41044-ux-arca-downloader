@@ -46,8 +46,13 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> Unit, onTeraBoxLogin: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    var teraLoggedIn by remember { mutableStateOf(io.github.arcadownloader.source.TeraBoxSession.isLoggedIn()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        teraLoggedIn = io.github.arcadownloader.source.TeraBoxSession.isLoggedIn()
+        onPauseOrDispose {}
+    }
     val update by vm.updateStatus.collectAsStateWithLifecycle()
 
     Scaffold(
@@ -138,6 +143,20 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                         onClick = { margin.toIntOrNull()?.let { vm.setDriveMargin(it) } },
                         enabled = margin.toIntOrNull() != null && margin.toIntOrNull() != settings.driveMarginMb,
                     ) { Text("저장") }
+                }
+            }
+
+            SettingsSection("테라박스") {
+                Text(if (teraLoggedIn) "로그인됨" else "로그인 안 됨")
+                Hint("테라박스 공유 링크는 대부분 로그인해야 받을 수 있어요. 로그인 정보는 이 폰에만 남아요.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!teraLoggedIn) Button(onClick = onTeraBoxLogin) { Text("테라박스 로그인") }
+                    else {
+                        OutlinedButton(onClick = {
+                            io.github.arcadownloader.source.TeraBoxSession.logout()
+                            teraLoggedIn = io.github.arcadownloader.source.TeraBoxSession.isLoggedIn()
+                        }) { Text("로그아웃") }
+                    }
                 }
             }
 

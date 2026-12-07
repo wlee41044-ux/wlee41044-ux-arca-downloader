@@ -1,0 +1,4 @@
+{"errno":0,"request_id":1,"server_time":1,"title":"/공유 폴더","list":[
+ {"category":"1","fs_id":"111","isdir":"0","path":"/영상.mp4","server_filename":"영상.mp4","size":"123456","dlink":"https://d.terabox.com/file/abc?fid=111"},
+ {"category":"6","fs_id":"222","isdir":"1","path":"/사진들","server_filename":"사진들","size":"0","dlink":""}
+]}

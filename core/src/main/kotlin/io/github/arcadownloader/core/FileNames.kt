@@ -56,8 +56,17 @@ object FileNames {
         "mp4" -> "video/mp4"
         "webm" -> "video/webm"
         "mov" -> "video/quicktime"
-        else -> "image/jpeg"
+        "mkv" -> "video/x-matroska"
+        "m4v" -> "video/x-m4v"
+        "avi" -> "video/x-msvideo"
+        "ts" -> "video/mp2t"
+        "3gp" -> "video/3gpp"
+        "jpg", "jpeg" -> "image/jpeg"
+        "heic" -> "image/heic"
+        else -> if (fileName.contains('.')) "application/octet-stream" else "image/jpeg"
     }
+
+    fun isImage(fileName: String): Boolean = mimeType(fileName).startsWith("image/")
 
     fun isVideo(fileName: String): Boolean = mimeType(fileName).startsWith("video/")
 

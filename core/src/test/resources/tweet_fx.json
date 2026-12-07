@@ -1,0 +1,7 @@
+{"code":200,"message":"OK","tweet":{"id":"1544932306434793472","text":"민감한 트윗","author":{"screen_name":"nsfw_acc","name":"x"},
+ "media":{"all":[
+   {"type":"photo","url":"https://pbs.twimg.com/media/FXaaaa.jpg?name=orig","width":800},
+   {"type":"video","url":"https://video.twimg.com/amplify_video/9/vid/avc1/1920x1080/best.mp4","variants":[
+     {"content_type":"video/mp4","bitrate":10368000,"url":"https://video.twimg.com/amplify_video/9/vid/avc1/1920x1080/best.mp4"},
+     {"content_type":"video/mp4","bitrate":632000,"url":"https://video.twimg.com/amplify_video/9/vid/avc1/480x270/small.mp4"}]},
+   {"type":"gif","url":"https://video.twimg.com/tweet_video/FXgif.mp4"}]}}}

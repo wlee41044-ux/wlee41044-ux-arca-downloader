@@ -9,7 +9,6 @@ import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.NetworkType
-import io.github.arcadownloader.core.ArcaApi
 import io.github.arcadownloader.core.DriveQuota
 import io.github.arcadownloader.data.ArchiveImage
 import io.github.arcadownloader.data.ArchivePost
@@ -158,7 +157,7 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     sourcePostId = post.id,
                     postUrl = post.url,
                     title = title,
-                    channel = ArcaApi.parsePostUrl(post.url)?.channel,
+                    channel = io.github.arcadownloader.core.UrlExtractor.channelOf(post.url),
                     storage = if (mode == SaveMode.ZIP) ArchiveStorage.ZIP else ArchiveStorage.GALLERY,
                     state = ArchiveState.DONE,
                     location = uri?.toString(),

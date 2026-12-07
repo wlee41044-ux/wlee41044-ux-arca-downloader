@@ -24,6 +24,8 @@ data class MediaCandidate(
     val url: String,
     val fallbacks: List<String> = emptyList(),
     val gifCheckUrl: String? = null,
+    /** 정해진 파일 이름 (테라박스처럼 원래 이름을 쓸 때). null 이면 001.jpg 식 */
+    val fileName: String? = null,
 ) {
     /** gif 확인 결과에 따라 시도할 주소 순서 */
     fun attempts(gifExists: Boolean): List<String> =

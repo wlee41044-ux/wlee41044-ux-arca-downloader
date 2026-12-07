@@ -8,6 +8,8 @@ import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.core.MediaCandidate
 import io.github.arcadownloader.core.Outcome
 import io.github.arcadownloader.core.RoundRunner
+import io.github.arcadownloader.core.Source
+import io.github.arcadownloader.core.UrlExtractor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -43,6 +45,10 @@ data class PostInfo(
     val referer: String,
     /** 앱 API 로 가져왔나 (false 면 HTML 예비 파싱) */
     val fromApi: Boolean,
+    /** 파일 요청에 덧붙일 헤더 (User-Agent 등 덮어씀) */
+    val headers: Map<String, String> = emptyMap(),
+    /** 파일 받을 때 쓸 클라이언트 (테라박스: 웹뷰 로그인 쿠키) */
+    val mediaClient: OkHttpClient? = null,
 )
 
 data class PostResult(
@@ -55,12 +61,16 @@ data class PostResult(
 
 private data class Item(val index: Int, val candidate: MediaCandidate, val total: Int) {
     /** 나올 수 있는 파일 이름들 (주소마다 확장자가 다를 수 있음) */
-    val possibleNames: List<String> = candidate.allUrls.map { FileNames.fileName(index, total, it) }.distinct()
+    val possibleNames: List<String> =
+        candidate.fileName?.let { listOf(it) } ?: candidate.allUrls.map { FileNames.fileName(index, total, it) }.distinct()
 }
 
 class PostDownloader(
     private val client: OkHttpClient,
     private val deviceToken: String,
+    /** 테라박스용 (웹뷰 로그인 쿠키를 쓰는 클라이언트) */
+    private val teraClient: OkHttpClient = client,
+    private val teraLoggedIn: Boolean = false,
     private val runner: RoundRunner = RoundRunner(maxRounds = 10, pauseMillis = 20_000),
 ) {
     suspend fun download(
@@ -101,7 +111,7 @@ class PostDownloader(
                 savedNames[item.index] = existing
                 Outcome.Success
             } else {
-                downloadOne(item, target, post.referer) { savedNames[item.index] = it }
+                downloadOne(item, target, post) { savedNames[item.index] = it }
             }
             if (outcome == Outcome.Success) {
                 val n = done.incrementAndGet()
@@ -117,8 +127,24 @@ class PostDownloader(
 
     // ---------------- 게시글 분석 ----------------
 
-    /** 앱 API(gallery-dl 방식) 먼저, 실패하면 HTML 파싱(예비) */
-    private suspend fun fetchPost(url: String): PostInfo {
+    /** 사이트별 분석 */
+    private suspend fun fetchPost(url: String): PostInfo = when (UrlExtractor.sourceOf(url)) {
+        Source.TWITTER -> SiteFetchers.tweet(client, url, ::waitBlocked)
+        Source.TERABOX -> SiteFetchers.teraBox(teraClient, url, teraLoggedIn, ::waitBlocked)
+        else -> fetchArca(url)
+    }
+
+    /** 429 로 막혔을 때 기다리며 알림에 남은 초 표시 */
+    private suspend fun waitBlocked(seconds: Int, attempt: Int) {
+        for (s in seconds downTo 1) {
+            ProgressTracker.update { it.copy(phase = Phase.API_BLOCKED, cooldownSeconds = s, nextRound = attempt + 2) }
+            delay(1000)
+        }
+        ProgressTracker.update { it.copy(phase = Phase.ANALYZING, cooldownSeconds = 0) }
+    }
+
+    /** 아카라이브: 앱 API(gallery-dl 방식) 먼저, 실패하면 HTML 파싱(예비) */
+    private suspend fun fetchArca(url: String): PostInfo {
         val ref = ArcaApi.parsePostUrl(url)
         if (ref != null) {
             try {
@@ -199,9 +225,9 @@ class PostDownloader(
 
     // ---------------- 파일 받기 ----------------
 
-    private suspend fun gifExists(url: String, referer: String): Boolean = try {
+    private suspend fun gifExists(url: String, post: PostInfo): Boolean = try {
         withContext(Dispatchers.IO) {
-            client.newCall(Http.mediaRequest(url, referer, method = "HEAD")).await().use { it.code < 400 }
+            (post.mediaClient ?: client).newCall(Http.mediaRequest(url, post.referer, method = "HEAD", headers = post.headers)).await().use { it.code < 400 }
         }
     } catch (e: IOException) {
         false
@@ -211,14 +237,14 @@ class PostDownloader(
      * 주소 후보를 순서대로 시도. 429 는 회차 재시도로 넘기고, 404 등은 다음 후보로.
      * 성공하면 저장한 파일 이름을 [onSaved] 로 알려준다.
      */
-    private suspend fun downloadOne(item: Item, target: DownloadTarget, referer: String, onSaved: (String) -> Unit): Outcome {
-        val gif = item.candidate.gifCheckUrl?.let { gifExists(it, referer) } ?: false
+    private suspend fun downloadOne(item: Item, target: DownloadTarget, post: PostInfo, onSaved: (String) -> Unit): Outcome {
+        val gif = item.candidate.gifCheckUrl?.let { gifExists(it, post) } ?: false
         var lastFail = "실패"
         var transient: Outcome.Retry? = null
         for (url in item.candidate.attempts(gif)) {
-            val name = FileNames.fileName(item.index, item.total, url)
+            val name = item.candidate.fileName ?: FileNames.fileName(item.index, item.total, url)
             val response = try {
-                client.newCall(Http.mediaRequest(url, referer)).await()
+                (post.mediaClient ?: client).newCall(Http.mediaRequest(url, post.referer, headers = post.headers)).await()
             } catch (e: IOException) {
                 transient = Outcome.Retry(rateLimited = false, reason = e.message)
                 continue

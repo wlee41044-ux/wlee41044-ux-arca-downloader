@@ -1,17 +1,49 @@
 package io.github.arcadownloader.core
 
-/** 공유받은 텍스트에서 아카라이브 게시글 주소 뽑기. */
+/** 받을 수 있는 사이트 */
+enum class Source(val label: String) {
+    ARCA("아카라이브"),
+    TWITTER("트위터"),
+    TERABOX("테라박스"),
+}
+
+/** 공유받은 텍스트에서 받을 수 있는 주소(아카라이브 글, 트윗, 테라박스 공유) 뽑기. */
 object UrlExtractor {
     private val URL = Regex("""https?://[^\s<>"'()\[\]{}]+""", RegexOption.IGNORE_CASE)
 
-    fun extractArcaUrls(text: String?): List<String> {
+    /** 지원하는 모든 사이트 주소 */
+    fun extractUrls(text: String?): List<String> = candidates(text).filter { sourceOf(it) != null }.map(::normalize).distinct()
+
+    fun extractArcaUrls(text: String?): List<String> = candidates(text).filter { isArcaPost(it) }.distinct()
+
+    private fun candidates(text: String?): List<String> {
         if (text.isNullOrBlank()) return emptyList()
         return URL.findAll(text)
             .map { it.value.trimEnd('.', ',', '!', '?', ';', ':') }
             .map { it.substringBefore('#') }
-            .filter { isArcaPost(it) }
-            .distinct()
             .toList()
+    }
+
+    fun sourceOf(url: String): Source? = when {
+        isArcaPost(url) -> Source.ARCA
+        Twitter.tweetId(url) != null -> Source.TWITTER
+        TeraBox.surl(url) != null -> Source.TERABOX
+        else -> null
+    }
+
+    /** 같은 글을 여러 번 넣지 않게 주소 정리 (트윗은 x.com/i/status/<번호>, 테라박스는 공유 코드 기준) */
+    fun normalize(url: String): String = when (sourceOf(url)) {
+        Source.TWITTER -> "https://x.com/i/status/${Twitter.tweetId(url)}"
+        Source.TERABOX -> "${TeraBox.BASE}/s/1${TeraBox.surl(url)}"
+        else -> url
+    }
+
+    /** 보관함 "채널" 칸: 아카라이브는 채널 이름, 다른 사이트는 사이트 이름 */
+    fun channelOf(url: String): String? = when (sourceOf(url)) {
+        Source.ARCA -> ArcaApi.parsePostUrl(url)?.channel
+        Source.TWITTER -> Source.TWITTER.label
+        Source.TERABOX -> Source.TERABOX.label
+        null -> null
     }
 
     fun isArcaPost(url: String): Boolean {

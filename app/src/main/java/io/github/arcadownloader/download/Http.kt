@@ -38,14 +38,26 @@ object Http {
         .build()
 
     /** 이미지/영상 요청: Referer = 게시글 주소?p=1, User-Agent = 앱 API 와 같은 값 */
-    fun mediaRequest(url: String, referer: String, method: String = "GET"): Request = Request.Builder()
-        .url(url)
-        .method(method, null)
-        .header("User-Agent", io.github.arcadownloader.core.ArcaApi.USER_AGENT)
-        .header("Referer", referer)
-        .header("Accept", "image/avif,image/webp,image/apng,image/*,video/*,*/*;q=0.8")
-        .header("Accept-Language", "ko-KR,ko;q=0.9")
-        .build()
+    fun mediaRequest(url: String, referer: String, method: String = "GET", headers: Map<String, String> = emptyMap()): Request =
+        Request.Builder()
+            .url(url)
+            .method(method, null)
+            .header("User-Agent", io.github.arcadownloader.core.ArcaApi.USER_AGENT)
+            .header("Referer", referer)
+            .header("Accept", "image/avif,image/webp,image/apng,image/*,video/*,*/*;q=0.8")
+            .header("Accept-Language", "ko-KR,ko;q=0.9")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+
+    /** 일반 브라우저처럼 보내는 요청 (트위터/테라박스 API) */
+    fun browserRequest(url: String, referer: String? = null, accept: String = "application/json, text/plain, */*"): Request =
+        Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", accept)
+            .header("Accept-Language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7")
+            .apply { referer?.let { header("Referer", it) } }
+            .build()
 
     /** 앱이 켜져 있는 동안만 쿠키 유지 (게시글 → 이미지 요청에 같은 쿠키를 보내기 위함) */
     private class MemoryCookieJar : CookieJar {

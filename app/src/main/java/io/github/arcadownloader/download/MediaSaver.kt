@@ -41,11 +41,18 @@ interface MediaSaver {
 class MediaStoreSaver(private val context: Context, private val rootFolder: String) : MediaSaver {
     private val resolver get() = context.contentResolver
 
-    private fun relativePath(album: String) = "${Environment.DIRECTORY_PICTURES}/$rootFolder/$album/"
+    /** 사진/영상은 Pictures/, 그 밖의 파일(테라박스의 zip 등)은 Download/ 아래 같은 폴더 이름으로 */
+    private fun relativePath(album: String, name: String) =
+        if (isMedia(name)) "${Environment.DIRECTORY_PICTURES}/$rootFolder/$album/"
+        else "${Environment.DIRECTORY_DOWNLOADS}/$rootFolder/$album/"
 
-    private fun collection(name: String): Uri =
-        if (FileNames.isVideo(name)) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        else MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    private fun isMedia(name: String) = FileNames.isVideo(name) || FileNames.isImage(name)
+
+    private fun collection(name: String): Uri = when {
+        FileNames.isVideo(name) -> MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        FileNames.isImage(name) -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        else -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    }
 
     private data class Row(val uri: Uri, val pending: Boolean, val size: Long)
 
@@ -57,7 +64,7 @@ class MediaStoreSaver(private val context: Context, private val rootFolder: Stri
             MediaStore.MediaColumns.SIZE,
         )
         val selection = "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME}=?"
-        val args = arrayOf(relativePath(album), name)
+        val args = arrayOf(relativePath(album, name), name)
         val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bundle = Bundle().apply {
                 putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
@@ -94,7 +101,7 @@ class MediaStoreSaver(private val context: Context, private val rootFolder: Stri
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.MIME_TYPE, FileNames.mimeType(name))
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(album))
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath(album, name))
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = resolver.insert(collection(name), values)

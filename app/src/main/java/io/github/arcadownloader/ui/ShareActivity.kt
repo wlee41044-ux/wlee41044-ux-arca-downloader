@@ -21,9 +21,9 @@ class ShareActivity : ComponentActivity() {
             ).joinToString(" ")
         } else intent?.dataString
 
-        val urls = UrlExtractor.extractArcaUrls(text)
+        val urls = UrlExtractor.extractUrls(text)
         if (urls.isEmpty()) {
-            Toast.makeText(this, "아카라이브 게시글 링크를 찾지 못했어요", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "받을 수 있는 링크(아카라이브·트위터·테라박스)를 찾지 못했어요", Toast.LENGTH_SHORT).show()
             finish()
             return
         }

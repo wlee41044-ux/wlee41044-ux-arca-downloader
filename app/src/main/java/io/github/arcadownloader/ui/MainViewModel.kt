@@ -66,9 +66,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */
     fun addFromText(text: String, onResult: (String) -> Unit) = viewModelScope.launch {
-        val urls = UrlExtractor.extractArcaUrls(text)
+        val urls = UrlExtractor.extractUrls(text)
         if (urls.isEmpty()) {
-            onResult("아카라이브 게시글 링크를 찾지 못했어요")
+            onResult("받을 수 있는 링크(아카라이브·트위터·테라박스)를 찾지 못했어요")
             return@launch
         }
         var added = 0
