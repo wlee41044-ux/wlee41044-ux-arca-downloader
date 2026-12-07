@@ -68,6 +68,7 @@ fun RenameArchiveDialog(post: ArchivePost, onDismiss: () -> Unit, onConfirm: (St
         initial = post.title,
         label = "제목",
         hint = if (ArchiveStorage.isDrive(post.storage)) "드라이브 폴더 이름도 같이 바뀌어요 (${post.accountEmail})"
+        else if (post.storage == ArchiveStorage.CLOUD) "보관함에 보이는 이름만 바뀌어요. 텔레그램/메가에 올린 파일은 그대로예요."
         else "보관함에 보이는 이름만 바뀌어요. 갤러리 앨범/ZIP 파일 이름은 그대로예요.",
         confirm = "바꾸기",
         onDismiss = onDismiss,
@@ -202,7 +203,10 @@ fun DeleteArchiveDialog(posts: List<ArchivePost>, onDismiss: () -> Unit, onConfi
                         Text("드라이브 파일도 같이 삭제")
                     }
                 }
-                if (posts.any { !ArchiveStorage.isDrive(it.storage) }) {
+                if (posts.any { it.storage == ArchiveStorage.CLOUD }) {
+                    Text("텔레그램/메가에 올린 파일은 지워지지 않아요. 필요하면 텔레그램·메가 앱에서 지워 주세요.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (posts.any { it.storage == ArchiveStorage.GALLERY || it.storage == ArchiveStorage.ZIP }) {
                     Text("기기에 저장한 사진/ZIP 은 지워지지 않아요.", style = MaterialTheme.typography.bodySmall)
                 }
             }

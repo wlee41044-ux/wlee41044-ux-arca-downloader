@@ -68,6 +68,7 @@ fun storageLabel(p: ArchivePost): String = when (p.storage) {
     ArchiveStorage.GALLERY -> "기기 저장 · 갤러리"
     ArchiveStorage.ZIP -> "기기 저장 · ZIP"
     ArchiveStorage.DRIVE_ZIP -> "드라이브(ZIP) · ${p.accountEmail ?: "?"}"
+    ArchiveStorage.CLOUD -> "텔레그램 + 메가"
     else -> "드라이브 · ${p.accountEmail ?: "?"}"
 }
 
@@ -147,6 +148,11 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                         selected = filter.kind == ArchiveViewModel.KIND_DEVICE,
                         onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_DEVICE) },
                         label = { Text("기기 저장") },
+                    )
+                    FilterChip(
+                        selected = filter.kind == ArchiveViewModel.KIND_CLOUD,
+                        onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_CLOUD) },
+                        label = { Text("텔레그램 + 메가") },
                     )
                 }
             }

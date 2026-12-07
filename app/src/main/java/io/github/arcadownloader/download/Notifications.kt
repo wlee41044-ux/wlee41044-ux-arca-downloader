@@ -191,7 +191,7 @@ object Notifications {
     fun openSavedIntent(context: Context, mode: String?, uri: Uri?): Intent? = when {
         mode == io.github.arcadownloader.data.SaveMode.ZIP.name ->
             Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        mode == io.github.arcadownloader.data.SaveMode.DRIVE.name && uri != null ->
+        (mode == io.github.arcadownloader.data.SaveMode.DRIVE.name || mode == io.github.arcadownloader.data.SaveMode.CLOUD.name) && uri != null ->
             Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         uri != null -> Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")

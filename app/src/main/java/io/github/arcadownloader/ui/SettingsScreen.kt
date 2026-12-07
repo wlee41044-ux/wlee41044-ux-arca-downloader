@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -106,10 +107,20 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                     Switch(checked = settings.autoSave, onCheckedChange = { vm.setAutoSave(it) })
                 }
                 Text("기본 저장 방식")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (m in SaveMode.selectable) {
                         FilterChip(selected = settings.defaultSaveMode == m, onClick = { vm.setDefaultSaveMode(m) }, label = { Text(m.label) })
                     }
+                }
+            }
+
+            CloudSettingsSection {
+                if (!SaveMode.DRIVE_ENABLED) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("와이파이에서만 업로드")
+                        Hint("켜면 모바일 데이터일 때는 와이파이가 연결될 때까지 기다려요")
+                    }
+                    Switch(checked = settings.wifiOnly, onCheckedChange = { vm.setWifiOnly(it) })
                 }
             }
 

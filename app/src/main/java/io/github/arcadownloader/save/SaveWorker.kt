@@ -90,8 +90,9 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 SaveMode.GALLERY -> saveToGallery(post, title, files)
                 SaveMode.ZIP -> saveToZip(post, files)
                 SaveMode.DRIVE -> saveToDrive(post, title, files)
+                SaveMode.CLOUD -> saveToCloud(post, title, files)
             }
-            if (mode != SaveMode.DRIVE) recordDevice(post, title, files, mode, result.openUri)
+            if (mode == SaveMode.GALLERY || mode == SaveMode.ZIP) recordDevice(post, title, files, mode, result.openUri)
             dao.finish(postId, PostStatus.DONE, result.saved, post.total, null, result.openUri?.toString())
             dao.setSaveMode(postId, mode.name)
             // 저장이 끝나면 임시 파일 삭제 (썸네일은 filesDir/thumbs 에 남김)
@@ -105,9 +106,16 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             dao.setStatus(postId, PostStatus.REVIEW, e.message)
             Notifications.driveFull(applicationContext, postId, title)
             Result.success()
+        } catch (e: io.github.arcadownloader.cloud.CloudNotReadyException) {
+            // 텔레그램/메가 설정·로그인 필요, 메가 용량 부족: 파일은 폰에 보관하고 확인 대기로
+            dao.setStatus(postId, PostStatus.REVIEW, e.message)
+            Notifications.saveFailed(applicationContext, postId, title, e.message ?: "저장 실패")
+            Result.success()
         } catch (e: Exception) {
-            val retryable = e is java.io.IOException && e !is DriveAuthException &&
-                !(e is DriveHttpException && !e.retryable)
+            val retryable = (e is java.io.IOException && e !is DriveAuthException &&
+                !(e is DriveHttpException && !e.retryable) &&
+                !(e is io.github.arcadownloader.cloud.TelegramException && !e.retryable)) ||
+                (e is io.github.arcadownloader.core.MegaException && io.github.arcadownloader.core.Mega.retryable(e.code))
             if (retryable && runAttemptCount < MAX_RETRIES) {
                 Log.w(TAG, "저장 실패, 나중에 재시도 (${runAttemptCount + 1})", e)
                 dao.setStatus(postId, PostStatus.SAVING, "재시도 대기 중: ${e.message}")
@@ -187,6 +195,12 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return SaveResult(r.uploaded, Uri.parse(DriveApi.folderUrl(r.folderId)), "${r.email} · ${DriveApi.ROOT_FOLDER_NAME}/$title")
     }
 
+    private suspend fun saveToCloud(post: PostEntity, title: String, files: List<File>): SaveResult {
+        val r = io.github.arcadownloader.cloud.CloudUploader(applicationContext) { label, done, total, text -> progress(label, done, total, text) }
+            .upload(post, title, files)
+        return SaveResult(r.uploaded, r.openUrl?.let(Uri::parse), r.location)
+    }
+
     companion object {
         private const val TAG = "SaveWorker"
         private const val MAX_RETRIES = 6
@@ -201,7 +215,7 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 .setInputData(workDataOf(KEY_POST to postId, KEY_MODE to mode.name, KEY_FORM to (form ?: settings.driveForm).name))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag("save")
-            if (mode == SaveMode.DRIVE) {
+            if (mode == SaveMode.DRIVE || mode == SaveMode.CLOUD) {
                 builder.setConstraints(
                     Constraints.Builder()
                         .setRequiredNetworkType(if (settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)

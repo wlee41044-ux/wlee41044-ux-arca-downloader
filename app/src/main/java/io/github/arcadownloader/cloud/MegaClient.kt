@@ -1,0 +1,202 @@
+package io.github.arcadownloader.cloud
+
+import io.github.arcadownloader.core.Mega
+import io.github.arcadownloader.core.MegaCrypto
+import io.github.arcadownloader.core.MegaException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicLong
+
+/** 로그인 결과: 앱에는 이것만 저장 (비밀번호는 저장하지 않음) */
+data class MegaSession(val email: String, val sid: String, val masterKey: ByteArray, val user: String)
+
+/** MEGA 웹 API (mega.py 와 같은 방식). 업로드 전에 파일을 폰에서 암호화한다. */
+class MegaClient(private val http: OkHttpClient, private var sid: String? = null, private val masterKey: ByteArray? = null) {
+    private val seq = AtomicLong((Math.random() * 1_000_000_000).toLong())
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val jsonType = "application/json".toMediaType()
+
+    // ---------------- 로그인 ----------------
+
+    suspend fun login(emailRaw: String, password: String): MegaSession {
+        val email = emailRaw.trim().lowercase()
+        val pre = Mega.first(request(buildJsonObject { put("a", "us0"); put("user", email) })) as JsonObject
+        val version = (pre["v"] as? JsonPrimitive)?.intOrNull ?: 1
+        val (passwordKey, uh) = if (version == 2) {
+            val salt = MegaCrypto.b64decode((pre["s"] as JsonPrimitive).content)
+            val (pk, auth) = withContext(Dispatchers.Default) { MegaCrypto.deriveV2(password, salt) }
+            pk to MegaCrypto.b64encode(auth)
+        } else {
+            val pk = withContext(Dispatchers.Default) { MegaCrypto.prepareKeyV1(password) }
+            pk to MegaCrypto.stringHashV1(email, pk)
+        }
+        val res = Mega.first(request(buildJsonObject { put("a", "us"); put("user", email); put("uh", uh) })) as JsonObject
+        val master = MegaCrypto.aesEcbDecrypt(passwordKey, MegaCrypto.b64decode(res.str("k") ?: throw MegaException(-9)))
+        val newSid = when {
+            res.str("tsid") != null -> {
+                val tsid = MegaCrypto.b64decode(res.str("tsid")!!)
+                if (!MegaCrypto.checkTsid(tsid, master)) throw MegaException(-9)
+                res.str("tsid")!!
+            }
+            res.str("csid") != null -> {
+                val privk = MegaCrypto.aesEcbDecrypt(master, MegaCrypto.b64decode(res.str("privk") ?: throw MegaException(-9)))
+                MegaCrypto.decryptCsid(MegaCrypto.b64decode(res.str("csid")!!), privk)
+            }
+            else -> throw MegaException(-9)
+        }
+        sid = newSid
+        val user = res.str("u") ?: (Mega.first(request(buildJsonObject { put("a", "ug") })) as JsonObject).str("u")
+            ?: throw MegaException(-9)
+        return MegaSession(email, newSid, master, user)
+    }
+
+    /** (사용, 전체) 바이트 */
+    suspend fun quota(): Pair<Long, Long> =
+        Mega.parseQuota(Mega.first(request(buildJsonObject { put("a", "uq"); put("strg", 1) })) as JsonObject)
+
+    // ---------------- 폴더 ----------------
+
+    /** 내 클라우드 맨 위(루트)에서 이름이 같은 폴더를 찾거나 만들기 */
+    suspend fun ensureTopFolder(name: String): String {
+        val key = masterKey ?: throw MegaException(-15)
+        val fetch = Mega.first(request(buildJsonObject { put("a", "f"); put("c", 1) })) as JsonObject
+        val nodes = withContext(Dispatchers.Default) { Mega.parseNodes(fetch, key) }
+        val root = nodes.firstOrNull { it.isRoot }?.handle ?: throw MegaException(-2)
+        nodes.firstOrNull { it.isFolder && it.parent == root && it.name == name }?.let { return it.handle }
+        return createFolder(name, root)
+    }
+
+    suspend fun createFolder(name: String, parent: String): String {
+        val key = masterKey ?: throw MegaException(-15)
+        val folderKey = MegaCrypto.randomBytes(16)
+        val r = Mega.first(request(buildJsonObject {
+            put("a", "p")
+            put("t", parent)
+            putJsonArray("n") {
+                add(buildJsonObject {
+                    put("h", "xxxxxxxx")
+                    put("t", 1)
+                    put("a", MegaCrypto.encryptAttr(name, folderKey))
+                    put("k", MegaCrypto.encryptKey(folderKey, key))
+                })
+            }
+        })) as JsonObject
+        return newHandle(r)
+    }
+
+    // ---------------- 업로드 ----------------
+
+    /** 파일 하나 올리기 → 새 파일 핸들. onBytes(올린 바이트) 로 진행률 */
+    suspend fun upload(file: File, parent: String, onBytes: suspend (Long) -> Unit = {}): String {
+        val key = masterKey ?: throw MegaException(-15)
+        val size = file.length()
+        val target = (Mega.first(request(buildJsonObject { put("a", "u"); put("s", size) })) as JsonObject).str("p")
+            ?: throw MegaException(-2)
+        val fileKey = MegaCrypto.randomBytes(16)
+        val nonce = MegaCrypto.randomBytes(8)
+        val enc = MegaCrypto.FileEncryptor(fileKey, nonce)
+        var completion: String? = null
+        val pieces = MegaCrypto.chunks(size).ifEmpty { listOf(0L to 0) }
+        RandomAccessFile(file, "r").use { raf ->
+            for ((offset, len) in pieces) {
+                val plain = ByteArray(len)
+                withContext(Dispatchers.IO) { raf.seek(offset); raf.readFully(plain) }
+                val cipher = withContext(Dispatchers.Default) { enc.encryptChunk(offset, plain) }
+                completion = postChunk("$target/$offset", cipher)
+                onBytes(offset + len)
+            }
+        }
+        val handle = completion?.takeIf { it.isNotBlank() } ?: throw IOException("MEGA 업로드가 끝나지 않았어요")
+        handle.toIntOrNull()?.let { if (it < 0) throw MegaException(it) }
+        val nodeKey = MegaCrypto.fileNodeKey(fileKey, nonce, enc.metaMac())
+        val r = Mega.first(request(buildJsonObject {
+            put("a", "p")
+            put("t", parent)
+            putJsonArray("n") {
+                add(buildJsonObject {
+                    put("h", handle)
+                    put("t", 0)
+                    put("a", MegaCrypto.encryptAttr(file.name, fileKey))
+                    put("k", MegaCrypto.encryptKey(nodeKey, key))
+                })
+            }
+        })) as JsonObject
+        return newHandle(r)
+    }
+
+    /** 조각 하나 보내기 (서버가 바쁘면 몇 번 다시) */
+    private suspend fun postChunk(url: String, data: ByteArray): String {
+        var wait = 2_000L
+        repeat(5) { attempt ->
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    http.newCall(Request.Builder().url(url).post(data.toRequestBody("application/octet-stream".toMediaType())).build())
+                        .execute().use { r ->
+                            if (!r.isSuccessful) throw IOException("MEGA 업로드 HTTP ${r.code}")
+                            r.body?.string().orEmpty()
+                        }
+                }
+                val code = text.trim().toIntOrNull()
+                if (code != null && code < 0 && Mega.retryable(code) && attempt < 4) {
+                    delay(wait); wait *= 2
+                } else return text.trim()
+            } catch (e: IOException) {
+                if (attempt == 4) throw e
+                delay(wait); wait *= 2
+            }
+        }
+        throw IOException("MEGA 업로드 실패")
+    }
+
+    private fun newHandle(r: JsonObject): String =
+        (((r["f"] as? JsonArray)?.firstOrNull() as? JsonObject)?.str("h")) ?: throw MegaException(-2)
+
+    // ---------------- API 호출 ----------------
+
+    /** 요청 하나 보내기 → 응답 전체(배열 또는 오류 숫자). 바쁨(-3 등)은 기다렸다 다시 */
+    private suspend fun request(cmd: JsonObject): JsonElement {
+        val body = buildJsonArray { add(cmd) }.toString()
+        var wait = 1_000L
+        repeat(6) { attempt ->
+            val url = Mega.API + "?id=" + seq.incrementAndGet() + (sid?.let { "&sid=$it" } ?: "")
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    http.newCall(Request.Builder().url(url).post(body.toRequestBody(jsonType)).build()).execute().use { r ->
+                        if (r.code == 500 || r.code == 503) "-3" else r.body?.string().orEmpty()
+                    }
+                } catch (e: IOException) {
+                    throw IOException("MEGA 연결 실패: ${e.javaClass.simpleName}")
+                }
+            }
+            val parsed = runCatching { json.parseToJsonElement(text) }.getOrElse { throw IOException("MEGA 응답을 읽을 수 없어요") }
+            val code = Mega.errorCode(parsed) ?: Mega.errorCode((parsed as? JsonArray)?.firstOrNull())
+            if (code != null && Mega.retryable(code) && attempt < 5) {
+                delay(wait); wait = (wait * 2).coerceAtMost(30_000)
+                return@repeat
+            }
+            return parsed
+        }
+        throw MegaException(-3)
+    }
+
+    private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+}

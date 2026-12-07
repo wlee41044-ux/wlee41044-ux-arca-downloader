@@ -110,6 +110,7 @@ fun ArchiveDetailScreen(
 
     val p = post
     val drive = p != null && ArchiveStorage.isDrive(p.storage)
+    val cloud = p != null && p.storage == ArchiveStorage.CLOUD
     Scaffold(
         topBar = {
             TopAppBar(
@@ -158,7 +159,12 @@ fun ArchiveDetailScreen(
                         if (drive && p.driveFolderId != null) {
                             Button(onClick = { openDriveFolder(context, p) }) { Text("드라이브 폴더 열기") }
                         }
-                        if (!drive) {
+                        if (cloud) {
+                            p.location?.let { link -> Button(onClick = { openUrl(context, link) }) { Text("텔레그램에서 열기") } }
+                            p.driveFolderId?.let { h ->
+                                Button(onClick = { openUrl(context, io.github.arcadownloader.core.Mega.folderUrl(h)) }) { Text("메가 폴더 열기") }
+                            }
+                        } else if (!drive) {
                             Button(onClick = { openDeviceLocation(context, p) }) { Text("저장 위치 열기") }
                         }
                         OutlinedButton(onClick = { openUrl(context, p.postUrl) }) { Text("원본 게시글 열기") }
@@ -175,7 +181,11 @@ fun ArchiveDetailScreen(
             }
             items(images, key = { it.id }) { img ->
                 ArchiveThumb(img, if (drive) loads[img.idx] else null, onClick = {
-                    if (drive) viewing = images.indexOf(img) else openDeviceLocation(context, p)
+                    when {
+                        drive -> viewing = images.indexOf(img)
+                        cloud -> openCloudItem(context, p, img)
+                        else -> openDeviceLocation(context, p)
+                    }
                 })
             }
         }
@@ -258,6 +268,19 @@ fun openDriveUrl(context: Context, url: String, email: String?) {
 
 private fun openDriveFolder(context: Context, p: ArchivePost) {
     p.driveFolderId?.let { openDriveUrl(context, DriveApi.folderUrl(it), p.accountEmail) }
+}
+
+/** 텔레그램 사진은 그 메시지(같은 채널의 번호), 메가 파일은 글 폴더 */
+private fun openCloudItem(context: Context, p: ArchivePost, img: io.github.arcadownloader.data.ArchiveImage) {
+    val id = img.driveFileId
+    val tgMsg = id?.removePrefix("tg:")?.takeIf { id.startsWith("tg:") }?.toLongOrNull()
+    val first = p.location
+    val url = when {
+        tgMsg != null && first != null && first.startsWith("https://t.me/c/") -> first.substringBeforeLast('/') + "/" + tgMsg
+        id?.startsWith("mega:") == true && p.driveFolderId != null -> io.github.arcadownloader.core.Mega.folderUrl(p.driveFolderId)
+        else -> first ?: p.driveFolderId?.let { io.github.arcadownloader.core.Mega.folderUrl(it) }
+    } ?: return
+    openUrl(context, url)
 }
 
 private fun openDeviceLocation(context: Context, p: ArchivePost) {

@@ -1,0 +1,80 @@
+package io.github.arcadownloader.core
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+
+/** 봇이 관리자인 채널 */
+data class TgChat(val id: Long, val title: String)
+
+/** 텔레그램 봇 API 응답 */
+sealed interface TgResult {
+    data class Ok(val result: kotlinx.serialization.json.JsonElement) : TgResult
+    /** 너무 빨리 보냄: N초 기다리기 */
+    data class Wait(val seconds: Int) : TgResult
+    data class Error(val code: Int, val description: String) : TgResult
+}
+
+/** 텔레그램 봇 API (사진을 비공개 채널에 원본 파일로 올리기) */
+object Telegram {
+    const val MAX_UPLOAD = 50L * 1024 * 1024
+    /** 앨범 하나에 최대 10개 */
+    const val GROUP = 10
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    fun api(token: String, method: String) = "https://api.telegram.org/bot$token/$method"
+
+    fun parse(body: String): TgResult {
+        val o = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            ?: return TgResult.Error(0, "텔레그램 응답을 읽을 수 없어요")
+        if ((o["ok"] as? JsonPrimitive)?.booleanOrNull == true) return TgResult.Ok(o["result"] ?: JsonPrimitive(true))
+        val code = (o["error_code"] as? JsonPrimitive)?.intOrNull ?: 0
+        val retry = ((o["parameters"] as? JsonObject)?.get("retry_after") as? JsonPrimitive)?.intOrNull
+        if (code == 429) return TgResult.Wait(retry ?: 30)
+        return TgResult.Error(code, (o["description"] as? JsonPrimitive)?.contentOrNull ?: "텔레그램 오류 ($code)")
+    }
+
+    /** getUpdates 결과에서 채널 찾기 (채널 글, 봇이 관리자로 추가된 기록) */
+    fun channels(updates: kotlinx.serialization.json.JsonElement): List<TgChat> {
+        val arr = updates as? JsonArray ?: return emptyList()
+        val out = linkedMapOf<Long, TgChat>()
+        for (u in arr.filterIsInstance<JsonObject>()) {
+            for (key in listOf("channel_post", "edited_channel_post", "my_chat_member")) {
+                val chat = (u[key] as? JsonObject)?.get("chat") as? JsonObject ?: continue
+                if ((chat["type"] as? JsonPrimitive)?.contentOrNull != "channel") continue
+                val id = (chat["id"] as? JsonPrimitive)?.longOrNull ?: continue
+                out[id] = TgChat(id, (chat["title"] as? JsonPrimitive)?.contentOrNull ?: id.toString())
+            }
+        }
+        return out.values.toList()
+    }
+
+    /** 보낸 메시지들의 번호 (sendMediaGroup 은 배열, sendDocument 는 하나) */
+    fun messageIds(result: kotlinx.serialization.json.JsonElement): List<Long> = when (result) {
+        is JsonArray -> result.filterIsInstance<JsonObject>().mapNotNull { (it["message_id"] as? JsonPrimitive)?.longOrNull }
+        is JsonObject -> listOfNotNull((result["message_id"] as? JsonPrimitive)?.longOrNull)
+        else -> emptyList()
+    }
+
+    /** 비공개 채널 메시지 링크: -100XXXX → https://t.me/c/XXXX/<번호> */
+    fun messageLink(chatId: Long, messageId: Long): String {
+        val s = chatId.toString()
+        val internal = if (s.startsWith("-100")) s.removePrefix("-100") else s.removePrefix("-")
+        return "https://t.me/c/$internal/$messageId"
+    }
+
+    /** 앨범 첫 파일 설명: 제목, 원본 주소, (몇 번째 묶음) — 1024자 제한 */
+    fun caption(title: String, url: String, part: Int, parts: Int): String {
+        val tail = "\n$url" + if (parts > 1) "\n($part/$parts)" else ""
+        val maxTitle = (1024 - tail.length).coerceAtLeast(10)
+        return title.take(maxTitle) + tail
+    }
+
+    /** 한 묶음을 보낸 뒤 쉴 시간(초): 채널에 1분 20개 제한 → 넉넉히 개당 3.5초 */
+    fun pauseAfter(count: Int): Long = maxOf(3_000L, count * 3_500L)
+}

@@ -17,6 +17,8 @@ enum class SaveMode(val label: String) {
     GALLERY("갤러리"),
     ZIP("ZIP"),
     DRIVE("구글 드라이브"),
+    /** 사진 → 텔레그램 비공개 채널, 영상·기타 파일 → MEGA */
+    CLOUD("텔레그램 + 메가"),
     ;
 
     companion object {
@@ -56,6 +58,28 @@ data class Settings(
     }
 }
 
+/**
+ * 텔레그램 봇 + MEGA 연결 정보. 앱 전용 저장소(DataStore)에만 보관하고 로그에 남기지 않는다.
+ * MEGA 는 비밀번호를 저장하지 않고 로그인 세션(sid)과 마스터 키만 보관.
+ */
+data class CloudConfig(
+    val telegramToken: String? = null,
+    val telegramChatId: Long? = null,
+    val telegramChatTitle: String? = null,
+    val megaEmail: String? = null,
+    val megaSid: String? = null,
+    /** base64 */
+    val megaMasterKey: String? = null,
+    val megaUser: String? = null,
+    /** MEGA 의 "아카 다운로더" 폴더 핸들 (없으면 다음 업로드 때 찾거나 만듦) */
+    val megaRoot: String? = null,
+) {
+    val telegramReady get() = !telegramToken.isNullOrBlank() && telegramChatId != null
+    val megaReady get() = !megaSid.isNullOrBlank() && !megaMasterKey.isNullOrBlank()
+
+    override fun toString() = "CloudConfig(telegram=$telegramReady, mega=$megaReady)"
+}
+
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
 /**
@@ -73,6 +97,53 @@ class SettingsRepository(private val context: Context) {
     private val keyDriveForm = stringPreferencesKey("drive_form")
     private val keyDriveMargin = intPreferencesKey("drive_margin_mb")
     private val keyViewCache = intPreferencesKey("view_cache_mb")
+    private val keyTgToken = stringPreferencesKey("telegram_token")
+    private val keyTgChat = longPreferencesKey("telegram_chat_id")
+    private val keyTgChatTitle = stringPreferencesKey("telegram_chat_title")
+    private val keyMegaEmail = stringPreferencesKey("mega_email")
+    private val keyMegaSid = stringPreferencesKey("mega_session")
+    private val keyMegaMaster = stringPreferencesKey("mega_master_key")
+    private val keyMegaUser = stringPreferencesKey("mega_user")
+    private val keyMegaRoot = stringPreferencesKey("mega_root")
+
+    val cloud: Flow<CloudConfig> = context.dataStore.data.map { p ->
+        CloudConfig(
+            telegramToken = p[keyTgToken],
+            telegramChatId = p[keyTgChat],
+            telegramChatTitle = p[keyTgChatTitle],
+            megaEmail = p[keyMegaEmail],
+            megaSid = p[keyMegaSid],
+            megaMasterKey = p[keyMegaMaster],
+            megaUser = p[keyMegaUser],
+            megaRoot = p[keyMegaRoot],
+        )
+    }
+
+    suspend fun cloudConfig(): CloudConfig = cloud.first()
+
+    suspend fun setTelegram(token: String, chatId: Long, title: String) {
+        context.dataStore.edit { it[keyTgToken] = token; it[keyTgChat] = chatId; it[keyTgChatTitle] = title }
+    }
+
+    suspend fun clearTelegram() {
+        context.dataStore.edit { it.remove(keyTgToken); it.remove(keyTgChat); it.remove(keyTgChatTitle) }
+    }
+
+    suspend fun setMega(email: String, sid: String, masterKey: String, user: String) {
+        context.dataStore.edit {
+            it[keyMegaEmail] = email; it[keyMegaSid] = sid; it[keyMegaMaster] = masterKey; it[keyMegaUser] = user
+            it.remove(keyMegaRoot)
+        }
+    }
+
+    suspend fun setMegaRoot(handle: String?) {
+        context.dataStore.edit { if (handle == null) it.remove(keyMegaRoot) else it[keyMegaRoot] = handle }
+    }
+
+    /** 로그아웃 (이메일은 다음 로그인 칸에 채워 두려고 남김) */
+    suspend fun clearMega() {
+        context.dataStore.edit { it.remove(keyMegaSid); it.remove(keyMegaMaster); it.remove(keyMegaUser); it.remove(keyMegaRoot) }
+    }
 
     val settings: Flow<Settings> = context.dataStore.data.map { p ->
         Settings(

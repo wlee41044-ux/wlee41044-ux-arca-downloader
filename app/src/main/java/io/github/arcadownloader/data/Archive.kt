@@ -33,6 +33,8 @@ object ArchiveStorage {
     const val ZIP = "ZIP"
     const val DRIVE_FILES = "DRIVE_FILES"
     const val DRIVE_ZIP = "DRIVE_ZIP"
+    /** 사진은 텔레그램, 영상·기타는 MEGA */
+    const val CLOUD = "CLOUD"
 
     fun isDrive(storage: String) = storage == DRIVE_FILES || storage == DRIVE_ZIP
 }
@@ -197,6 +199,12 @@ interface ArchiveDao {
 
     @Query("UPDATE archive_posts SET title = :title WHERE id = :id")
     suspend fun setTitle(id: Long, title: String)
+
+    @Query("UPDATE archive_posts SET location = :location WHERE id = :id")
+    suspend fun setLocation(id: Long, location: String?)
+
+    @Query("UPDATE archive_posts SET driveFolderId = :folderId WHERE id = :id")
+    suspend fun setFolder(id: Long, folderId: String?)
 
     @Query("UPDATE archive_posts SET categoryId = :categoryId WHERE id = :id")
     suspend fun setCategory(id: Long, categoryId: Long?)

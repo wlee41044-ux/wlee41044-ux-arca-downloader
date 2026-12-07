@@ -79,7 +79,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         list.filter { r ->
             val p = r.post
             (f.query.isBlank() || p.title.contains(f.query.trim(), ignoreCase = true)) &&
-                (f.kind == null || (f.kind == KIND_DRIVE) == ArchiveStorage.isDrive(p.storage)) &&
+                (f.kind == null || f.kind == kindOf(p.storage)) &&
                 (f.channel == null || p.channel == f.channel) &&
                 (f.accountEmail == null || p.accountEmail == f.accountEmail) &&
                 (f.categoryId == null || (if (f.categoryId == UNCATEGORIZED) p.categoryId == null else p.categoryId == f.categoryId))
@@ -288,6 +288,13 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         const val UNCATEGORIZED = 0L
         const val KIND_DRIVE = "DRIVE"
         const val KIND_DEVICE = "DEVICE"
+        const val KIND_CLOUD = "CLOUD"
+
+        fun kindOf(storage: String) = when {
+            ArchiveStorage.isDrive(storage) -> KIND_DRIVE
+            storage == ArchiveStorage.CLOUD -> KIND_CLOUD
+            else -> KIND_DEVICE
+        }
     }
 }
 
