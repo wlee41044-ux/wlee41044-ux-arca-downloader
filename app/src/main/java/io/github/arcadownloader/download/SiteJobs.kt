@@ -26,6 +26,8 @@ object SiteJobs {
         val cookie: String?,
         val fileName: String,
         val title: String,
+        /** 브라우저 안에서 만든 파일(blob:/data:)을 화면에서 이미 꺼내 둔 경로 — 있으면 받지 않고 이걸 씀 */
+        val local: String? = null,
     )
 
     private fun dir(context: Context) = File(context.filesDir, "site-jobs")
@@ -40,7 +42,7 @@ object SiteJobs {
             file(app, postUrl).writeText(
                 JSONObject()
                     .put("url", job.url).put("ua", job.userAgent).put("ref", job.referer).put("cookie", job.cookie)
-                    .put("name", job.fileName).put("title", job.title)
+                    .put("name", job.fileName).put("title", job.title).put("local", job.local)
                     .toString(),
             )
         }
@@ -54,8 +56,20 @@ object SiteJobs {
         Job(
             o.getString("url"), o.optString("ua").ifEmpty { null }, o.optString("ref").ifEmpty { null },
             o.optString("cookie").ifEmpty { null }, o.getString("name"), o.optString("title"),
+            o.optString("local").ifEmpty { null },
         )
     }.getOrNull()
+
+    /** 이미 꺼내 둔 파일이면 받기 폴더로 옮김 (true). 받아야 하면 false */
+    suspend fun takeLocal(context: Context, postUrl: String, dir: File): Boolean = withContext(Dispatchers.IO) {
+        val job = load(context, postUrl) ?: return@withContext false
+        val src = job.local?.let(::File) ?: return@withContext false
+        if (!src.isFile) throw IOException("꺼내 둔 파일이 없어요. 사이트에서 다시 [다운로드] 를 눌러 주세요")
+        dir.mkdirs()
+        val out = File(dir, FileNames.uploadName(1, 1, job.fileName, null))
+        if (!src.renameTo(out)) { src.copyTo(out, overwrite = true); src.delete() }
+        true
+    }
 
     /** 받을 것 (PostDownloader 가 다른 사이트처럼 받음) */
     fun postInfo(context: Context, postUrl: String): PostInfo {

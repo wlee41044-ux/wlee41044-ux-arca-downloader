@@ -92,9 +92,47 @@ fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
     }
 
     /** 잡은 파일 → 대기열 (받기는 다운로드 탭의 다른 링크처럼 백그라운드에서, 화면을 나가도 계속) */
+    /** 브라우저 안에서 만든 파일을 꺼내 둔 것 → 대기열 */
+    fun queueLocal(file: java.io.File, name: String) {
+        val title = pageTitle.ifBlank { name.substringBeforeLast('.') }
+        scope.launch {
+            io.github.arcadownloader.download.SiteJobs.enqueue(
+                app, io.github.arcadownloader.download.SiteJobs.Job(file.path, null, pageUrl, null, name, title, local = file.path),
+            )
+            queued++
+            status = "대기열에 넣었어요: $name (${io.github.arcadownloader.core.Sizes.human(file.length())})"
+        }
+    }
+    val bridge = remember {
+        BlobBridge(java.io.File(app.filesDir, "site-blobs"),
+            onProgress = { bytes -> scope.launch { status = "브라우저가 만든 파일 꺼내는 중… ${io.github.arcadownloader.core.Sizes.human(bytes)}" } },
+            onDone = { f, name -> scope.launch { queueLocal(f, name) } },
+            onFail = { msg -> scope.launch { status = "파일을 꺼내지 못했어요: $msg" } },
+        )
+    }
+
     fun startDownload(url: String, userAgent: String?, disposition: String?, mime: String?) {
+        if (url.startsWith("data:", ignoreCase = true)) {
+            // data: 주소는 내용이 주소 안에 있음 → 바로 풀어서
+            if (url in queuedUrls) return
+            queuedUrls += url
+            scope.launch {
+                val r = runCatching { bridge.saveDataUrl(url, mime) }
+                r.getOrNull()?.let { (f, name) -> queueLocal(f, name) } ?: run { status = "파일을 꺼내지 못했어요: ${r.exceptionOrNull()?.message}" }
+            }
+            return
+        }
+        if (url.startsWith("blob:", ignoreCase = true)) {
+            // blob: 은 그 페이지 안에서만 읽힘 → 페이지 JS 로 읽어 조금씩 앱으로 넘김
+            if (url in queuedUrls) return
+            queuedUrls += url
+            val w = web ?: return
+            status = "브라우저가 만든 파일 꺼내는 중…"
+            w.evaluateJavascript(bridge.fetchJs(url, mime), null)
+            return
+        }
         if (!url.startsWith("http", ignoreCase = true)) {
-            status = "이 사이트 파일은 앱에서 바로 받을 수 없어요 (브라우저 안에서 만든 파일)"
+            status = "이 주소는 받을 수 없어요"
             return
         }
         val key = url.substringBefore('#')
@@ -195,8 +233,10 @@ fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
                             override fun onPageFinished(view: WebView, url: String?) {
                                 url?.let { pageUrl = it }
                                 pageTitle = view.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: pageTitle
+                                view.evaluateJavascript(HOOK_JS, null)
                             }
                         }
+                        addJavascriptInterface(bridge, BlobBridge.NAME)
                         setDownloadListener { url, userAgent, disposition, mime, _ ->
                             startDownload(url, userAgent, disposition, mime)
                         }
@@ -216,6 +256,7 @@ private data class Found(val index: Int, val text: String, val enabled: Boolean)
 
 /** 페이지에서 다운로드 글씨가 있는 링크·버튼을 찾아 data-arca-dl 번호를 붙이고 목록을 돌려줌 */
 private suspend fun scan(w: WebView): List<Found> = suspendCancellableCoroutine { cont ->
+    w.evaluateJavascript(HOOK_JS, null)
     w.evaluateJavascript(SCAN_JS) { result ->
         val list = runCatching {
             val json = JSONTokener(result).nextValue() as? String ?: return@runCatching emptyList()
@@ -262,3 +303,116 @@ private val SCAN_JS = """
   return JSON.stringify(out);
 })()
 """.trimIndent()
+
+/**
+ * 페이지가 만든 파일(blob)을 잡아 두는 고리: createObjectURL 로 만든 Blob 을 기억하고, revoke 는 2분 늦춤
+ * (누르자마자 지워 버리는 사이트), <a download="이름"> 의 이름도 기억.
+ */
+private val HOOK_JS = """
+(function(){
+  if(window.__arcaHook)return;window.__arcaHook=1;window.__arcaBlobs={};
+  try{
+    var c=URL.createObjectURL.bind(URL);
+    URL.createObjectURL=function(o){var u=c(o);try{if(o instanceof Blob)window.__arcaBlobs[u]=o;}catch(e){}return u;};
+    var r=URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL=function(u){setTimeout(function(){r(u);delete window.__arcaBlobs[u];},120000);};
+    var ac=HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click=function(){try{if(this.download)window.__arcaName=this.download;}catch(e){}return ac.apply(this,arguments);};
+    document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[download]');if(a)window.__arcaName=a.getAttribute('download')||'';},true);
+  }catch(e){}
+})()
+""".trimIndent()
+
+/**
+ * 페이지 JS 가 blob 을 512KB 씩 base64 로 넘기면 앱 파일에 이어 씀. 우리가 연 번호(토큰)로 온 것만 받음.
+ * (JavascriptInterface 는 웹뷰 쪽 스레드에서 불림)
+ */
+private class BlobBridge(
+    private val dir: java.io.File,
+    private val onProgress: (Long) -> Unit,
+    private val onDone: (java.io.File, String) -> Unit,
+    private val onFail: (String) -> Unit,
+) {
+    private class Open(val file: java.io.File, val out: java.io.OutputStream, var name: String, val mimeHint: String?, var bytes: Long = 0)
+    private val open = java.util.concurrent.ConcurrentHashMap<String, Open>()
+
+    fun fetchJs(url: String, mime: String?): String {
+        val id = java.util.UUID.randomUUID().toString().replace("-", "")
+        dir.mkdirs()
+        val f = java.io.File(dir, id)
+        open[id] = Open(f, f.outputStream().buffered(), "", mime)
+        val u = org.json.JSONObject.quote(url)
+        val q = org.json.JSONObject.quote(id)
+        return """
+(async function(){var B=window.$NAME;try{
+  var b=(window.__arcaBlobs||{})[$u];if(!b){var r=await fetch($u);b=await r.blob();}
+  B.begin($q,(window.__arcaName||'')+'',b.type||'');
+  var CH=524288;
+  for(var o=0;o<b.size;o+=CH){var buf=new Uint8Array(await b.slice(o,o+CH).arrayBuffer());var s='';
+    for(var i=0;i<buf.length;i+=8192){s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));}
+    if(!B.chunk($q,btoa(s)))return;}
+  B.end($q);
+}catch(e){B.fail($q,''+e);}})()
+""".trimIndent()
+    }
+
+    @android.webkit.JavascriptInterface
+    fun begin(id: String, name: String, type: String) {
+        val o = open[id] ?: return
+        val mime = type.ifBlank { o.mimeHint }
+        val base = name.trim().ifBlank { "download" }.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(100)
+        val ext = mime?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        o.name = if (base.contains('.') || ext == null) base else "$base.$ext"
+    }
+
+    @android.webkit.JavascriptInterface
+    fun chunk(id: String, b64: String): Boolean {
+        val o = open[id] ?: return false
+        return try {
+            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            o.out.write(bytes)
+            o.bytes += bytes.size
+            onProgress(o.bytes)
+            true
+        } catch (e: Exception) {
+            fail(id, e.message ?: "쓰기 실패")
+            false
+        }
+    }
+
+    @android.webkit.JavascriptInterface
+    fun end(id: String) {
+        val o = open.remove(id) ?: return
+        runCatching { o.out.close() }
+        if (o.bytes == 0L) { o.file.delete(); onFail("빈 파일"); return }
+        onDone(o.file, o.name.ifBlank { "download" })
+    }
+
+    @android.webkit.JavascriptInterface
+    fun fail(id: String, message: String) {
+        val o = open.remove(id) ?: return
+        runCatching { o.out.close() }
+        o.file.delete()
+        onFail(message)
+    }
+
+    /** data:[mime][;base64],내용 → 파일 */
+    suspend fun saveDataUrl(url: String, mimeHint: String?): Pair<java.io.File, String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val comma = url.indexOf(',')
+        if (comma < 0) throw java.io.IOException("잘못된 주소")
+        val meta = url.substring(5, comma)
+        val payload = url.substring(comma + 1)
+        val bytes = if (meta.endsWith(";base64", ignoreCase = true)) android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+        else java.net.URLDecoder.decode(payload, "UTF-8").toByteArray()
+        val mime = meta.substringBefore(';').ifBlank { mimeHint }
+        val ext = mime?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        dir.mkdirs()
+        val f = java.io.File(dir, java.util.UUID.randomUUID().toString().replace("-", ""))
+        f.writeBytes(bytes)
+        f to (if (ext != null) "download.$ext" else "download")
+    }
+
+    companion object {
+        const val NAME = "ArcaBlob"
+    }
+}

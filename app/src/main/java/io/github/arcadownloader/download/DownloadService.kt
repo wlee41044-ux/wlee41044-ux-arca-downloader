@@ -116,6 +116,20 @@ class DownloadService : Service() {
         var total = 0
         val job = scope.launch {
             try {
+                // 사이트에서 브라우저가 만든 파일(이미 꺼내 둠): 받을 것 없이 바로 마무리
+                val siteDir = PendingFiles.dir(this@DownloadService, post.id)
+                if (io.github.arcadownloader.core.UrlExtractor.isSite(post.url) && SiteJobs.takeLocal(this@DownloadService, post.url, siteDir)) {
+                    val n = SiteJobs.afterDownload(this@DownloadService, post.url, siteDir)
+                    title = post.title
+                    dao.markReview(post.id, n, n, null)
+                    if (settings.autoSave) {
+                        dao.setStatus(post.id, PostStatus.SAVING, null)
+                        SaveWorker.enqueue(this@DownloadService, post.id, settings.defaultSaveMode, null)
+                    } else {
+                        Notifications.reviewReady(this@DownloadService, post.id, post.title ?: "사이트 파일", n, n)
+                    }
+                    return@launch
+                }
                 val downloader = PostDownloader(
                     app.http,
                     app.settings.deviceToken(),
