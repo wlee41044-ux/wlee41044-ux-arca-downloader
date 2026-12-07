@@ -1,8 +1,6 @@
 package io.github.arcadownloader.stickers
 
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -68,6 +66,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,9 +80,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
-private val PAPER = Color(0xFFF7F2E6)
-private val SLOT = Color(0xFFCFC6B0)
-private val COVER = Color(0xFF7A2E3A)
+// 흰 사진첩: 아이보리빛 흰 종이, 아주 옅은 칸, 리넨 하드커버
+private val PAPER = Color(0xFFFDFCF9)
+private val SLOT = Color(0xFFF2F0EB)
+private val COVER = Color(0xFFE4DFD6)
+private val INK = Color(0xFF3A3632)
+private val FAINT = Color(0xFF9A948B)
 
 /** 한 권뿐인 짤 스티커북: 붙인 순서대로 3×4 격자에 한 장씩, 다 차면 다음 장 */
 @Composable
@@ -101,13 +104,6 @@ fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit)
     BackHandler(enabled = selected != null) { selected = null }
     LaunchedEffect(items) { selected = selected?.filter { n -> items.any { it.name == n } }?.toSet() }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        if (uris.isNotEmpty()) scope.launch {
-            val files = StickerStore.addUris(context, uris)
-            fresh.value = files.map { it.name }.toSet()
-        }
-    }
-
     // 새로 붙인 스티커가 있는 장을 펼치고, 붙는 모션이 끝나면 '새것' 표시 지움
     LaunchedEffect(freshNames, items.size) {
         if (freshNames.isEmpty()) return@LaunchedEffect
@@ -124,37 +120,37 @@ fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit)
     }
 
     Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF3E2C20), Color(0xFF1F150E)))),
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFFEFECE7), Color(0xFFDCD7CF)))),
     ) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             val sel = selected
             if (sel != null) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { selected = null }) { Icon(Icons.Default.Close, "고르기 끝", tint = Color.White) }
-                Text("${sel.size}장 고름", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                IconButton(onClick = { selected = null }) { Icon(Icons.Default.Close, "고르기 끝", tint = INK) }
+                Text("${sel.size}장 고름", color = INK, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Spacer(Modifier.weight(1f))
                 val pageNames = items.drop(pager.currentPage * StickerBook.PER_PAGE).take(StickerBook.PER_PAGE).map { it.name }
                 TextButton(onClick = {
                     selected = if (pageNames.all { it in sel }) sel - pageNames.toSet() else sel + pageNames
-                }) { Text(if (pageNames.isNotEmpty() && pageNames.all { it in sel }) "이 장 풀기" else "이 장 모두", color = Color.White) }
+                }) { Text(if (pageNames.isNotEmpty() && pageNames.all { it in sel }) "이 장 풀기" else "이 장 모두", color = INK) }
                 IconButton(onClick = { if (sel.isNotEmpty()) peelMany = true }, enabled = sel.isNotEmpty()) {
-                    Icon(Icons.Default.Delete, "고른 것 떼기", tint = if (sel.isNotEmpty()) Color(0xFFFF8A80) else Color.Gray)
+                    Icon(Icons.Default.Delete, "고른 것 떼기", tint = if (sel.isNotEmpty()) Color(0xFFC62828) else FAINT)
                 }
             } else Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "닫기", tint = Color.White) }
-                Text("짤 스티커북", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                Spacer(Modifier.width(8.dp))
-                Text("${items.size}장", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp)
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "닫기", tint = INK) }
+                Text("짤 스티커북", color = INK, fontFamily = FontFamily.Serif, fontSize = 19.sp)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { picker.launch("image/*") }) { Icon(Icons.Default.Add, "짤 붙이기", tint = Color.White) }
+                Text("${items.size}장", color = FAINT, fontSize = 13.sp, modifier = Modifier.padding(end = 14.dp))
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                val ratio = 0.72f
+                val ratio = 0.74f
                 val w = if (maxWidth / maxHeight > ratio) maxHeight * ratio else maxWidth
-                // 표지(가죽) 위에 종이 한 장
+                // 리넨 하드커버 → 겹친 종이 단면(오른쪽·아래) → 맨 위 흰 종이
                 Box(
-                    Modifier.width(w).aspectRatio(ratio).shadow(12.dp, RoundedCornerShape(10.dp))
-                        .background(COVER, RoundedCornerShape(10.dp)).padding(start = 18.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                    Modifier.width(w).aspectRatio(ratio).shadow(14.dp, RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp, topStart = 2.dp, bottomStart = 2.dp))
+                        .background(COVER, RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp, topStart = 2.dp, bottomStart = 2.dp))
+                        .padding(start = 0.dp, top = 5.dp, end = 5.dp, bottom = 5.dp),
                 ) {
+                    PageEdges(Modifier.fillMaxSize())
                     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
                         StickerPage(
                             page, items, freshNames, selected,
@@ -166,16 +162,20 @@ fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit)
                             onLong = { f -> selected = (selected ?: emptySet()) + f.name },
                         )
                     }
-                    Rings(Modifier.align(Alignment.CenterStart).padding(start = 0.dp))
+                    // 묶인 쪽(왼쪽) 그늘: 종이가 제본으로 휘어 들어가는 느낌
+                    Box(
+                        Modifier.align(Alignment.CenterStart).width(22.dp).fillMaxSize()
+                            .background(Brush.horizontalGradient(listOf(Color(0x33000000), Color(0x0F000000), Color.Transparent))),
+                    )
                 }
             }
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } }, enabled = pager.currentPage > 0) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "앞 장", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "앞 장", tint = INK)
                 }
-                Text("${pager.currentPage + 1} / $pageCount 장", color = Color.White)
+                Text("${pager.currentPage + 1} / $pageCount", color = FAINT, fontFamily = FontFamily.Serif, fontSize = 13.sp)
                 IconButton(onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } }, enabled = pager.currentPage < pageCount - 1) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "다음 장", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "다음 장", tint = INK)
                 }
             }
         }
@@ -224,108 +224,98 @@ fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit)
 @Composable
 private fun StickerPage(page: Int, items: List<File>, fresh: Set<String>, selected: Set<String>?, onOpen: (File) -> Unit, onLong: (File) -> Unit) {
     val start = page * StickerBook.PER_PAGE
-    Box(Modifier.fillMaxSize().background(PAPER, RoundedCornerShape(4.dp)).padding(start = 14.dp, top = 12.dp, end = 10.dp, bottom = 10.dp)) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(
+        Modifier.fillMaxSize().padding(end = 3.dp, bottom = 3.dp)
+            .shadow(1.dp, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+            .background(PAPER, RoundedCornerShape(topEnd = 3.dp, bottomEnd = 3.dp))
+            .padding(start = 26.dp, top = 22.dp, end = 16.dp, bottom = 30.dp),
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (r in 0 until StickerBook.ROWS) {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (c in 0 until StickerBook.COLS) {
                         val i = start + r * StickerBook.COLS + c
                         Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Slot(next = i == items.size)
-                            items.getOrNull(i)?.let { f -> Sticker(
-                                f, f.name in fresh, order = fresh.count { it < f.name },
-                                checked = selected?.let { f.name in it }, onClick = { onOpen(f) }, onLong = { onLong(f) },
-                            ) }
+                            Box(Modifier.fillMaxSize().background(SLOT, RoundedCornerShape(3.dp)))
+                            items.getOrNull(i)?.let { f ->
+                                Sticker(
+                                    f, f.name in fresh, order = fresh.count { it < f.name },
+                                    checked = selected?.let { f.name in it }, onClick = { onOpen(f) }, onLong = { onLong(f) },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+        if (page == 0 && items.isEmpty()) {
+            Text(
+                "갤러리나 다른 앱에서 짤을 공유하고\n[짤 스티커북]을 고르면 여기에 붙어요",
+                color = FAINT, fontSize = 13.sp, textAlign = TextAlign.Center, lineHeight = 20.sp,
+                modifier = Modifier.align(Alignment.Center).background(PAPER.copy(alpha = 0.9f)).padding(12.dp),
+            )
+        }
         Text(
-            "${page + 1}", color = SLOT, fontSize = 11.sp, textAlign = TextAlign.End,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 2.dp),
+            "${page + 1}", color = FAINT, fontSize = 11.sp, fontFamily = FontFamily.Serif,
+            modifier = Modifier.align(Alignment.BottomCenter).offset(y = 20.dp),
         )
     }
 }
 
-/** 빈 자리: 점선 테두리 (다음에 붙을 자리는 + 표시) */
+/** 오른쪽·아래로 살짝 보이는 겹친 종이 단면 */
 @Composable
-private fun Slot(next: Boolean) {
-    Canvas(Modifier.fillMaxSize().padding(4.dp)) {
-        drawRoundRect(
-            color = if (next) Color(0xFFB59A6A) else SLOT,
-            cornerRadius = CornerRadius(10.dp.toPx()),
-            style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))),
-        )
-        if (next) {
-            val l = size.minDimension * 0.12f
-            val c = center
-            drawLine(Color(0xFFB59A6A), Offset(c.x - l, c.y), Offset(c.x + l, c.y), 2.dp.toPx())
-            drawLine(Color(0xFFB59A6A), Offset(c.x, c.y - l), Offset(c.x, c.y + l), 2.dp.toPx())
+private fun PageEdges(modifier: Modifier) {
+    Canvas(modifier) {
+        val step = 1.dp.toPx()
+        for (k in 3 downTo 1) {
+            drawRoundRect(
+                color = if (k % 2 == 0) Color(0xFFF4F2ED) else Color(0xFFE9E6E0),
+                topLeft = Offset(0f, k * step * 0.4f),
+                size = Size(size.width - (3 - k) * step, size.height - (3 - k) * step),
+                cornerRadius = CornerRadius(3.dp.toPx()),
+            )
         }
     }
 }
 
-/** 스티커 한 장: 흰 테두리 + 그림자 + 살짝 기울기. 새로 붙인 것은 위에서 내려와 '착' 붙음 */
+/** 사진 한 장: 칸에 반듯하게, 얇은 흰 테두리 + 옅은 그림자. 새로 붙인 것은 살짝 떠 있다가 내려앉음 */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun Sticker(file: File, isFresh: Boolean, order: Int, checked: Boolean?, onClick: () -> Unit, onLong: () -> Unit) {
-    val tilt = StickerBook.tilt(file.name)
-    val scale = remember(file.name) { Animatable(if (isFresh) 1.8f else 1f) }
+    val scale = remember(file.name) { Animatable(if (isFresh) 1.25f else 1f) }
     val alpha = remember(file.name) { Animatable(if (isFresh) 0f else 1f) }
-    val lift = remember(file.name) { Animatable(if (isFresh) 14f else 0f) }
     LaunchedEffect(file.name, isFresh) {
         if (!isFresh) return@LaunchedEffect
-        delay(350L + order * 180L)
-        launch { alpha.animateTo(1f, tween(160)) }
-        launch { lift.animateTo(0f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow)) }
-        scale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow))
+        delay(300L + order * 160L)
+        launch { alpha.animateTo(1f, tween(200)) }
+        scale.animateTo(1f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow))
     }
     Box(
-        Modifier.fillMaxSize().padding(6.dp)
+        Modifier.fillMaxSize()
             .graphicsLayer {
-                rotationZ = tilt + lift.value
                 scaleX = scale.value; scaleY = scale.value
                 this.alpha = alpha.value
             }
-            .shadow((2f + (scale.value - 1f) * 14f).dp, RoundedCornerShape(10.dp))
-            .background(Color.White, RoundedCornerShape(10.dp))
+            .shadow((1.5f + (scale.value - 1f) * 30f).dp, RoundedCornerShape(2.dp))
+            .background(Color.White, RoundedCornerShape(2.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLong)
-            .then(if (checked == true) Modifier.border(3.dp, Color(0xFF2D5BD7), RoundedCornerShape(10.dp)) else Modifier)
-            .padding(4.dp),
+            .then(if (checked == true) Modifier.border(2.5.dp, Color(0xFF2D5BD7), RoundedCornerShape(2.dp)) else Modifier)
+            .padding(3.dp),
     ) {
         AsyncImage(
             model = file, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(7.dp))
-                .graphicsLayer { this.alpha = if (checked == false) 0.55f else 1f },
+            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(1.dp))
+                .graphicsLayer { this.alpha = if (checked == false) 0.5f else 1f },
         )
         if (checked != null) {
             Box(
-                Modifier.align(Alignment.TopEnd).padding(2.dp).size(22.dp)
-                    .background(if (checked) Color.White else Color.White.copy(alpha = 0.7f), RoundedCornerShape(11.dp)),
+                Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp)
+                    .background(if (checked) Color.White else Color.White.copy(alpha = 0.75f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (checked) Icon(Icons.Default.CheckCircle, "고름", tint = Color(0xFF2D5BD7), modifier = Modifier.size(22.dp))
-                else Box(Modifier.size(16.dp).border(1.5.dp, Color.Gray, RoundedCornerShape(8.dp)))
+                if (checked) Icon(Icons.Default.CheckCircle, "고름", tint = Color(0xFF2D5BD7), modifier = Modifier.size(20.dp))
+                else Box(Modifier.size(14.dp).border(1.5.dp, Color.Gray, RoundedCornerShape(7.dp)))
             }
-        }
-    }
-}
-
-/** 왼쪽 철 고리 */
-@Composable
-private fun Rings(modifier: Modifier) {
-    Canvas(modifier.width(20.dp).fillMaxSize()) {
-        val n = 7
-        val gap = size.height / (n + 1)
-        for (k in 1..n) {
-            val y = gap * k
-            drawRoundRect(
-                Brush.horizontalGradient(listOf(Color(0xFF8E8E8E), Color(0xFFEDEDED), Color(0xFF7A7A7A))),
-                topLeft = Offset(size.width * 0.1f, y - 5.dp.toPx()),
-                size = Size(size.width * 0.9f, 10.dp.toPx()),
-                cornerRadius = CornerRadius(5.dp.toPx()),
-            )
         }
     }
 }

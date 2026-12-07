@@ -102,7 +102,7 @@ private val INK = Color(0xFF5A5248)
 private val DESK = Color(0xFF26231F)
 
 /** 쪽 한 장의 가로 : 세로 */
-private const val PAGE_ASPECT = 0.70f
+internal const val PAGE_ASPECT = 0.70f
 
 /**
  * 책 읽기 화면 (서재 모드에서 [읽기]): 진짜 책처럼 펼친 두 쪽이 한 번에 보임. 사진 한 장 = 한 쪽.
@@ -423,7 +423,7 @@ fun BookReader(
                             onClick = { menu = false; addingMark = true },
                         )
                         DropdownMenuItem(
-                            text = { Text("쪽 빼기 (불순물)") }, enabled = visiblePages.isNotEmpty() && count > 1,
+                            text = { Text("쪽 고르기·빼기") }, enabled = count > 1,
                             onClick = { menu = false; removing = true },
                         )
                         DropdownMenuItem(text = { Text("돋보기 크기") }, onClick = { menu = false; sizing = true })
@@ -500,50 +500,11 @@ fun BookReader(
         )
     }
     if (removing) {
-        var picked by remember { mutableStateOf(setOf<Int>()) }
-        AlertDialog(
-            onDismissRequest = { removing = false },
-            title = { Text("쪽 빼기") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("광고나 엉뚱한 사진처럼 책에 끼면 안 되는 쪽을 골라 빼요. 보관함 기록에서만 빠지고, 드라이브·텔레그램·메가에 올라간 파일은 그대로예요.", fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        for (i in visiblePages) {
-                            val img = images[i]
-                            val on = i in picked
-                            Column(
-                                Modifier.weight(1f)
-                                    .background(if (on) Color(0x33C62828) else Color.Transparent, RoundedCornerShape(6.dp))
-                                    .combinedClickable(onClick = { picked = if (on) picked - i else picked + i })
-                                    .padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(Modifier.fillMaxWidth().aspectRatio(PAGE_ASPECT).background(PAPER)) {
-                                    img.thumbFile()?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
-                                    if (on) Text(
-                                        "빼기", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.align(Alignment.Center).background(Color(0xCCC62828), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    androidx.compose.material3.Checkbox(checked = on, onCheckedChange = { picked = if (on) picked - i else picked + i })
-                                    Text("${i + 1}쪽", fontSize = 13.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = picked.isNotEmpty() && picked.size < count,
-                    onClick = {
-                        archiveVm.removePages(archiveId, picked.map { images[it] })
-                        removing = false
-                    },
-                ) { Text(if (picked.isEmpty()) "빼기" else "${picked.size}쪽 빼기", color = Color(0xFFC62828)) }
-            },
-            dismissButton = { TextButton(onClick = { removing = false }) { Text("취소") } },
+        PagePicker(
+            items = images, unit = "쪽", startAt = visiblePages.firstOrNull() ?: 0,
+            onOpen = { i -> removing = false; if (!busy) spread = BookPages.spreadOf(i).coerceIn(0, lastSpread) },
+            onRemove = { archiveVm.removePages(archiveId, it) },
+            onClose = { removing = false },
         )
     }
     if (sizing) {

@@ -10,6 +10,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -98,6 +99,9 @@ fun DiscPlayer(
     /** 재생 중인 영상 (ArchiveImage.idx), 없으면 케이스 화면 */
     var playing by rememberSaveable { mutableStateOf<Int?>(null) }
     var opened by rememberSaveable { mutableStateOf(false) }
+    /** 디스크 고르기·빼기 (꾹 누른 디스크가 골라진 채로 열림) */
+    var picking by remember { mutableStateOf<ArchiveImage?>(null) }
+    var pickingAll by remember { mutableStateOf(false) }
     var thumbing by rememberSaveable { mutableStateOf(false) }
     val open = remember { Animatable(if (opened) 1f else 0f) }
     LaunchedEffect(Unit) {
@@ -130,7 +134,7 @@ fun DiscPlayer(
                     .background(Brush.horizontalGradient(listOf(Color(0xFF1A1B1E), Color(0xFF2A2C30)))),
             ) {
                 HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { s ->
-                    DiscTray(sheets[s], s * Disc.PER_PAGE, archiveId, onPick = { playing = it.idx })
+                    DiscTray(sheets[s], s * Disc.PER_PAGE, archiveId, onPick = { playing = it.idx }, onLong = { picking = it })
                 }
             }
             // 왼쪽: 표지 안쪽 (뚜껑이 반 넘게 열리면 보임)
@@ -166,6 +170,7 @@ fun DiscPlayer(
         Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Default.Close, "닫기", tint = Color.White) }
             Text(p?.title.orEmpty(), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            if (tracks.size > 1) TextButton(onClick = { pickingAll = true }) { Text("디스크 고르기·빼기", color = Color.White, fontSize = 13.sp) }
         }
         // 아래: 장 넘기기
         if (sheets.size > 1) {
@@ -229,6 +234,16 @@ fun DiscPlayer(
             }
         }
     }
+    if (pickingAll || picking != null) {
+        val first = picking
+        PagePicker(
+            items = tracks, unit = "개", startAt = first?.let { tracks.indexOf(it) } ?: 0,
+            initial = setOfNotNull(first?.id), aspect = 1f,
+            onOpen = { i -> picking = null; pickingAll = false; tracks.getOrNull(i)?.let { playing = it.idx } },
+            onRemove = { archiveVm.removePages(archiveId, it) },
+            onClose = { picking = null; pickingAll = false },
+        )
+    }
 }
 
 /** 표지 안쪽: 첫 영상 썸네일 크게 + 제목 + 영상 수 */
@@ -249,7 +264,8 @@ private fun CoverInside(title: String, thumb: String?, count: Int) {
 
 /** 디스크 판 한 면: 2열 × 3줄 */
 @Composable
-private fun DiscTray(list: List<ArchiveImage>, start: Int, seed: Long, onPick: (ArchiveImage) -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun DiscTray(list: List<ArchiveImage>, start: Int, seed: Long, onPick: (ArchiveImage) -> Unit, onLong: (ArchiveImage) -> Unit = {}) {
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.SpaceEvenly) {
         for (r in 0 until 3) {
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -260,7 +276,7 @@ private fun DiscTray(list: List<ArchiveImage>, start: Int, seed: Long, onPick: (
                         Modifier.weight(1f).fillMaxHeight().padding(4.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(Color.Black.copy(alpha = 0.3f))
-                            .then(if (t != null) Modifier.clickable { onPick(t) } else Modifier),
+                            .then(if (t != null) Modifier.combinedClickable(onClick = { onPick(t) }, onLongClick = { onLong(t) }) else Modifier),
                         contentAlignment = Alignment.Center,
                     ) {
                         // 디스크를 끼우는 가운데 돌기 자리
