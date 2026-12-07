@@ -12,7 +12,6 @@ import okhttp3.OkHttpClient
  * 테라박스 요청은 그 쿠키를 함께 보낸다.
  */
 object TeraBoxSession {
-    /** 첫 화면에서 로그인 버튼을 눌러 로그인 */
     /** 로그인 화면 주소. 없으면(404 등) HOME_URL 로 */
     const val LOGIN_URL = "${TeraBox.BASE}/login"
     const val HOME_URL = "${TeraBox.BASE}/"
@@ -25,6 +24,19 @@ object TeraBoxSession {
 
     /** 로그인 쿠키(ndus)가 있나 */
     fun isLoggedIn(): Boolean = manager()?.getCookie(TeraBox.BASE)?.contains("ndus=") == true
+
+    /**
+     * 로그인 쿠키(ndus)를 직접 넣기 — 구글 계정 로그인은 앱 안 웹뷰에서 막혀 있어서,
+     * PC 브라우저에서 로그인한 뒤 ndus 값을 복사해 넣는 방법. "ndus=..." 로 붙여넣어도 됨. 성공하면 true
+     */
+    fun setNdus(raw: String): Boolean {
+        val v = raw.trim().removePrefix("ndus=").substringBefore(';').trim().trim('"')
+        if (v.length < 10 || v.any { it.isWhitespace() }) return false
+        val cm = manager() ?: return false
+        cm.setCookie(TeraBox.BASE, "ndus=$v; Domain=.terabox.com; Path=/; Max-Age=31536000; Secure")
+        cm.flush()
+        return isLoggedIn()
+    }
 
     fun logout() {
         val cm = manager() ?: return
