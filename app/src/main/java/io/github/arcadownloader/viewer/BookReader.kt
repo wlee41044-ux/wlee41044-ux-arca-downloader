@@ -12,6 +12,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -51,7 +55,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -155,13 +161,31 @@ fun BookReader(
         ) {
             val bookW = minOf(maxWidth, maxHeight * PAGE_ASPECT * 2)
             var dragAcc by remember { mutableFloatStateOf(0f) }
+            // 확대: 두 손가락으로 벌리기 / 두 번 누르기. 확대 중엔 한 손가락으로 움직이고 쪽은 안 넘어감
+            var zoom by remember { mutableFloatStateOf(1f) }
+            var pan by remember { mutableStateOf(Offset.Zero) }
+            LaunchedEffect(spread) { zoom = 1f; pan = Offset.Zero }
             Box(
                 Modifier
                     .width(bookW)
                     .aspectRatio(PAGE_ASPECT * 2)
                     .pointerInput(count) {
-                        detectTapGestures { o ->
+                        detectTapGestures(
+                            onDoubleTap = { o ->
+                                if (zoom > 1f) {
+                                    zoom = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    // 누른 곳을 중심으로 2.5배
+                                    val z = 2.5f
+                                    val c = Offset(size.width / 2f, size.height / 2f)
+                                    zoom = z
+                                    pan = clampPan((c - o) * (z - 1f), z, size.width.toFloat(), size.height.toFloat())
+                                }
+                            },
+                        ) { o ->
                             when {
+                                zoom > 1f -> bars = !bars
                                 o.x > size.width * 0.7f -> flip(1)
                                 o.x < size.width * 0.3f -> flip(-1)
                                 else -> bars = !bars
@@ -181,7 +205,7 @@ fun BookReader(
                             },
                             onDragCancel = { scope.launch { turn.animateTo(0f, tween(200)) } },
                         ) { change, dx ->
-                            if (busy) return@detectHorizontalDragGestures
+                            if (busy || zoom > 1f) return@detectHorizontalDragGestures
                             change.consume()
                             dragAcc += dx
                             // 한 쪽 너비만큼 밀면 다 넘어감
@@ -190,6 +214,28 @@ fun BookReader(
                             if (t < 0 && spread <= 0) t = 0f
                             scope.launch { turn.snapTo(t) }
                         }
+                    }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val multi = event.changes.count { it.pressed } > 1
+                                if (multi || zoom > 1f) {
+                                    val z = (zoom * event.calculateZoom()).coerceIn(1f, 4f)
+                                    zoom = z
+                                    pan = if (z <= 1f) Offset.Zero
+                                    else clampPan(pan + event.calculatePan(), z, size.width.toFloat(), size.height.toFloat())
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
                     },
             ) {
                 val t = turn.value
@@ -248,6 +294,13 @@ fun BookReader(
             }
         }
     }
+}
+
+/** 확대했을 때 책이 화면 밖으로 다 빠지지 않게 움직일 수 있는 범위 */
+private fun clampPan(p: Offset, zoom: Float, w: Float, h: Float): Offset {
+    val maxX = w * (zoom - 1f) / 2f
+    val maxY = h * (zoom - 1f) / 2f
+    return Offset(p.x.coerceIn(-maxX, maxX), p.y.coerceIn(-maxY, maxY))
 }
 
 /** 전체화면: 상태바·내비게이션 바 숨기고 가로로. 끄거나 화면을 나가면 원래대로 */
