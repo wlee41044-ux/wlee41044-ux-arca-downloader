@@ -59,6 +59,7 @@ fun AccountsScreen(onBack: () -> Unit, vm: AccountsViewModel = viewModel()) {
     val event by vm.event.collectAsStateWithLifecycle()
     var consentEmail by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf<DriveAccount?>(null) }
+    var showSetup by remember { mutableStateOf(false) }
 
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val email = consentEmail
@@ -77,11 +78,13 @@ fun AccountsScreen(onBack: () -> Unit, vm: AccountsViewModel = viewModel()) {
                 consent.launch(e.intent)
             }
             is AccountEvent.Message -> Toast.makeText(context, e.text, Toast.LENGTH_LONG).show()
+            AccountEvent.Unregistered -> showSetup = true
             null -> {}
         }
         if (event != null) vm.event.value = null
     }
     LaunchedEffect(Unit) { vm.refreshQuotas() }
+    if (showSetup) ConsoleSetupDialog(onDismiss = { showSetup = false })
 
     Scaffold(
         topBar = {

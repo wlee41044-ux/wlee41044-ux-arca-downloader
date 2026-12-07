@@ -12,7 +12,12 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /** 로그인이 필요함 (만료/연결 끊김/권한 동의 필요). [intent] 가 있으면 그걸 띄우면 다시 로그인 */
-class DriveAuthException(message: String, val intent: Intent? = null) : IOException(message)
+class DriveAuthException(
+    message: String,
+    val intent: Intent? = null,
+    /** 구글 클라우드 콘솔에 앱(패키지명 + SHA-1)이 등록되지 않음 */
+    val unregistered: Boolean = false,
+) : IOException(message)
 
 /**
  * 구글 계정별 Drive 토큰. 권한 범위는 drive.file 만 사용.
@@ -46,7 +51,7 @@ object DriveAuth {
                 e.message?.contains("BadUsername") == true -> "이 기기에 $email 계정이 없어요"
                 else -> "구글 로그인 실패: ${e.message}"
             }
-            throw DriveAuthException(msg)
+            throw DriveAuthException(msg, unregistered = "unregisteredonapiconsole" in code)
         }
     }
 

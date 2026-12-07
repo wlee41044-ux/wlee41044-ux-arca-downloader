@@ -19,6 +19,8 @@ sealed interface AccountEvent {
     /** 구글 권한 동의/다시 로그인 화면을 띄워야 함 */
     data class NeedsConsent(val email: String, val intent: Intent) : AccountEvent
     data class Message(val text: String) : AccountEvent
+    /** 구글 클라우드 콘솔 등록 안내를 띄워야 함 */
+    data object Unregistered : AccountEvent
 }
 
 /** 설정 > 드라이브 계정 관리 */
@@ -51,8 +53,11 @@ class AccountsViewModel(application: Application) : AndroidViewModel(application
         } catch (e: CancellationException) {
             throw e
         } catch (e: DriveAuthException) {
-            event.value = e.intent?.let { AccountEvent.NeedsConsent(email, it) }
-                ?: AccountEvent.Message(e.message ?: "로그인 실패")
+            event.value = when {
+                e.unregistered -> AccountEvent.Unregistered
+                e.intent != null -> AccountEvent.NeedsConsent(email, e.intent)
+                else -> AccountEvent.Message(e.message ?: "로그인 실패")
+            }
         } catch (e: Exception) {
             event.value = AccountEvent.Message("연결 실패: ${e.message}")
         } finally {
