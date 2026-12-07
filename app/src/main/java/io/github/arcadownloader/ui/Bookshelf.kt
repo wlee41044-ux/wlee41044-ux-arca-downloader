@@ -9,6 +9,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -164,6 +165,55 @@ internal fun BookRack(
                 )
             }
         }
+        // 앞 턱에 붙인 제목 스티커 (책마다 그 아래)
+        Layout(content = {
+            for (t in Bookshelf.TIERS.indices) {
+                val tier = books.drop(t * Bookshelf.PER_TIER).take(Bookshelf.PER_TIER)
+                Row(Modifier.layoutId(t), verticalAlignment = Alignment.CenterVertically) {
+                    for (k in 0 until Bookshelf.PER_TIER) {
+                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            tier.getOrNull(k)?.let { TitleSticker(it, onTap) }
+                        }
+                    }
+                }
+            }
+        }) { measurables, constraints ->
+            val w = constraints.maxWidth
+            val h = constraints.maxHeight
+            val placeables = measurables.map { m ->
+                val r = Bookshelf.TIERS[m.layoutId as Int]
+                val lip = Bookshelf.LIPS[m.layoutId as Int]
+                m.measure(Constraints.fixed(((r[1] - r[0]) * w).roundToInt(), ((lip[3] - lip[2]) * h).roundToInt()))
+            }
+            layout(w, h) {
+                placeables.forEachIndexed { i, pl ->
+                    pl.place((Bookshelf.TIERS[i][0] * w).roundToInt(), (Bookshelf.LIPS[i][2] * h).roundToInt())
+                }
+            }
+        }
+    }
+}
+
+/** 앞 턱에 붙인 종이 스티커: 제목 한 줄 (조금씩 삐뚤게) */
+@Composable
+private fun TitleSticker(row: ArchiveRow, onTap: (ArchiveRow) -> Unit) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth(0.84f)
+            .fillMaxHeight(0.8f)
+            .graphicsLayer { rotationZ = ((row.post.id * 37 % 7) - 3) * 0.5f }
+            .shadow(1.dp, RoundedCornerShape(1.dp))
+            .background(Color(0xFFFBF7EC))
+            .clickable { onTap(row) }
+            .padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val fs = (maxHeight.value * 0.62f).coerceIn(5f, 12f).sp
+        Text(
+            row.post.title, color = Color(0xFF2B2622), fontSize = fs, lineHeight = fs, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+            style = androidx.compose.ui.text.TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
+        )
     }
 }
 

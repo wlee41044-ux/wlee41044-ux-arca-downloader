@@ -50,6 +50,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     private val dao = app.database.archiveDao()
     private val accountDao = app.database.accountDao()
     private val categoryDao = app.database.categoryDao()
+    private val bookmarkDao = app.database.bookmarkDao()
     private val driveOps = io.github.arcadownloader.drive.ArchiveDriveOps(app)
 
     /** 분류 목록 */
@@ -82,6 +83,23 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     val fromComputer = MutableStateFlow(false)
 
     fun setShelf(value: Boolean) = viewModelScope.launch { app.settings.setArchiveShelf(value) }
+
+    /** 책 읽기 돋보기 지름(dp) */
+    val loupeDp: StateFlow<Int> = app.settings.settings.map { it.loupeDp }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, io.github.arcadownloader.data.Settings.DEFAULT_LOUPE_DP)
+
+    fun setLoupeDp(dp: Int) = viewModelScope.launch { app.settings.setLoupeDp(dp) }
+
+    /** 책갈피 (쪽 순서) */
+    fun bookmarks(archiveId: Long) = bookmarkDao.observe(archiveId)
+
+    fun addBookmark(archiveId: Long, page: Int, name: String) = viewModelScope.launch {
+        bookmarkDao.insert(io.github.arcadownloader.data.Bookmark(archiveId = archiveId, page = page, name = name.trim().ifEmpty { "책갈피" }))
+    }
+
+    fun renameBookmark(id: Long, name: String) = viewModelScope.launch { bookmarkDao.rename(id, name.trim().ifEmpty { "책갈피" }) }
+
+    fun deleteBookmark(id: Long) = viewModelScope.launch { bookmarkDao.delete(id) }
 
     /** 보관함 전체 (글 수, 총 저장 용량) — 필터와 상관없이 */
     val totals: StateFlow<Pair<Int, Long>> = dao.observeDone().map { list -> list.size to list.sumOf { it.totalBytes } }
@@ -154,6 +172,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
         val images = dao.images(post.id)
         dao.deleteImages(post.id)
+        bookmarkDao.deleteFor(post.id)
         dao.deletePost(post.id)
         withContext(Dispatchers.IO) {
             images.mapNotNull { it.thumbPath }.forEach { File(it).delete() }

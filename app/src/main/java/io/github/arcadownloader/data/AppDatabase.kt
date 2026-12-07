@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * fallbackToDestructiveMigration 은 절대 쓰지 않는다 (마이그레이션이 없으면 앱이 바로 죽어서 개발 중에 알 수 있음).
  */
 @Database(
-    entities = [PostEntity::class, DriveAccount::class, ArchivePost::class, ArchiveImage::class, Category::class],
+    entities = [PostEntity::class, DriveAccount::class, ArchivePost::class, ArchiveImage::class, Category::class, Bookmark::class],
     version = AppDatabase.VERSION,
     exportSchema = true,
 )
@@ -26,10 +26,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao
     abstract fun archiveDao(): ArchiveDao
     abstract fun categoryDao(): CategoryDao
+    abstract fun bookmarkDao(): BookmarkDao
 
     companion object {
         const val NAME = "arca-downloader.db"
-        const val VERSION = 4
+        const val VERSION = 5
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, NAME)
@@ -87,5 +88,16 @@ object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /** v4 → v5: 책갈피 */
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `bookmarks` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`archiveId` INTEGER NOT NULL, `page` INTEGER NOT NULL, `name` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_archiveId` ON `bookmarks` (`archiveId`)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 }

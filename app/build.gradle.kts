@@ -113,6 +113,11 @@ dependencies {
     implementation(libs.play.services.auth)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.kotlinx.coroutines.android)
+    // 임시 역식: 폰 안 글자 인식(일본어·중국어 모델은 라틴 문자도 읽음) + 언어 감지 + 구글 번역(언어 데이터는 처음 쓸 때 받음)
+    implementation(libs.mlkit.text.japanese)
+    implementation(libs.mlkit.text.chinese)
+    implementation(libs.mlkit.translate)
+    implementation(libs.mlkit.language.id)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

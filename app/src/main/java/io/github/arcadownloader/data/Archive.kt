@@ -74,6 +74,35 @@ data class ArchivePost(
 )
 
 /** 사용자가 만든 보관함 분류 — v4 */
+/** 책갈피: 보관함 글의 한 쪽(사진 idx)에 이름 붙여 꽂음. DB v5 */
+@Entity(tableName = "bookmarks", indices = [Index("archiveId")])
+data class Bookmark(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val archiveId: Long,
+    /** ArchiveImage.idx */
+    val page: Int,
+    val name: String,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks WHERE archiveId = :archiveId ORDER BY page, id")
+    fun observe(archiveId: Long): Flow<List<Bookmark>>
+
+    @Insert
+    suspend fun insert(bookmark: Bookmark): Long
+
+    @Query("UPDATE bookmarks SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM bookmarks WHERE archiveId = :archiveId")
+    suspend fun deleteFor(archiveId: Long)
+}
+
 @Entity(tableName = "categories", indices = [Index(value = ["name"], unique = true)])
 data class Category(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

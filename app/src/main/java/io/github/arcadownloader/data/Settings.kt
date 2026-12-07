@@ -50,9 +50,14 @@ data class Settings(
     val viewCacheMb: Int = DEFAULT_VIEW_CACHE_MB,
     /** 보관함을 책장 모양으로 보기 (끄면 목록) */
     val archiveShelf: Boolean = true,
+    /** 책 읽기 돋보기(꾹 누르면 확대) 지름(dp) */
+    val loupeDp: Int = DEFAULT_LOUPE_DP,
 ) {
     companion object {
         const val DEFAULT_CONCURRENCY = 2
+        const val DEFAULT_LOUPE_DP = 170
+        const val MIN_LOUPE_DP = 100
+        const val MAX_LOUPE_DP = 300
         const val DEFAULT_FOLDER = "ArcaDownloader"
         const val DEFAULT_MARGIN_MB = 500
         const val DEFAULT_VIEW_CACHE_MB = 300
@@ -148,6 +153,7 @@ class SettingsRepository(private val context: Context) {
     private val keyDriveMargin = intPreferencesKey("drive_margin_mb")
     private val keyViewCache = intPreferencesKey("view_cache_mb")
     private val keyArchiveShelf = booleanPreferencesKey("archive_shelf")
+    private val keyLoupe = intPreferencesKey("reader_loupe_dp")
     private val keyTgToken = stringPreferencesKey("telegram_token")
     private val keyTgChat = longPreferencesKey("telegram_chat_id")
     private val keyTgChatTitle = stringPreferencesKey("telegram_chat_title")
@@ -232,6 +238,7 @@ class SettingsRepository(private val context: Context) {
             driveMarginMb = (p[keyDriveMargin] ?: Settings.DEFAULT_MARGIN_MB).coerceIn(0, 100_000),
             viewCacheMb = (p[keyViewCache] ?: Settings.DEFAULT_VIEW_CACHE_MB).coerceIn(0, 100_000),
             archiveShelf = p[keyArchiveShelf] ?: true,
+            loupeDp = (p[keyLoupe] ?: Settings.DEFAULT_LOUPE_DP).coerceIn(Settings.MIN_LOUPE_DP, Settings.MAX_LOUPE_DP),
         )
     }
 
@@ -264,6 +271,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDriveMarginMb(mb: Int) {
         context.dataStore.edit { it[keyDriveMargin] = mb.coerceIn(0, 100_000) }
+    }
+
+    suspend fun setLoupeDp(dp: Int) {
+        context.dataStore.edit { it[keyLoupe] = dp.coerceIn(Settings.MIN_LOUPE_DP, Settings.MAX_LOUPE_DP) }
     }
 
     suspend fun setArchiveShelf(value: Boolean) {

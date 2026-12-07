@@ -70,6 +70,31 @@ class MigrationTest {
     }
 
     @Test
+    fun version4CategoriesSurviveAndBookmarksWork() {
+        helper.createDatabase(dbName + "4", 4).apply {
+            execSQL("INSERT INTO categories (id, name, sortOrder, createdAt) VALUES (2, '만화', 0, 100)")
+            execSQL(
+                "INSERT INTO archive_posts (id, sourcePostId, postUrl, title, channel, storage, state, imageCount, totalBytes, createdAt, categoryId) " +
+                    "VALUES (7, 1, 'https://arca.live/b/ch/2', '책', 'ch', 'CLOUD', 'DONE', 5, 500, 100, 2)"
+            )
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(dbName + "4", AppDatabase.VERSION, true, *Migrations.ALL)
+        db.query("SELECT title, categoryId FROM archive_posts WHERE id = 7").use { c ->
+            assertEquals(true, c.moveToFirst())
+            assertEquals("책", c.getString(0))
+            assertEquals(2L, c.getLong(1))
+        }
+        db.execSQL("INSERT INTO bookmarks (archiveId, page, name, createdAt) VALUES (7, 3, '여기까지', 200)")
+        db.query("SELECT name, page FROM bookmarks WHERE archiveId = 7").use { c ->
+            assertEquals(true, c.moveToFirst())
+            assertEquals("여기까지", c.getString(0))
+            assertEquals(3, c.getInt(1))
+        }
+        db.close()
+    }
+
+    @Test
     fun allMigrationsValidateAgainstExportedSchemas() {
         helper.createDatabase(dbName + "2", 1).close()
         helper.runMigrationsAndValidate(dbName + "2", AppDatabase.VERSION, true, *Migrations.ALL).close()
