@@ -26,6 +26,8 @@ class UploadNameTest {
     fun uploadUrl() {
         assertTrue(UrlExtractor.isUpload("upload:123"))
         assertEquals("직접 올림", UrlExtractor.channelOf("upload:123"))
+        assertTrue(UrlExtractor.isUpload("upload:site:abc"))
+        assertEquals("사이트", UrlExtractor.channelOf("upload:site:abc"))
         assertEquals("제목\n(1/2)", Telegram.caption("제목", "upload:1", 1, 2))
     }
 }

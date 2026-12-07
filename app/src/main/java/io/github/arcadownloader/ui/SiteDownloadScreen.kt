@@ -21,7 +21,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -41,8 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.arcadownloader.core.SiteLinks
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -52,14 +49,14 @@ import kotlin.coroutines.resume
 
 /**
  * 지원 사이트가 아닌 주소: 그 페이지를 앱 안에서 열고 "다운로드"/"Download" 라고 쓰인 글씨(링크·버튼)를 찾아 눌러 줌.
- * 눌러서 파일이 내려오면 받아서(ZIP 이면 풀어서) 확인 대기 글로 → 확인 화면에서 평소처럼 저장.
+ * 눌러서 파일이 내려오면 대기열에 넣고(백그라운드에서 받음, 여러 개 가능) 다 받으면(ZIP 이면 풀어서) 확인 대기 글 → 평소처럼 저장.
  * 다음 페이지에 또 다운로드 버튼이 있으면(대기 화면 등) 그것도 누름 (자동은 최대 [MAX_AUTO]번, 같은 페이지의 같은 버튼은 한 번).
  * 캡차·로그인 같은 건 사람이 화면에서 직접.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun SiteDownloadScreen(vm: MainViewModel, startUrl: String, onDone: (Long) -> Unit, onBack: () -> Unit) {
+fun SiteDownloadScreen(startUrl: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var web by remember { mutableStateOf<WebView?>(null) }
     var pageUrl by remember { mutableStateOf(startUrl) }
@@ -70,13 +67,14 @@ fun SiteDownloadScreen(vm: MainViewModel, startUrl: String, onDone: (Long) -> Un
     var autoCount by remember { mutableIntStateOf(0) }
     val clicked = remember { mutableSetOf<String>() }
     var status by remember { mutableStateOf("페이지 여는 중…") }
-    var progress by remember { mutableStateOf<Pair<Long, Long>?>(null) }
-    var job by remember { mutableStateOf<Job?>(null) }
+    val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
+    /** 이 화면에서 대기열에 넣은 수 */
+    var queued by remember { mutableIntStateOf(0) }
+    val queuedUrls = remember { mutableSetOf<String>() }
 
     BackHandler {
         val w = web
         when {
-            job != null -> { job?.cancel(); job = null; progress = null; status = "받기를 멈췄어요" }
             w != null && w.canGoBack() -> w.goBack()
             else -> onBack()
         }
@@ -93,29 +91,22 @@ fun SiteDownloadScreen(vm: MainViewModel, startUrl: String, onDone: (Long) -> Un
         )
     }
 
+    /** 잡은 파일 → 대기열 (받기는 다운로드 탭의 다른 링크처럼 백그라운드에서, 화면을 나가도 계속) */
     fun startDownload(url: String, userAgent: String?, disposition: String?, mime: String?) {
-        if (job != null) return
         if (!url.startsWith("http", ignoreCase = true)) {
             status = "이 사이트 파일은 앱에서 바로 받을 수 없어요 (브라우저 안에서 만든 파일)"
             return
         }
+        val key = url.substringBefore('#')
+        if (key in queuedUrls) { status = "이미 대기열에 넣은 파일이에요"; return }
+        queuedUrls += key
         val name = URLUtil.guessFileName(url, disposition, mime)
         val cookie = CookieManager.getInstance().getCookie(url)
         val title = pageTitle.ifBlank { name.substringBeforeLast('.') }
-        status = "받는 중: $name"
-        progress = 0L to -1L
-        job = scope.launch {
-            try {
-                val id = vm.importFromSite(url, userAgent, pageUrl, cookie, name, mime, title) { d, t -> progress = d to t }
-                onDone(id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                status = "받지 못했어요: ${e.message ?: e.javaClass.simpleName}"
-            } finally {
-                progress = null
-                job = null
-            }
+        scope.launch {
+            io.github.arcadownloader.download.SiteJobs.enqueue(app, io.github.arcadownloader.download.SiteJobs.Job(url, userAgent, pageUrl, cookie, name, title))
+            queued++
+            status = "대기열에 넣었어요: $name — 백그라운드에서 받아요 (다른 것도 더 눌러도 돼요)"
         }
     }
 
@@ -124,18 +115,17 @@ fun SiteDownloadScreen(vm: MainViewModel, startUrl: String, onDone: (Long) -> Un
         while (true) {
             delay(1500)
             val w = web ?: continue
-            if (job != null) continue
             val list = scan(w)
             found = list
             if (list.isEmpty()) {
-                if (progress == null && !status.startsWith("받지") && !status.startsWith("이 사이트")) status = "다운로드 글씨를 찾는 중… (직접 눌러도 돼요)"
+                if (!status.startsWith("대기열") && !status.startsWith("이미") && !status.startsWith("이 사이트")) status = "다운로드 글씨를 찾는 중… (직접 눌러도 돼요)"
                 continue
             }
             val best = list.filter { it.enabled && "$pageUrl#${it.text}" !in clicked }.minByOrNull { SiteLinks.rank(it.text) }
             if (auto && best != null && autoCount < MAX_AUTO) {
                 autoCount++
                 click(best)
-            } else if (progress == null && !status.startsWith("\"") && !status.startsWith("받지")) {
+            } else if (!status.startsWith("\"") && !status.startsWith("대기열") && !status.startsWith("이미")) {
                 status = "아래에서 누를 버튼을 고르거나 화면에서 직접 눌러요"
             }
         }
@@ -161,15 +151,11 @@ fun SiteDownloadScreen(vm: MainViewModel, startUrl: String, onDone: (Long) -> Un
         Column(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(status, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                progress?.let { (d, t) ->
-                    if (t > 0) LinearProgressIndicator(progress = { (d.toFloat() / t).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(
-                        io.github.arcadownloader.core.Sizes.human(d) + if (t > 0) " / " + io.github.arcadownloader.core.Sizes.human(t) else "",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                if (queued > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("이 화면에서 ${queued}개 대기열에 넣음", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(onClick = onBack) { Text("다운로드 탭에서 보기") }
                 }
-                if (found.isNotEmpty() && progress == null) Row(
+                if (found.isNotEmpty()) Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,

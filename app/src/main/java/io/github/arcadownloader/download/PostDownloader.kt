@@ -74,6 +74,8 @@ class PostDownloader(
     /** 테라박스 하위 폴더 주소들을 대기열에 따로 넣기 */
     private val onTeraSubfolders: suspend (List<String>) -> Unit = {},
     private val runner: RoundRunner = RoundRunner(maxRounds = 10, pauseMillis = 20_000),
+    /** 이미 알고 있는 받을 것 (다른 사이트에서 [다운로드] 로 잡은 파일) — 있으면 분석 안 함 */
+    private val preset: PostInfo? = null,
 ) {
     suspend fun download(
         postUrl: String,
@@ -130,7 +132,7 @@ class PostDownloader(
     // ---------------- 게시글 분석 ----------------
 
     /** 사이트별 분석 */
-    private suspend fun fetchPost(url: String): PostInfo = when (UrlExtractor.sourceOf(url)) {
+    private suspend fun fetchPost(url: String): PostInfo = preset ?: when (UrlExtractor.sourceOf(url)) {
         Source.TWITTER -> SiteFetchers.tweet(client, url, ::waitBlocked)
         Source.TERABOX -> {
             if (!io.github.arcadownloader.source.Sources.TERABOX_ENABLED) throw IllegalStateException("테라박스는 꺼 두었어요")

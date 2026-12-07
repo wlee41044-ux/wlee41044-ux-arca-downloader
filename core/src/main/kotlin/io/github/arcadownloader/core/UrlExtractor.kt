@@ -44,7 +44,12 @@ object UrlExtractor {
     const val UPLOAD_CHANNEL = "직접 올림"
     fun isUpload(url: String) = url.startsWith(UPLOAD_PREFIX)
 
-    fun channelOf(url: String): String? = if (isUpload(url)) UPLOAD_CHANNEL else when (sourceOf(url)) {
+    /** 다른 사이트에서 [다운로드] 를 눌러 받은 글: "upload:site:<토큰>" (직접 올리기처럼 원본에서 다시 받을 수 없음) */
+    const val SITE_PREFIX = "upload:site:"
+    const val SITE_CHANNEL = "사이트"
+    fun isSite(url: String) = url.startsWith(SITE_PREFIX)
+
+    fun channelOf(url: String): String? = if (isSite(url)) SITE_CHANNEL else if (isUpload(url)) UPLOAD_CHANNEL else when (sourceOf(url)) {
         Source.ARCA -> ArcaApi.parsePostUrl(url)?.channel
         Source.TWITTER -> Source.TWITTER.label
         Source.TERABOX -> Source.TERABOX.label

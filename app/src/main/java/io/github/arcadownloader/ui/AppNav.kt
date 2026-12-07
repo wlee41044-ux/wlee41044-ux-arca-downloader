@@ -60,12 +60,7 @@ fun AppNav(vm: MainViewModel) {
             Routes.SITE,
             arguments = listOf(navArgument("url") { type = NavType.StringType; defaultValue = "" }),
         ) { entry ->
-            SiteDownloadScreen(
-                vm,
-                entry.arguments?.getString("url").orEmpty(),
-                onDone = { id -> nav.navigate(Routes.review(id)) { popUpTo(Routes.SITE) { inclusive = true } } },
-                onBack = { nav.popBackStack() },
-            )
+            SiteDownloadScreen(entry.arguments?.getString("url").orEmpty(), onBack = { nav.popBackStack() })
         }
         composable(
             Routes.REVIEW,

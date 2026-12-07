@@ -1,6 +1,5 @@
 package io.github.arcadownloader.ui
 
-import kotlinx.coroutines.ensureActive
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -97,7 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val input = cr.openInputStream(uri) ?: throw java.io.IOException("파일을 열 수 없어요 (${name ?: (i + 1)})")
                         input.use { src -> copy.outputStream().use { src.copyTo(it, 256 * 1024) } }
                         if (io.github.arcadownloader.core.ZipImport.isZip(name, mime)) {
-                            items += unzipMedia(copy, java.io.File(raw, "z$i"), name ?: "ZIP").map { Triple(it.first, it.second, null) }
+                            items += io.github.arcadownloader.download.ZipUnpack.media(copy, java.io.File(raw, "z$i"), name ?: "ZIP").map { Triple(it.first, it.second, null) }
                             copy.delete()
                         } else {
                             items += Triple(name, copy, ext)
@@ -150,98 +149,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return id
-    }
-
-    /**
-     * 사이트에서 [다운로드]/[Download] 를 눌러 받은 파일 → 확인 대기 글 (ZIP 이면 풀어서 사진·영상만).
-     * 화면의 코루틴에서 부름 (화면을 나가면 취소). 쿠키·User-Agent·Referer 는 웹뷰 것을 그대로 씀.
-     */
-    suspend fun importFromSite(
-        url: String,
-        userAgent: String?,
-        referer: String?,
-        cookie: String?,
-        fileName: String,
-        mime: String?,
-        title: String,
-        onProgress: (done: Long, total: Long) -> Unit,
-    ): Long {
-        val now = System.currentTimeMillis()
-        val tmp = java.io.File(app.cacheDir, "import/$now")
-        try {
-            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val raw = java.io.File(tmp, "raw").apply { mkdirs() }
-                val copy = java.io.File(raw, "f0")
-                val req = okhttp3.Request.Builder().url(url).apply {
-                    userAgent?.let { header("User-Agent", it) }
-                    referer?.let { header("Referer", it) }
-                    cookie?.let { header("Cookie", it) }
-                }.build()
-                app.http.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) throw java.io.IOException("서버 응답 ${res.code}")
-                    val body = res.body ?: throw java.io.IOException("빈 응답")
-                    val total = body.contentLength()
-                    body.byteStream().use { src ->
-                        copy.outputStream().use { out ->
-                            val buf = ByteArray(256 * 1024)
-                            var done = 0L
-                            var last = 0L
-                            while (true) {
-                                ensureActive()
-                                val n = src.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                done += n
-                                if (done - last > 512 * 1024) { last = done; onProgress(done, total) }
-                            }
-                            onProgress(done, total)
-                        }
-                    }
-                }
-                if (io.github.arcadownloader.core.ZipImport.isZip(fileName, mime)) {
-                    unzipMedia(copy, java.io.File(raw, "z0"), fileName).map { Triple<String?, java.io.File, String?>(it.first, it.second, null) }
-                        .also { copy.delete() }
-                } else {
-                    val ext = mime?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
-                    listOf(Triple<String?, java.io.File, String?>(fileName, copy, ext))
-                }
-            }
-            return finishImport(now, tmp, title, items)
-        } catch (e: Throwable) {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) { tmp.deleteRecursively() }
-            throw e
-        }
-    }
-
-    /**
-     * ZIP 풀기: 사진·영상만 사람이 보는 순서(폴더 → 이름, 숫자 크기)로 꺼내 (이름, 파일) 목록으로.
-     * 이름이 UTF-8 이 아니면(윈도우에서 만든 한글 ZIP) CP949 로 다시 읽음. 경로는 쓰지 않으니 ZIP 밖으로 새지 않음.
-     */
-    private fun unzipMedia(zip: java.io.File, dir: java.io.File, label: String): List<Pair<String, java.io.File>> {
-        val charsets = listOf("UTF-8", "x-windows-949", "EUC-KR", "ISO-8859-1").mapNotNull { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() }
-        var lastError: Exception? = null
-        for (cs in charsets) {
-            try {
-                java.util.zip.ZipFile(zip, cs).use { zf ->
-                    val entries = zf.entries().toList()
-                        .filter { io.github.arcadownloader.core.ZipImport.keep(it.name, it.isDirectory) }
-                        .sortedWith(compareBy(io.github.arcadownloader.core.ZipImport.order) { it.name })
-                    dir.mkdirs()
-                    return entries.mapIndexed { k, e ->
-                        val out = java.io.File(dir, "e$k")
-                        zf.getInputStream(e).use { src -> out.outputStream().use { src.copyTo(it, 256 * 1024) } }
-                        io.github.arcadownloader.core.ZipImport.baseName(e.name) to out
-                    }
-                }
-            } catch (e: IllegalArgumentException) {
-                // 이름 글자 인코딩이 안 맞음 → 다음 인코딩으로
-                lastError = e
-                dir.deleteRecursively()
-            } catch (e: java.util.zip.ZipException) {
-                throw java.io.IOException("$label: ZIP 을 풀 수 없어요 (암호가 걸렸거나 깨진 파일)")
-            }
-        }
-        throw java.io.IOException("$label: ZIP 을 풀 수 없어요 (${lastError?.message})")
     }
 
     /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */

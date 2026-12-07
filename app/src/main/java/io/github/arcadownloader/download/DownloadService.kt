@@ -122,6 +122,7 @@ class DownloadService : Service() {
                     teraClient = io.github.arcadownloader.source.TeraBoxSession.client(app.http),
                     teraLoggedIn = withContext(Dispatchers.Main) { io.github.arcadownloader.source.TeraBoxSession.isLoggedIn() },
                     onTeraSubfolders = { urls -> for (u in urls) app.enqueueIfNew(u) },
+                    preset = if (io.github.arcadownloader.core.UrlExtractor.isSite(post.url)) SiteJobs.postInfo(this@DownloadService, post.url) else null,
                 )
                 val dir = PendingFiles.dir(this@DownloadService, post.id)
                 val result = downloader.download(
@@ -136,6 +137,18 @@ class DownloadService : Service() {
                 )
                 if (result.downloaded == 0) {
                     throw java.io.IOException("파일을 하나도 받지 못했어요 (잠시 뒤 다시 공유해 보세요)")
+                }
+                // 사이트에서 받은 ZIP 은 풀어서 사진·영상만
+                if (io.github.arcadownloader.core.UrlExtractor.isSite(post.url)) {
+                    val n = SiteJobs.afterDownload(this@DownloadService, post.url, dir)
+                    dao.markReview(post.id, n, n, null)
+                    if (settings.autoSave) {
+                        dao.setStatus(post.id, PostStatus.SAVING, null)
+                        SaveWorker.enqueue(this@DownloadService, post.id, settings.defaultSaveMode, null)
+                    } else {
+                        Notifications.reviewReady(this@DownloadService, post.id, result.title, n, n)
+                    }
+                    return@launch
                 }
                 val error = if (result.downloaded < result.total) "${result.total - result.downloaded}장 실패" else null
                 dao.markReview(post.id, result.downloaded, result.total, error)
