@@ -73,6 +73,17 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     val drivePosts: StateFlow<List<ArchivePost>> = dao.observeDone().map { list -> list.filter { ArchiveStorage.isDrive(it.storage) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** 옮기기 진행 상황 (WorkManager 기록) */
+    val migrateStatus: StateFlow<MigrateStatus?> =
+        androidx.work.WorkManager.getInstance(app).getWorkInfosByTagFlow(io.github.arcadownloader.save.MigrateWorker.TAG_MIGRATE)
+            .map { infos -> MigrateStatus.from(infos) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** 끝난 옮기기 기록 지우기 */
+    fun clearMigrateHistory() {
+        androidx.work.WorkManager.getInstance(app).pruneWork()
+    }
+
     /** 드라이브 글을 텔레그램(사진) + 메가(영상)로 옮기기 예약 (하나씩 차례로) */
     fun migrate(posts: List<ArchivePost>) = viewModelScope.launch {
         val ids = posts.filter { ArchiveStorage.isDrive(it.storage) }.map { it.id }
@@ -316,3 +327,31 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 
 /** 이미지 목록에서 화면에 쓸 정보 */
 fun ArchiveImage.thumbFile(): File? = thumbPath?.let(::File)?.takeIf { it.isFile }
+
+/** 보관함 화면에 보여 줄 옮기기 상태 */
+data class MigrateStatus(
+    val running: String?,
+    val waiting: Int,
+    val done: Int,
+    val failures: List<String>,
+) {
+    val visible get() = running != null || waiting > 0 || failures.isNotEmpty()
+
+    companion object {
+        fun from(infos: List<androidx.work.WorkInfo>): MigrateStatus? {
+            if (infos.isEmpty()) return null
+            val W = io.github.arcadownloader.save.MigrateWorker
+            val running = infos.firstOrNull { it.state == androidx.work.WorkInfo.State.RUNNING }?.let { i ->
+                val t = i.progress.getString(W.KEY_TITLE)
+                val text = i.progress.getString(W.KEY_TEXT) ?: "시작하는 중"
+                if (t.isNullOrEmpty()) text else "$t · $text"
+            }
+            val waiting = infos.count { it.state == androidx.work.WorkInfo.State.ENQUEUED || it.state == androidx.work.WorkInfo.State.BLOCKED }
+            val finished = infos.filter { it.state == androidx.work.WorkInfo.State.SUCCEEDED }
+            val failures = finished.mapNotNull { i ->
+                i.outputData.getString(W.KEY_ERROR)?.let { "${i.outputData.getString(W.KEY_TITLE) ?: "?"}: $it" }
+            } + infos.filter { it.state == androidx.work.WorkInfo.State.FAILED }.map { "옮기기 작업 오류" }
+            return MigrateStatus(running, waiting, finished.count { it.outputData.getString(W.KEY_ERROR) == null }, failures)
+        }
+    }
+}

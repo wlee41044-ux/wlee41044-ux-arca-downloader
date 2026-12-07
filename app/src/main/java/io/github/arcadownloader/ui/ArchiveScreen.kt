@@ -92,6 +92,7 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
     var managing by remember { mutableStateOf(false) }
     var migrating by remember { mutableStateOf<List<ArchivePost>?>(null) }
     val drivePosts by vm.drivePosts.collectAsStateWithLifecycle()
+    val migrateStatus by vm.migrateStatus.collectAsStateWithLifecycle()
     val selectedPosts = rows.map { it.post }.filter { it.id in selected }
     val catNames = categories.associate { it.id to it.name }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
@@ -131,6 +132,24 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            migrateStatus?.takeIf { it.visible || it.done > 0 }?.let { st ->
+                item {
+                    androidx.compose.material3.Card {
+                        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("텔레그램 + 메가로 옮기기", style = MaterialTheme.typography.titleSmall)
+                            st.running?.let { Text("진행 중: $it", style = MaterialTheme.typography.bodySmall) }
+                            if (st.waiting > 0) Text("대기 ${st.waiting}개 (차례·네트워크 기다리는 중)", style = MaterialTheme.typography.bodySmall)
+                            if (st.done > 0) Text("완료 ${st.done}개", style = MaterialTheme.typography.bodySmall)
+                            st.failures.takeLast(5).forEach {
+                                Text("실패 · $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            if (st.running == null && st.waiting == 0) {
+                                TextButton(onClick = vm::clearMigrateHistory) { Text("기록 지우기") }
+                            }
+                        }
+                    }
+                }
+            }
             if (drivePosts.isNotEmpty() && selected.isEmpty()) item {
                 androidx.compose.material3.Card {
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

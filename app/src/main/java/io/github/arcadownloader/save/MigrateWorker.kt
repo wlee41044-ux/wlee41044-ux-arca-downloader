@@ -60,7 +60,15 @@ class MigrateWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
     private var lastProgressAt = 0L
 
+    /** 보관함 화면에 보일 현재 단계 */
+    private suspend fun stage(text: String) {
+        runCatching { setProgress(workDataOf(KEY_TEXT to text, KEY_TITLE to title)) }
+    }
+
+    private var title = ""
+
     private suspend fun progress(label: String, done: Int, total: Int, text: String) {
+        stage("$label $done/$total")
         val now = System.currentTimeMillis()
         if (done in 1 until total && now - lastProgressAt < 700) return
         lastProgressAt = now
@@ -71,14 +79,15 @@ class MigrateWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val old = dao.get(archiveId) ?: return Result.success()
         if (!ArchiveStorage.isDrive(old.storage) || old.state != ArchiveState.DONE) return Result.success()
         val dir = File(applicationContext.filesDir, "migrate/$archiveId")
+        title = old.title
+        stage("준비 중")
         return try {
             val uploader = CloudUploader(applicationContext) { label, done, total, text -> progress(label, done, total, text) }
             uploader.readyConfig()
             val images = dao.images(old.id)
             val files = fetchFromDrive(old, images, dir)
             if (files.isEmpty()) {
-                Notifications.migrateResult(applicationContext, old.id, old.title, false, "드라이브에 남아 있는 파일이 없어요", null)
-                return Result.success()
+                return fail(old, "드라이브에 남아 있는 파일이 없어요")
             }
             val record = dao.findMigrating(old.postUrl) ?: createRecord(old, images, files)
             val r = uploader.uploadRecord(record, old.title, old.postUrl, files)
@@ -92,7 +101,7 @@ class MigrateWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 dir.deleteRecursively()
             }
             Notifications.migrateResult(applicationContext, old.id, old.title, true, "${r.uploaded}개 · ${r.location}", r.openUrl?.let(Uri::parse))
-            Result.success()
+            Result.success(workDataOf(KEY_TITLE to old.title))
         } catch (e: CancellationException) {
             throw e
         } catch (e: CloudNotReadyException) {
@@ -104,6 +113,7 @@ class MigrateWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 (e is MegaException && Mega.retryable(e.code))
             if (retryable && runAttemptCount < MAX_RETRIES) {
                 Log.w(TAG, "옮기기 실패, 나중에 재시도 (${runAttemptCount + 1})", e)
+                stage("잠시 뒤 다시 시도: ${e.message}")
                 return Result.retry()
             }
             val msg = if (e is DriveHttpException) "드라이브에서 받을 수 없어요: ${e.message}" else e.message
@@ -114,8 +124,9 @@ class MigrateWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     private fun fail(old: ArchivePost, message: String?): Result {
         Log.w(TAG, "옮기기 실패: $message")
         Notifications.migrateResult(applicationContext, old.id, old.title, false, message ?: "옮기기 실패", null)
-        // 받아 둔 파일은 남겨서 다시 옮길 때 드라이브에서 또 받지 않게
-        return Result.success()
+        // 받아 둔 파일은 남겨서 다시 옮길 때 드라이브에서 또 받지 않게.
+        // 실패여도 success 로 끝내야 줄 선 다음 글이 계속 진행됨 (오류는 출력값으로 화면에 표시)
+        return Result.success(workDataOf(KEY_TITLE to old.title, KEY_ERROR to (message ?: "옮기기 실패")))
     }
 
     /** 드라이브에서 원본 받기 (이미 받은 파일은 건너뜀). 드라이브에 없는 사진은 빼고 */
@@ -197,6 +208,10 @@ class MigrateWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         private const val TAG = "MigrateWorker"
         private const val MAX_RETRIES = 6
         const val KEY_ARCHIVE = "archive_id"
+        const val KEY_TEXT = "text"
+        const val KEY_TITLE = "title"
+        const val KEY_ERROR = "error"
+        const val TAG_MIGRATE = "migrate"
         const val UNIQUE = "migrate-to-cloud"
 
         /** 차례로 옮기기 예약 (이미 줄 선 글은 그대로) */
