@@ -92,6 +92,9 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
     var managing by remember { mutableStateOf(false) }
     var migrating by remember { mutableStateOf<List<ArchivePost>?>(null) }
     val drivePosts by vm.drivePosts.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    var pulled by remember { mutableStateOf<ArchiveRow?>(null) }
+    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     val selectedPosts = rows.map { it.post }.filter { it.id in selected }
     val catNames = categories.associate { it.id to it.name }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
@@ -107,6 +110,7 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                     title = { Text("보관함") },
                     actions = {
                         if (working) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+                        TextButton(onClick = { vm.setShelf(!shelf) }) { Text(if (shelf) "목록" else "책장") }
                         TextButton(onClick = { managing = true }) { Text("분류 관리") }
                     },
                 )
@@ -212,7 +216,26 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                     modifier = Modifier.padding(vertical = 24.dp),
                 )
             }
-            items(rows, key = { it.post.id }) { row ->
+            if (shelf) {
+                // 칸 너비 = 화면 - 바깥 여백 - 책장 옆판
+                val shelfWidth = screenWidth - 32.dp - Bookshelf.SIDE * 2 - 4.dp
+                val cases = Bookshelf.pack(rows, shelfWidth).chunked(Bookshelf.SHELVES_PER_CASE)
+                cases.forEachIndexed { i, shelves ->
+                    item(key = "case-$i") {
+                        BookCase(
+                            number = i + 1,
+                            shelves = shelves,
+                            selected = selected,
+                            pulledId = pulled?.post?.id,
+                            onTap = { row ->
+                                if (selected.isEmpty()) pulled = row
+                                else selected = if (row.post.id in selected) selected - row.post.id else selected + row.post.id
+                            },
+                            onLongPress = { row -> selected = selected + row.post.id },
+                        )
+                    }
+                }
+            } else items(rows, key = { it.post.id }) { row ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -249,6 +272,14 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
         }
     }
 
+    pulled?.let { row ->
+        PulledBook(
+            row = row,
+            category = row.post.categoryId?.let { catNames[it] },
+            onOpen = { pulled = null; onOpen(row.post.id) },
+            onPutBack = { pulled = null },
+        )
+    }
     migrating?.let { list ->
         MigrateDialog(list, onDismiss = { migrating = null }, onConfirm = {
             vm.migrate(list)

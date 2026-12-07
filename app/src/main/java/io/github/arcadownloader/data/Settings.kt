@@ -48,6 +48,8 @@ data class Settings(
     val driveMarginMb: Int = DEFAULT_MARGIN_MB,
     /** 뷰어 임시 저장 용량(MB). 0 이면 글 화면을 나가면 바로 지움 */
     val viewCacheMb: Int = DEFAULT_VIEW_CACHE_MB,
+    /** 보관함을 책장 모양으로 보기 (끄면 목록) */
+    val archiveShelf: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_CONCURRENCY = 2
@@ -145,6 +147,7 @@ class SettingsRepository(private val context: Context) {
     private val keyDriveForm = stringPreferencesKey("drive_form")
     private val keyDriveMargin = intPreferencesKey("drive_margin_mb")
     private val keyViewCache = intPreferencesKey("view_cache_mb")
+    private val keyArchiveShelf = booleanPreferencesKey("archive_shelf")
     private val keyTgToken = stringPreferencesKey("telegram_token")
     private val keyTgChat = longPreferencesKey("telegram_chat_id")
     private val keyTgChatTitle = stringPreferencesKey("telegram_chat_title")
@@ -228,6 +231,7 @@ class SettingsRepository(private val context: Context) {
             driveForm = DriveForm.entries.firstOrNull { it.name == p[keyDriveForm] } ?: DriveForm.FILES,
             driveMarginMb = (p[keyDriveMargin] ?: Settings.DEFAULT_MARGIN_MB).coerceIn(0, 100_000),
             viewCacheMb = (p[keyViewCache] ?: Settings.DEFAULT_VIEW_CACHE_MB).coerceIn(0, 100_000),
+            archiveShelf = p[keyArchiveShelf] ?: true,
         )
     }
 
@@ -260,6 +264,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDriveMarginMb(mb: Int) {
         context.dataStore.edit { it[keyDriveMargin] = mb.coerceIn(0, 100_000) }
+    }
+
+    suspend fun setArchiveShelf(value: Boolean) {
+        context.dataStore.edit { it[keyArchiveShelf] = value }
     }
 
     suspend fun setViewCacheMb(mb: Int) {

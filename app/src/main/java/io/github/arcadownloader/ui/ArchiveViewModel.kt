@@ -69,6 +69,12 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         posts.map { p -> ArchiveRow(p, thumbs[p.id], needsReauth(p, accs)) }
     }
 
+    /** 책장 모양으로 보기 */
+    val shelf: StateFlow<Boolean> = app.settings.settings.map { it.archiveShelf }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setShelf(value: Boolean) = viewModelScope.launch { app.settings.setArchiveShelf(value) }
+
     /** 텔레그램 + 메가로 옮길 수 있는 드라이브 글 */
     val drivePosts: StateFlow<List<ArchivePost>> = dao.observeDone().map { list -> list.filter { ArchiveStorage.isDrive(it.storage) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
