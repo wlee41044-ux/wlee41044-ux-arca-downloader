@@ -78,6 +78,14 @@ object Notifications {
             Phase.API_BLOCKED -> "게시글 여는 중 차단됨, ${s.cooldownSeconds}초 후 재시도"
             Phase.DOWNLOADING -> "다운로드 중 ${s.done}/${s.total}장$queueText"
             Phase.IDLE -> "다운로드 준비 중..."
+        }.let { t ->
+            // 사이트에서 받는 파일은 따로 동시에 → 따로 표시
+            val site = SiteProgress.state.value.size
+            when {
+                site == 0 -> t
+                s.phase == Phase.IDLE -> "사이트 파일 ${site}개 받는 중"
+                else -> "$t · 사이트 ${site}개"
+            }
         }
         val text = s.title ?: s.url ?: ""
         val b = NotificationCompat.Builder(context, CHANNEL_PROGRESS)

@@ -76,13 +76,46 @@ class DownloadService : Service() {
                 delay(1000)
             }
         }
-        var processed = 0
+        val processed = java.util.concurrent.atomic.AtomicInteger(0)
         try {
             while (true) {
-                while (true) {
-                    val post = dao.nextQueued() ?: break
-                    processPost(post)
-                    processed++
+                // 두 줄이 따로 동시에: 아카·트위터 등은 하나씩 차례로, 사이트에서 받은 파일은 따로 (최대 SITE_PARALLEL 개 함께)
+                // 둘 다 할 일이 없을 때만 끝냄 (한쪽이 받는 동안 다른 쪽에 새로 들어오면 바로 받게)
+                mainIdle = false
+                siteIdle = false
+                kotlinx.coroutines.coroutineScope {
+                    launch {
+                        while (true) {
+                            val post = dao.nextQueuedMain()
+                            if (post != null) {
+                                mainIdle = false
+                                processPost(post)
+                                processed.incrementAndGet()
+                                continue
+                            }
+                            mainIdle = true
+                            if (siteIdle) break
+                            delay(700)
+                        }
+                    }
+                    launch {
+                        val running = mutableListOf<Job>()
+                        while (true) {
+                            running.removeAll { !it.isActive }
+                            if (running.size < SITE_PARALLEL) {
+                                val post = dao.nextQueuedSite()
+                                if (post != null) {
+                                    dao.markRunning(post.id)
+                                    siteIdle = false
+                                    running += launch { processSite(post); processed.incrementAndGet() }
+                                    continue
+                                }
+                            }
+                            siteIdle = running.isEmpty()
+                            if (siteIdle && mainIdle) break
+                            delay(700)
+                        }
+                    }
                 }
                 // 마지막 확인과 종료를 메인 스레드에서 해서, 그 사이에 새로 공유된 글을 놓치지 않게 한다
                 val again = withContext(Dispatchers.Main) {
@@ -97,7 +130,7 @@ class DownloadService : Service() {
             ticker.cancel()
             ProgressTracker.reset()
             withContext(Dispatchers.Main + kotlinx.coroutines.NonCancellable) {
-                if (processed > 0) Notifications.allDone(this@DownloadService, processed)
+                if (processed.get() > 0) Notifications.allDone(this@DownloadService, processed.get())
                 ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 releaseWakeLock()
                 stopSelf()
@@ -209,6 +242,47 @@ class DownloadService : Service() {
         queueWatcher.cancel()
     }
 
+    @Volatile private var mainIdle = false
+    @Volatile private var siteIdle = false
+
+    /** 사이트에서 받은 파일 하나 (아카 대기열과 따로). 진행은 SiteProgress 에 */
+    private suspend fun processSite(post: PostEntity) {
+        val settings = app.settings.current()
+        val dir = PendingFiles.dir(this, post.id)
+        val job = scope.launch {
+            try {
+                if (!SiteJobs.takeLocal(this@DownloadService, post.url, dir)) {
+                    SiteJobs.download(this@DownloadService, app.http, post.url, dir) { read, total -> SiteProgress.set(post.id, read, total) }
+                }
+                val n = SiteJobs.afterDownload(this@DownloadService, post.url, dir)
+                dao.markReview(post.id, n, n, null)
+                if (settings.autoSave) {
+                    dao.setStatus(post.id, PostStatus.SAVING, null)
+                    SaveWorker.enqueue(this@DownloadService, post.id, settings.defaultSaveMode, null)
+                } else {
+                    Notifications.reviewReady(this@DownloadService, post.id, post.title ?: "사이트 파일", n, n)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "사이트 파일 실패: ${post.id}", e)
+                val message = e.message ?: e.javaClass.simpleName
+                dao.finish(post.id, PostStatus.FAILED, 0, 1, message, null)
+                Notifications.postFailed(this@DownloadService, post.id, post.url, post.title, message, offerBrowser = false)
+            } finally {
+                SiteProgress.remove(post.id)
+            }
+        }
+        val watcher = scope.launch {
+            dao.observeById(post.id).first { it == null }
+            job.cancel()
+        }
+        job.join()
+        watcher.cancel()
+        val after = dao.get(post.id)
+        if (after == null || after.status == PostStatus.FAILED) PendingFiles.delete(this, post.id)
+    }
+
     private var lastNotified = 0L
     private fun refreshNotification() {
         if (!Notifications.canNotify(this)) return
@@ -245,6 +319,7 @@ class DownloadService : Service() {
 
     companion object {
         private const val TAG = "DownloadService"
+        private const val SITE_PARALLEL = 3
 
         fun start(context: Context) {
             try {

@@ -406,14 +406,14 @@ private fun TabChip(t: SiteTab, selected: Boolean, onClick: () -> Unit, onClose:
 @Composable
 fun SiteQueueStatus(app: ArcaApp, ids: List<Long>, modifier: Modifier = Modifier) {
     val posts by remember(ids) { sitePosts(app, ids) }.collectAsState(initial = emptyList())
-    val progress by ProgressTracker.state.collectAsState()
+    val progress by io.github.arcadownloader.download.SiteProgress.state.collectAsState()
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (p in posts.reversed()) {
-            val running = p.status == PostStatus.RUNNING && progress.postId == p.id
-            val file = if (running) progress.files.firstOrNull() else null
+            val prog = if (p.status == PostStatus.RUNNING) progress[p.id] else null
+            val pct = prog?.let { (read, total) -> if (total > 0) ((read * 100) / total).toInt().coerceIn(0, 100) else null }
             val label = when (p.status) {
                 PostStatus.QUEUED -> "대기"
-                PostStatus.RUNNING -> file?.let { f -> f.percent?.let { "받는 중 $it%" } ?: "받는 중 ${Sizes.human(f.bytes)}" } ?: "받는 중"
+                PostStatus.RUNNING -> prog?.let { (read, _) -> pct?.let { "받는 중 $it% (${Sizes.human(read)})" } ?: "받는 중 ${Sizes.human(read)}" } ?: "받는 중"
                 PostStatus.REVIEW -> "다 받음 · 확인 대기"
                 PostStatus.SAVING -> "저장 중"
                 PostStatus.FAILED -> "실패" + (p.error?.let { ": $it" } ?: "")
@@ -426,7 +426,6 @@ fun SiteQueueStatus(app: ArcaApp, ids: List<Long>, modifier: Modifier = Modifier
                     Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
                 if (p.status == PostStatus.RUNNING) {
-                    val pct = file?.percent
                     if (pct != null) LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
                     else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }

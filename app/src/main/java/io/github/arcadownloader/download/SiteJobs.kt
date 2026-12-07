@@ -9,6 +9,7 @@ import io.github.arcadownloader.core.ZipImport
 import io.github.arcadownloader.data.PostEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -69,6 +70,67 @@ object SiteJobs {
         val out = File(dir, FileNames.uploadName(1, 1, job.fileName, null))
         if (!src.renameTo(out)) { src.copyTo(out, overwrite = true); src.delete() }
         true
+    }
+
+    /**
+     * 사이트 파일 하나 받기 (아카 대기열과 따로 동시에 돌아서 ProgressTracker 대신 [SiteProgress] 에 진행 기록).
+     * 끊기면 3번까지 다시.
+     */
+    suspend fun download(context: Context, http: okhttp3.OkHttpClient, postUrl: String, dir: File, onProgress: (Long, Long) -> Unit) {
+        val job = load(context, postUrl) ?: throw IOException("받을 정보가 없어요. 사이트에서 다시 [다운로드] 를 눌러 주세요")
+        dir.mkdirs()
+        val name = FileNames.uploadName(1, 1, job.fileName, null)
+        val part = File(dir, "$name.part")
+        var last: Exception? = null
+        repeat(3) { attempt ->
+            if (attempt > 0) kotlinx.coroutines.delay(2000L * attempt)
+            val req = okhttp3.Request.Builder().url(job.url).apply {
+                header("Accept", "*/*")
+                job.userAgent?.let { header("User-Agent", it) }
+                job.cookie?.let { header("Cookie", it) }
+                job.referer?.let { header("Referer", it) }
+            }.build()
+            try {
+                http.newCall(req).await().use { r ->
+                    if (r.code == 401 || r.code == 403 || r.code == 404 || r.code == 410) throw IOException("사이트가 거절했어요 (${r.code}). 다시 [다운로드] 를 눌러 주세요")
+                    if (!r.isSuccessful) throw java.net.ProtocolException("응답 ${r.code}")
+                    val body = r.body ?: throw java.net.ProtocolException("빈 응답")
+                    val total = body.contentLength()
+                    withContext(Dispatchers.IO) {
+                        body.byteStream().use { input ->
+                            part.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                var read = 0L
+                                var shown = 0L
+                                while (true) {
+                                    ensureActive()
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    read += n
+                                    if (read - shown > 256 * 1024) { shown = read; onProgress(read, total) }
+                                }
+                                onProgress(read, total)
+                                if (read == 0L) throw java.net.ProtocolException("빈 파일")
+                                if (total > 0 && read < total) throw java.net.ProtocolException("받다가 끊김")
+                            }
+                        }
+                    }
+                }
+                val out = File(dir, name)
+                if (!part.renameTo(out)) { part.copyTo(out, overwrite = true); part.delete() }
+                return
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                part.delete(); throw e
+            } catch (e: java.net.ProtocolException) {
+                last = e
+            } catch (e: IOException) {
+                if (e.message?.startsWith("사이트가 거절") == true) { part.delete(); throw e }
+                last = e
+            }
+        }
+        part.delete()
+        throw IOException("받지 못했어요: ${last?.message ?: "연결 실패"}")
     }
 
     /** 받을 것 (PostDownloader 가 다른 사이트처럼 받음) */
@@ -144,5 +206,15 @@ object ZipUnpack {
             }
         }
         throw IOException("$label: ZIP 을 풀 수 없어요 (${lastError?.message})")
+    }
+}
+
+/** 사이트 파일 진행 (글 ID → 받은 바이트, 전체 바이트(-1 = 모름)) */
+object SiteProgress {
+    val state = kotlinx.coroutines.flow.MutableStateFlow<Map<Long, Pair<Long, Long>>>(emptyMap())
+    fun set(id: Long, read: Long, total: Long) = state.update { it + (id to (read to total)) }
+    fun remove(id: Long) = state.update { it - id }
+    private inline fun <T> kotlinx.coroutines.flow.MutableStateFlow<T>.update(f: (T) -> T) {
+        while (true) { val v = value; if (compareAndSet(v, f(v))) return }
     }
 }

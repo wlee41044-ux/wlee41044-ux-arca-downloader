@@ -39,6 +39,14 @@ interface PostDao {
     @Query("SELECT * FROM posts WHERE status = 'QUEUED' ORDER BY id LIMIT 1")
     suspend fun nextQueued(): PostEntity?
 
+    /** 아카·트위터 등 (사이트에서 받기 빼고) — 하나씩 차례로 */
+    @Query("SELECT * FROM posts WHERE status = 'QUEUED' AND url NOT LIKE 'upload:site:%' ORDER BY id LIMIT 1")
+    suspend fun nextQueuedMain(): PostEntity?
+
+    /** 사이트에서 받기 — 위와 따로, 동시에 */
+    @Query("SELECT * FROM posts WHERE status = 'QUEUED' AND url LIKE 'upload:site:%' ORDER BY id LIMIT 1")
+    suspend fun nextQueuedSite(): PostEntity?
+
     @Query("SELECT COUNT(*) FROM posts WHERE status IN ('QUEUED','RUNNING')")
     suspend fun countActive(): Int
 
