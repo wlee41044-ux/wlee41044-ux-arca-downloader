@@ -13,6 +13,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -30,9 +31,12 @@ fun HomeScreen(
     onPlayArchive: (Long) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val shelf by archiveVm.shelf.collectAsStateWithLifecycle()
+    // 서재 모드는 강제 전체화면: 아래 탭도 숨김 (뒤로 가기 / [← 다운로드] 로 나감)
+    val roomMode = tab == 1 && shelf
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            if (!roomMode) NavigationBar {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
@@ -51,7 +55,7 @@ fun HomeScreen(
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
                 0 -> MainScreen(vm, onOpenSettings = onOpenSettings, onOpenReview = onOpenReview)
-                else -> ArchiveScreen(archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive)
+                else -> ArchiveScreen(archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 })
             }
         }
     }

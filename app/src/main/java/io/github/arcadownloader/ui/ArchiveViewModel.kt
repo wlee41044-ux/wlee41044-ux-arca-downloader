@@ -78,6 +78,9 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     val shelf: StateFlow<Boolean> = app.settings.settings.map { it.archiveShelf }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
+    /** 디지털 모드를 끄고 서재로 돌아옴 (컴퓨터 화면에서 물러나는 모션) */
+    val fromComputer = MutableStateFlow(false)
+
     fun setShelf(value: Boolean) = viewModelScope.launch { app.settings.setArchiveShelf(value) }
 
     /** 텔레그램 + 메가로 옮길 수 있는 드라이브 글 */

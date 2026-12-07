@@ -40,6 +40,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +78,14 @@ fun storageLabel(p: ArchivePost): String = when (p.storage) {
 /** "보관함" 탭: 글 목록, 제목 검색, 저장 위치/채널/계정 필터 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -> Unit, onPlay: (Long) -> Unit) {
+fun ArchiveScreen(
+    vm: ArchiveViewModel,
+    onOpen: (Long) -> Unit,
+    onRead: (Long) -> Unit,
+    onPlay: (Long) -> Unit,
+    /** 서재 모드에서 뒤로 가기 / [다운로드] → 다운로드 탭 */
+    onExit: () -> Unit,
+) {
     val context = LocalContext.current
     val rows by vm.rows.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
@@ -97,17 +107,105 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -
     val selectedPosts = rows.map { it.post }.filter { it.id in selected }
     val catNames = categories.associate { it.id to it.name }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
+    BackHandler(enabled = shelf && selected.isEmpty()) { onExit() }
+    val fromComputer by vm.fromComputer.collectAsStateWithLifecycle()
+    var showFilters by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    /** 디지털 모드 끄기: 옛날 모니터처럼 가로줄로 줄었다가 점으로 사라짐 */
+    val powerOff = remember { androidx.compose.animation.core.Animatable(0f) }
+    HideSystemBars(shelf)
+    LaunchedEffect(shelf) { if (shelf) powerOff.snapTo(0f) }
 
     LaunchedEffect(message) {
         message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.message.value = null }
     }
 
+    val filterPanel: @Composable () -> Unit = {
+    run {
+        OutlinedTextField(
+            value = filter.query,
+            onValueChange = { q -> vm.filter.value = filter.copy(query = q) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            placeholder = { Text("제목 검색") },
+        )
+    }
+    run {
+        ChipRow {
+            FilterChip(selected = filter.kind == null, onClick = { vm.filter.value = filter.copy(kind = null) }, label = { Text("전체") })
+            FilterChip(
+                selected = filter.kind == ArchiveViewModel.KIND_DRIVE,
+                onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_DRIVE) },
+                label = { Text("드라이브") },
+            )
+            FilterChip(
+                selected = filter.kind == ArchiveViewModel.KIND_DEVICE,
+                onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_DEVICE) },
+                label = { Text("기기 저장") },
+            )
+            FilterChip(
+                selected = filter.kind == ArchiveViewModel.KIND_CLOUD,
+                onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_CLOUD) },
+                label = { Text("텔레그램 + 메가") },
+            )
+        }
+    }
+    if (categories.isNotEmpty() || filter.categoryId != null) run {
+        ChipRow {
+            Text("분류", style = MaterialTheme.typography.labelMedium)
+            FilterChip(selected = filter.categoryId == null, onClick = { vm.filter.value = filter.copy(categoryId = null) }, label = { Text("전체") })
+            FilterChip(
+                selected = filter.categoryId == ArchiveViewModel.UNCATEGORIZED,
+                onClick = { vm.filter.value = filter.copy(categoryId = ArchiveViewModel.UNCATEGORIZED) },
+                label = { Text("미분류") },
+            )
+            for (c in categories) {
+                FilterChip(selected = filter.categoryId == c.id, onClick = { vm.filter.value = filter.copy(categoryId = c.id) }, label = { Text(c.name) })
+            }
+        }
+    }
+    if (channels.size > 1 || filter.channel != null) run {
+        ChipRow {
+            Text("채널", style = MaterialTheme.typography.labelMedium)
+            FilterChip(selected = filter.channel == null, onClick = { vm.filter.value = filter.copy(channel = null) }, label = { Text("전체") })
+            for (c in channels) {
+                FilterChip(selected = filter.channel == c, onClick = { vm.filter.value = filter.copy(channel = c) }, label = { Text(c) })
+            }
+        }
+    }
+    if (emails.size > 1 || filter.accountEmail != null) run {
+        ChipRow {
+            Text("계정", style = MaterialTheme.typography.labelMedium)
+            FilterChip(selected = filter.accountEmail == null, onClick = { vm.filter.value = filter.copy(accountEmail = null) }, label = { Text("전체") })
+            for (e in emails) {
+                FilterChip(selected = filter.accountEmail == e, onClick = { vm.filter.value = filter.copy(accountEmail = e) }, label = { Text(e) })
+            }
+        }
+    }
+    }
+
+    Box(Modifier.fillMaxSize().background(if (powerOff.value > 0f) Color.Black else Color.Transparent)) {
     Scaffold(
+        modifier = Modifier.graphicsLayer {
+            val t = powerOff.value
+            scaleY = 1f - 0.995f * (t / 0.55f).coerceAtMost(1f)
+            scaleX = 1f - ((t - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        },
         topBar = {
-            if (selected.isEmpty()) {
+            if (selected.isEmpty() && shelf) {
+                // 서재 모드는 방 화면 위에 작은 버튼만 (아래 content 에서)
+            } else if (selected.isEmpty()) {
                 TopAppBar(
                     title = { Text("보관함") },
                     actions = {
+                        IconButton(onClick = {
+                            if (powerOff.value == 0f) scope.launch {
+                                powerOff.animateTo(1f, androidx.compose.animation.core.tween(520, easing = androidx.compose.animation.core.LinearEasing))
+                                vm.fromComputer.value = true
+                                vm.setShelf(true)
+                            }
+                        }) { PowerIcon(MaterialTheme.colorScheme.onSurface) }
                         if (working) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
                         TextButton(onClick = { managing = true }) { Text("분류 관리") }
                     },
@@ -128,6 +226,44 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -
             }
         },
     ) { padding ->
+        androidx.compose.animation.Crossfade(targetState = shelf, animationSpec = androidx.compose.animation.core.tween(280), label = "mode") { isShelf ->
+        if (isShelf) Box(Modifier.fillMaxSize().padding(padding)) {
+            ShelfRoom(
+                rows = rows,
+                selected = selected,
+                pulledId = pulled?.post?.id,
+                onTap = { row ->
+                    if (selected.isEmpty()) pulled = row
+                    else selected = if (row.post.id in selected) selected - row.post.id else selected + row.post.id
+                },
+                onLongPress = { row -> selected = selected + row.post.id },
+                fromComputer = fromComputer,
+                onArrived = { vm.fromComputer.value = false },
+                onPowerOn = { scope.launch { powerOff.snapTo(0f) }; vm.setShelf(false) },
+            )
+            if (selected.isEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onExit) { Text("← 다운로드", color = Color(0xFF3A342C)) }
+                    Spacer(Modifier.weight(1f))
+                    if (working) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
+                    IconButton(onClick = { showFilters = !showFilters }) {
+                        Icon(if (showFilters) Icons.Default.Close else Icons.Default.Search, "검색·필터", tint = Color(0xFF3A342C))
+                    }
+                }
+            }
+            if (showFilters && selected.isEmpty()) {
+                androidx.compose.material3.Card(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 56.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { filterPanel() }
+                }
+            }
+            if (rows.isEmpty()) {
+                Text(
+                    "보관함이 비어 있어요. 확인 화면에서 저장하면 진열대에 꽂혀요.",
+                    color = Color(0xFF3A342C), style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp, start = 24.dp, end = 24.dp),
+                )
+            }
+        } else
         LazyColumn(
             Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -145,75 +281,7 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -
                     }
                 }
             }
-            item {
-                // 서재 모드(책장) / 디지털 모드(목록)
-                ChipRow {
-                    FilterChip(selected = shelf, onClick = { vm.setShelf(true) }, label = { Text("서재 모드") })
-                    FilterChip(selected = !shelf, onClick = { vm.setShelf(false) }, label = { Text("디지털 모드") })
-                }
-            }
-            item {
-                OutlinedTextField(
-                    value = filter.query,
-                    onValueChange = { q -> vm.filter.value = filter.copy(query = q) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    placeholder = { Text("제목 검색") },
-                )
-            }
-            item {
-                ChipRow {
-                    FilterChip(selected = filter.kind == null, onClick = { vm.filter.value = filter.copy(kind = null) }, label = { Text("전체") })
-                    FilterChip(
-                        selected = filter.kind == ArchiveViewModel.KIND_DRIVE,
-                        onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_DRIVE) },
-                        label = { Text("드라이브") },
-                    )
-                    FilterChip(
-                        selected = filter.kind == ArchiveViewModel.KIND_DEVICE,
-                        onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_DEVICE) },
-                        label = { Text("기기 저장") },
-                    )
-                    FilterChip(
-                        selected = filter.kind == ArchiveViewModel.KIND_CLOUD,
-                        onClick = { vm.filter.value = filter.copy(kind = ArchiveViewModel.KIND_CLOUD) },
-                        label = { Text("텔레그램 + 메가") },
-                    )
-                }
-            }
-            if (categories.isNotEmpty() || filter.categoryId != null) item {
-                ChipRow {
-                    Text("분류", style = MaterialTheme.typography.labelMedium)
-                    FilterChip(selected = filter.categoryId == null, onClick = { vm.filter.value = filter.copy(categoryId = null) }, label = { Text("전체") })
-                    FilterChip(
-                        selected = filter.categoryId == ArchiveViewModel.UNCATEGORIZED,
-                        onClick = { vm.filter.value = filter.copy(categoryId = ArchiveViewModel.UNCATEGORIZED) },
-                        label = { Text("미분류") },
-                    )
-                    for (c in categories) {
-                        FilterChip(selected = filter.categoryId == c.id, onClick = { vm.filter.value = filter.copy(categoryId = c.id) }, label = { Text(c.name) })
-                    }
-                }
-            }
-            if (channels.size > 1 || filter.channel != null) item {
-                ChipRow {
-                    Text("채널", style = MaterialTheme.typography.labelMedium)
-                    FilterChip(selected = filter.channel == null, onClick = { vm.filter.value = filter.copy(channel = null) }, label = { Text("전체") })
-                    for (c in channels) {
-                        FilterChip(selected = filter.channel == c, onClick = { vm.filter.value = filter.copy(channel = c) }, label = { Text(c) })
-                    }
-                }
-            }
-            if (emails.size > 1 || filter.accountEmail != null) item {
-                ChipRow {
-                    Text("계정", style = MaterialTheme.typography.labelMedium)
-                    FilterChip(selected = filter.accountEmail == null, onClick = { vm.filter.value = filter.copy(accountEmail = null) }, label = { Text("전체") })
-                    for (e in emails) {
-                        FilterChip(selected = filter.accountEmail == e, onClick = { vm.filter.value = filter.copy(accountEmail = e) }, label = { Text(e) })
-                    }
-                }
-            }
+            item { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { filterPanel() } }
             if (rows.isEmpty()) item {
                 Text(
                     "보관함이 비어 있어요. 확인 화면에서 저장하면 여기에 쌓여요.",
@@ -221,20 +289,7 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -
                     modifier = Modifier.padding(vertical = 24.dp),
                 )
             }
-            if (shelf) {
-                if (rows.isNotEmpty()) item(key = "rack") {
-                    RackPager(
-                        rows = rows,
-                        selected = selected,
-                        pulledId = pulled?.post?.id,
-                        onTap = { row ->
-                            if (selected.isEmpty()) pulled = row
-                            else selected = if (row.post.id in selected) selected - row.post.id else selected + row.post.id
-                        },
-                        onLongPress = { row -> selected = selected + row.post.id },
-                    )
-                }
-            } else items(rows, key = { it.post.id }) { row ->
+            items(rows, key = { it.post.id }) { row ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -269,6 +324,8 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit, onRead: (Long) -
                 HorizontalDivider()
             }
         }
+        }
+    }
     }
 
     pulled?.let { row ->

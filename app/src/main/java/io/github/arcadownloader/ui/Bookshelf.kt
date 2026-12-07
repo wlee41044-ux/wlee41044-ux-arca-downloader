@@ -78,7 +78,7 @@ import kotlin.math.roundToInt
 
 /**
  * 서재 모드: 거치형 2단 책 진열대(원목 무늬 텍스처로 렌더링한 그림) 위에 표지가 보이게 책을 기대 세움.
- * 한 단에 5권, 진열대 하나에 10권. 양옆 화살표(또는 밀기)로 다음 진열대로 넘어감.
+ * 한 단에 5권, 진열대 하나에 10권. 방 전체 화면과 넘기기는 ShelfRoom.kt.
  */
 object Bookshelf {
     /** 진열대 그림 가로 : 세로 */
@@ -110,48 +110,9 @@ object Bookshelf {
     fun color(p: ArchivePost): Color = COLORS[abs(p.id.toInt()) % COLORS.size]
 }
 
-/** 진열대 여러 개를 옆으로 넘김: 양옆 화살표, 아래에 "n / 전체" */
-@Composable
-fun RackPager(
-    rows: List<ArchiveRow>,
-    selected: Set<Long>,
-    pulledId: Long?,
-    onTap: (ArchiveRow) -> Unit,
-    onLongPress: (ArchiveRow) -> Unit,
-) {
-    val racks = rows.chunked(Bookshelf.PER_RACK).ifEmpty { listOf(emptyList()) }
-    val pager = rememberPagerState { racks.size }
-    val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth()) {
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
-                BookRack(racks[page], selected, pulledId, onTap, onLongPress)
-            }
-            val colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(alpha = 0.38f), contentColor = Color.White)
-            if (pager.currentPage > 0) {
-                FilledIconButton(
-                    onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
-                    colors = colors, modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp).size(36.dp),
-                ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "이전 진열대") }
-            }
-            if (pager.currentPage < racks.size - 1) {
-                FilledIconButton(
-                    onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage + 1) } },
-                    colors = colors, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(36.dp),
-                ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "다음 진열대") }
-            }
-        }
-        Text(
-            "${pager.currentPage + 1} / ${racks.size}",
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
-}
-
 /** 진열대 하나: 그림 위에 단마다 책 5권을 기대 세우고, 앞 턱을 다시 그려 책 아래를 가림 */
 @Composable
-private fun BookRack(
+internal fun BookRack(
     books: List<ArchiveRow>,
     selected: Set<Long>,
     pulledId: Long?,
@@ -159,7 +120,7 @@ private fun BookRack(
     onLongPress: (ArchiveRow) -> Unit,
 ) {
     val rack = ImageBitmap.imageResource(R.drawable.display_rack)
-    Box(Modifier.fillMaxWidth().aspectRatio(Bookshelf.ASPECT).clip(RoundedCornerShape(6.dp))) {
+    Box(Modifier.fillMaxSize()) {
         Image(rack, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
         Layout(content = {
             for (t in Bookshelf.TIERS.indices) {
