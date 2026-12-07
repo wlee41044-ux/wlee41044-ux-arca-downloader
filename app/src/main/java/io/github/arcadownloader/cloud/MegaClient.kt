@@ -108,8 +108,9 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
     suspend fun upload(file: File, parent: String, onBytes: suspend (Long) -> Unit = {}): Pair<String, ByteArray> {
         val key = masterKey ?: throw MegaException(-15)
         val size = file.length()
-        val target = (Mega.first(request(buildJsonObject { put("a", "u"); put("s", size) })) as JsonObject).str("p")
-            ?: throw MegaException(-2)
+        // ssl=2: 업로드 주소를 https 로 받음 (안 주면 http 주소가 와서 안드로이드가 막음 — CLEARTEXT 오류)
+        val target = (Mega.first(request(buildJsonObject { put("a", "u"); put("s", size); put("ssl", 2) })) as JsonObject).str("p")
+            ?.let(::https) ?: throw MegaException(-2)
         val fileKey = MegaCrypto.randomBytes(16)
         val nonce = MegaCrypto.randomBytes(8)
         val enc = MegaCrypto.FileEncryptor(fileKey, nonce)
@@ -145,7 +146,7 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
     /** 올린 파일을 다시 받아 풀기 (앱 안 뷰어용). nodeKey = 업로드 때 기억한 32바이트 키 */
     suspend fun download(handle: String, nodeKey: ByteArray, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit) {
         val info = Mega.first(request(buildJsonObject { put("a", "g"); put("g", 1); put("n", handle); put("ssl", 2) })) as JsonObject
-        val url = info.str("g") ?: throw MegaException(-9)
+        val url = info.str("g")?.let(::https) ?: throw MegaException(-9)
         val total = (info["s"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: -1L
         val key = MegaCrypto.foldFileKey(nodeKey)
         val iv = nodeKey.copyOfRange(16, 24) + ByteArray(8)
@@ -245,3 +246,6 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
 
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 }
+
+/** 메가 저장 서버 주소가 http 로 와도 https 로 (메가 저장 서버는 둘 다 받음) */
+private fun https(url: String) = if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
