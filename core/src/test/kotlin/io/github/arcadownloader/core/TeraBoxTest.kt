@@ -18,6 +18,17 @@ class TeraBoxTest {
     }
 
     @Test
+    fun folderUrls() {
+        val u = TeraBox.shareUrl("AbC", "/사진 들/하위")
+        assertEquals("AbC", TeraBox.surl(u))
+        assertEquals("/사진 들/하위", TeraBox.dir(u))
+        assertEquals("하위", TeraBox.folderName("/사진 들/하위"))
+        assertNull(TeraBox.dir(TeraBox.shareUrl("AbC")))
+        assertEquals(u, UrlExtractor.normalize(u))
+        assertEquals("https://www.terabox.com/s/1AbC", UrlExtractor.normalize("https://1024terabox.com/sharing/link?surl=AbC&from=x"))
+    }
+
+    @Test
     fun tokensFromSharePage() {
         val html = """<script>var templateData = {"jsToken":"x"};eval(decodeURIComponent(`%28function%28%29%7Bwindow.jsToken%20%3D%20a%7D%3Bfn%28%22ABCDEF0123%22%29`));</script>
             <a href="/x?dp-logid=98765abc&foo=1">"""

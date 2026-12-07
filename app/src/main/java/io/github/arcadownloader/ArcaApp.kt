@@ -43,6 +43,18 @@ class ArcaApp : Application(), coil.ImageLoaderFactory {
         return true
     }
 
+    /**
+     * 같은 주소가 이미 대기/받는 중/확인 대기/저장됨이면 넣지 않는다 (테라박스 하위 폴더용).
+     * 실패한 것만 다시 넣는다.
+     */
+    suspend fun enqueueIfNew(url: String): Boolean {
+        val dao = database.postDao()
+        if (dao.countNotFailedWithUrl(url) > 0) return false
+        dao.insert(PostEntity(url = url))
+        DownloadService.start(this)
+        return true
+    }
+
     companion object {
         fun from(context: Context): ArcaApp = context.applicationContext as ArcaApp
     }

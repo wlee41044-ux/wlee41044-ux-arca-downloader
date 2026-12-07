@@ -56,6 +56,20 @@ object TeraBox {
 
     fun sharePageUrl(surl: String) = "$BASE/sharing/link?surl=$surl"
 
+    /** 공유 안의 폴더 하나를 가리키는 주소 (대기열 항목 하나 = 폴더 하나) */
+    fun shareUrl(surl: String, dir: String? = null): String =
+        "$BASE/s/1$surl" + (dir?.let { "?dir=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+
+    /** 주소에 붙은 폴더 경로 (?dir=...), 없으면 공유의 맨 위 */
+    fun dir(url: String): String? {
+        val q = try { URI(url).rawQuery } catch (_: Exception) { null } ?: return null
+        return q.split('&').firstOrNull { it.startsWith("dir=") }?.substringAfter('=')
+            ?.let { URLDecoder.decode(it, "UTF-8") }?.ifBlank { null }
+    }
+
+    /** 폴더 경로의 마지막 이름 */
+    fun folderName(dir: String): String = dir.trimEnd('/').substringAfterLast('/').ifBlank { dir }
+
     /** 공유 페이지 HTML 에서 jsToken, dp-logid 뽑기 */
     fun parseTokens(html: String): TeraTokens {
         val js = Regex("""fn%28%22([0-9A-Za-z]+)%22%29""").find(html)?.groupValues?.get(1)

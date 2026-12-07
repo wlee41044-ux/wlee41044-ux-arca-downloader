@@ -48,6 +48,9 @@ interface PostDao {
     @Query("SELECT COUNT(*) FROM posts WHERE status IN ('QUEUED','RUNNING') AND url = :url")
     suspend fun countActiveWithUrl(url: String): Int
 
+    @Query("SELECT COUNT(*) FROM posts WHERE url = :url AND status != 'FAILED'")
+    suspend fun countNotFailedWithUrl(url: String): Int
+
     /** 앱이 강제 종료됐다면 RUNNING 으로 남은 것을 다시 대기로 */
     @Query("UPDATE posts SET status = 'QUEUED' WHERE status = 'RUNNING'")
     suspend fun resetRunning()

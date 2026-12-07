@@ -34,7 +34,7 @@ object UrlExtractor {
     /** 같은 글을 여러 번 넣지 않게 주소 정리 (트윗은 x.com/i/status/<번호>, 테라박스는 공유 코드 기준) */
     fun normalize(url: String): String = when (sourceOf(url)) {
         Source.TWITTER -> "https://x.com/i/status/${Twitter.tweetId(url)}"
-        Source.TERABOX -> "${TeraBox.BASE}/s/1${TeraBox.surl(url)}"
+        Source.TERABOX -> TeraBox.shareUrl(TeraBox.surl(url)!!, TeraBox.dir(url))
         else -> url
     }
 

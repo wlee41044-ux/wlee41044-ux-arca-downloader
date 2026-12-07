@@ -71,6 +71,8 @@ class PostDownloader(
     /** 테라박스용 (웹뷰 로그인 쿠키를 쓰는 클라이언트) */
     private val teraClient: OkHttpClient = client,
     private val teraLoggedIn: Boolean = false,
+    /** 테라박스 하위 폴더 주소들을 대기열에 따로 넣기 */
+    private val onTeraSubfolders: suspend (List<String>) -> Unit = {},
     private val runner: RoundRunner = RoundRunner(maxRounds = 10, pauseMillis = 20_000),
 ) {
     suspend fun download(
@@ -130,7 +132,7 @@ class PostDownloader(
     /** 사이트별 분석 */
     private suspend fun fetchPost(url: String): PostInfo = when (UrlExtractor.sourceOf(url)) {
         Source.TWITTER -> SiteFetchers.tweet(client, url, ::waitBlocked)
-        Source.TERABOX -> SiteFetchers.teraBox(teraClient, url, teraLoggedIn, ::waitBlocked)
+        Source.TERABOX -> SiteFetchers.teraBox(teraClient, url, teraLoggedIn, ::waitBlocked, onTeraSubfolders)
         else -> fetchArca(url)
     }
 

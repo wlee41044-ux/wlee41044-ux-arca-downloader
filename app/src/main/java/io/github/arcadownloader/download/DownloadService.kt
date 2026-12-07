@@ -121,6 +121,7 @@ class DownloadService : Service() {
                     app.settings.deviceToken(),
                     teraClient = io.github.arcadownloader.source.TeraBoxSession.client(app.http),
                     teraLoggedIn = withContext(Dispatchers.Main) { io.github.arcadownloader.source.TeraBoxSession.isLoggedIn() },
+                    onTeraSubfolders = { urls -> for (u in urls) app.enqueueIfNew(u) },
                 )
                 val dir = PendingFiles.dir(this@DownloadService, post.id)
                 val result = downloader.download(
@@ -147,6 +148,9 @@ class DownloadService : Service() {
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: TeraBoxSplitException) {
+                // 파일 없이 폴더만 있던 테라박스 공유: 폴더별 대기열로 나눴으니 이 항목은 지운다
+                dao.delete(post.id)
             } catch (e: Exception) {
                 Log.w(TAG, "게시글 실패: ${post.url}", e)
                 val message = e.message ?: e.javaClass.simpleName

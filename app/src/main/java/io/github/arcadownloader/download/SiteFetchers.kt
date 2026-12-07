@@ -17,6 +17,9 @@ import java.io.IOException
 class TweetNotFoundException : Exception("트윗에서 사진/동영상을 찾지 못함 (삭제·비공개 트윗이거나 미디어가 없음)")
 class TeraBoxException(message: String) : Exception(message)
 
+/** 이 폴더에는 파일이 없고 하위 폴더만 있어서, 폴더별로 대기열에 나눠 넣었음 */
+class TeraBoxSplitException(val folders: Int) : Exception("폴더 ${folders}개를 대기열에 따로 넣었어요")
+
 /** 아카라이브 외 사이트 분석 (트위터, 테라박스) */
 object SiteFetchers {
     private const val TAG = "SiteFetchers"
@@ -75,48 +78,43 @@ object SiteFetchers {
     // ---------------- 테라박스 ----------------
 
     /**
-     * 공유 페이지에서 토큰을 얻고 /share/list 로 파일 목록을 받는다. 폴더는 안쪽까지(최대 5단계).
+     * 공유 페이지에서 토큰을 얻고 /share/list 로 이 폴더(주소의 ?dir=, 없으면 맨 위)의 파일 목록을 받는다.
+     * 하위 폴더는 [onSubfolders] 로 넘겨 대기열에 따로 넣는다 (폴더 하나 = 대기열 하나 = 저장 하나).
      * 받기 주소(dlink)는 대부분 로그인해야 나온다.
      */
-    suspend fun teraBox(client: OkHttpClient, url: String, loggedIn: Boolean, wait: suspend (Int, Int) -> Unit): PostInfo {
+    suspend fun teraBox(
+        client: OkHttpClient,
+        url: String,
+        loggedIn: Boolean,
+        wait: suspend (Int, Int) -> Unit,
+        onSubfolders: suspend (List<String>) -> Unit,
+    ): PostInfo {
         val surl = TeraBox.surl(url) ?: throw IOException("테라박스 공유 주소가 아니에요")
+        val dir = TeraBox.dir(url)
         val referer = TeraBox.sharePageUrl(surl)
         val (pageCode, html) = get(client, Http.browserRequest(referer, accept = "text/html,application/xhtml+xml,*/*;q=0.8"), wait)
         if (pageCode !in 200..299) throw TeraBoxException("테라박스 공유 페이지를 열 수 없음 (HTTP $pageCode)")
         val tokens = TeraBox.parseTokens(html)
 
-        suspend fun list(dir: String?): List<TeraEntry> {
-            val out = mutableListOf<TeraEntry>()
-            var page = 1
-            while (page <= 50) {
-                val (code, body) = get(client, Http.browserRequest(TeraBox.listUrl(surl, tokens, dir, page), referer), wait)
-                if (code !in 200..299) throw TeraBoxException("테라박스 목록을 열 수 없음 (HTTP $code)")
-                val p = TeraBox.parseList(body)
-                if (p.errno != 0) throw TeraBoxException(TeraBox.errorMessage(p.errno, loggedIn))
-                out += p.entries
-                if (p.entries.size < 100) break
-                page++
-            }
-            return out
+        val entries = mutableListOf<TeraEntry>()
+        var page = 1
+        while (page <= 50) {
+            val (code, body) = get(client, Http.browserRequest(TeraBox.listUrl(surl, tokens, dir, page), referer), wait)
+            if (code !in 200..299) throw TeraBoxException("테라박스 목록을 열 수 없음 (HTTP $code)")
+            val p = TeraBox.parseList(body)
+            if (p.errno != 0) throw TeraBoxException(TeraBox.errorMessage(p.errno, loggedIn))
+            entries += p.entries
+            if (p.entries.size < 100) break
+            page++
         }
 
-        val top = list(null)
-        val files = mutableListOf<TeraEntry>()
-        fun walk(entries: List<TeraEntry>) = entries.filter { !it.isDir }.also { files += it }
-        walk(top)
-        var dirs = top.filter { it.isDir }
-        var depth = 0
-        while (dirs.isNotEmpty() && depth < 5) {
-            val next = mutableListOf<TeraEntry>()
-            for (d in dirs) {
-                val inner = list(d.path ?: continue)
-                walk(inner)
-                next += inner.filter { it.isDir }
-            }
-            dirs = next
-            depth++
+        val folders = entries.filter { it.isDir && it.path != null }
+        if (folders.isNotEmpty()) onSubfolders(folders.map { TeraBox.shareUrl(surl, it.path) })
+        val files = entries.filter { !it.isDir }
+        if (files.isEmpty()) {
+            if (folders.isNotEmpty()) throw TeraBoxSplitException(folders.size)
+            throw TeraBoxException("테라박스 공유에 파일이 없어요")
         }
-        if (files.isEmpty()) throw TeraBoxException("테라박스 공유에 파일이 없어요")
         if (files.all { it.dlink == null }) {
             throw TeraBoxException(
                 if (loggedIn) "테라박스가 받기 주소를 주지 않았어요. 설정에서 다시 로그인해 보세요"
@@ -126,7 +124,7 @@ object SiteFetchers {
         val usable = files.filter { it.dlink != null }
         val names = TeraBox.uniqueNames(usable.map { it.name })
         return PostInfo(
-            title = TeraBox.title(top, surl),
+            title = dir?.let(TeraBox::folderName) ?: TeraBox.title(files, surl),
             channel = Source.TERABOX.label,
             files = usable.mapIndexed { i, f -> MediaCandidate(f.dlink!!, fileName = names[i]) },
             referer = "${TeraBox.BASE}/",
