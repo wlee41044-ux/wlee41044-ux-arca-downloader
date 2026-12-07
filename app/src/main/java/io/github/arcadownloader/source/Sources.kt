@@ -6,7 +6,7 @@ import io.github.arcadownloader.core.UrlExtractor
 /** 앱에서 받는 사이트 켜기/끄기 */
 object Sources {
     /** 테라박스는 꺼 둠 (로그인이 번거로워서 쓰지 않기로 함). 코드는 남겨 둠 */
-    const val TERABOX_ENABLED = false
+    const val TERABOX_ENABLED = true
 
     /** 받을 수 있는 사이트 이름 (안내 문구용) */
     val label: String get() = if (TERABOX_ENABLED) "아카라이브·트위터·테라박스" else "아카라이브·트위터"

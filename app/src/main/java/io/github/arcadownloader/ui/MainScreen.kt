@@ -102,7 +102,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Lon
             item {
                 if (running == null) {
                     Text(
-                        "받는 중인 글이 없어요. 아카라이브 글이나 트윗을 공유 → \"아카 다운로더\" 를 고르세요.",
+                        "받는 중인 글이 없어요. 아카라이브 글, 트윗, 테라박스 공유 링크를 공유 → \"아카 다운로더\" 를 고르세요.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -219,7 +219,7 @@ private fun PasteBox(onAdd: (String) -> Unit) {
             modifier = Modifier.weight(1f),
             singleLine = true,
             label = { Text("링크 붙여넣기") },
-            placeholder = { Text("아카라이브 / 트위터(X) 링크") },
+            placeholder = { Text("아카라이브 / 트위터(X) / 테라박스 링크") },
         )
         Spacer(Modifier.width(8.dp))
         Button(onClick = { onAdd(text); text = "" }, enabled = text.isNotBlank()) { Text("추가") }
