@@ -25,6 +25,30 @@ object Telegram {
     const val MAX_UPLOAD = 50L * 1024 * 1024
     /** 앨범 하나에 최대 10개 */
     const val GROUP = 10
+    /** 한 번 요청에 실어 보낼 수 있는 크기 (봇 API 는 요청 전체가 50MB 를 넘으면 413). 여유를 둠 */
+    const val REQUEST_LIMIT = 45L * 1024 * 1024
+
+    /**
+     * 앨범 나누기: 순서대로, 10개 이하이면서 합계가 [REQUEST_LIMIT] 이하가 되게.
+     * 혼자서 한도를 넘는 파일(50MB 이하)은 혼자 한 묶음.
+     */
+    fun <T> groups(items: List<T>, size: (T) -> Long, limit: Long = REQUEST_LIMIT, max: Int = GROUP): List<List<T>> {
+        val out = mutableListOf<List<T>>()
+        var cur = mutableListOf<T>()
+        var sum = 0L
+        for (it in items) {
+            val s = size(it)
+            if (cur.isNotEmpty() && (cur.size >= max || sum + s > limit)) {
+                out += cur
+                cur = mutableListOf()
+                sum = 0L
+            }
+            cur += it
+            sum += s
+        }
+        if (cur.isNotEmpty()) out += cur
+        return out
+    }
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun api(token: String, method: String) = "https://api.telegram.org/bot$token/$method"

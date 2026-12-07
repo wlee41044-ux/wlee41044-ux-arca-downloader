@@ -48,4 +48,19 @@ class TelegramTest {
         assertEquals(7L to null, Telegram.parseRef("tg:7"))
         assertEquals(null, Telegram.parseRef("mega:x"))
     }
+
+    @Test
+    fun groupsKeepEachRequestUnderLimit() {
+        val mb = 1024L * 1024
+        // 8MB 사진 27장 → 45MB 이하로 5장씩
+        val big = List(27) { 8 * mb }
+        val g = Telegram.groups(big, { it })
+        assertTrue(g.all { grp -> grp.sum() <= Telegram.REQUEST_LIMIT && grp.size <= Telegram.GROUP })
+        assertEquals(27, g.sumOf { it.size })
+        assertEquals(listOf(5, 5, 5, 5, 5, 2), g.map { it.size })
+        // 작은 사진은 10장씩
+        assertEquals(listOf(10, 10, 5), Telegram.groups(List(25) { mb }, { it }).map { it.size })
+        // 혼자 한도를 넘는 파일은 혼자
+        assertEquals(listOf(1, 1, 1), Telegram.groups(listOf(mb, 48 * mb, mb), { it }).map { it.size })
+    }
 }

@@ -71,7 +71,8 @@ class CloudUploader(
         if (tgItems.isNotEmpty()) {
             val tg = TelegramClient(app.http, config.telegramToken!!)
             val chatId = config.telegramChatId!!
-            val groups = tgItems.chunked(Telegram.GROUP)
+            // 10개씩, 그리고 한 번에 보내는 합계가 45MB 를 넘지 않게 (넘으면 텔레그램이 413 으로 거부)
+            val groups = Telegram.groups(tgItems, { byName.getValue(it.fileName).length() })
             // 묶음 번호는 이번에 올리는 것 기준 (이어 올릴 때는 남은 것만)
             groups.forEachIndexed { gi, group ->
                 progress("텔레그램 업로드 중", done, total, title)
@@ -79,8 +80,8 @@ class CloudUploader(
                 val sent = try {
                     tg.sendDocuments(chatId, group.map { byName.getValue(it.fileName) }, caption)
                 } catch (e: TelegramException) {
-                    // 묶음 전송이 거부되면(Bad Request) 한 장씩 보내 보기
-                    if (e.code != 400 || group.size == 1) throw e
+                    // 묶음 전송이 거부되면(Bad Request, 너무 큼) 한 장씩 보내 보기
+                    if ((e.code != 400 && e.code != 413) || group.size == 1) throw e
                     Log.w(TAG, "묶음 전송 실패 → 한 장씩: ${e.message}")
                     group.mapIndexed { i, img ->
                         if (i > 0) delay(Telegram.pauseAfter(1))
