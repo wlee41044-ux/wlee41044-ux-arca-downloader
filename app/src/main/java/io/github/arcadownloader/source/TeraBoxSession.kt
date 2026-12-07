@@ -13,7 +13,12 @@ import okhttp3.OkHttpClient
  */
 object TeraBoxSession {
     /** 첫 화면에서 로그인 버튼을 눌러 로그인 */
-    const val LOGIN_URL = "${TeraBox.BASE}/"
+    /** 로그인 화면 주소. 없으면(404 등) HOME_URL 로 */
+    const val LOGIN_URL = "${TeraBox.BASE}/login"
+    const val HOME_URL = "${TeraBox.BASE}/"
+
+    /** 로그인 웹뷰는 PC 화면이 기본 (모바일 화면은 앱 설치 안내만 크게 나와서 로그인 버튼을 찾기 어려움) */
+    const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private val COOKIE_URLS = listOf(TeraBox.BASE, "https://terabox.com", "https://www.1024terabox.com", "https://www.terabox.app")
 
     private fun manager(): CookieManager? = runCatching { CookieManager.getInstance() }.getOrNull()
