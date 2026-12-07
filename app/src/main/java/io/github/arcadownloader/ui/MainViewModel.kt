@@ -4,7 +4,6 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.arcadownloader.ArcaApp
-import io.github.arcadownloader.core.UrlExtractor
 import io.github.arcadownloader.data.PostEntity
 import io.github.arcadownloader.data.PostStatus
 import io.github.arcadownloader.data.SaveMode
@@ -66,9 +65,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 붙여넣은 텍스트 추가. 결과 메시지를 돌려준다. */
     fun addFromText(text: String, onResult: (String) -> Unit) = viewModelScope.launch {
-        val urls = UrlExtractor.extractUrls(text)
+        val urls = io.github.arcadownloader.source.Sources.extract(text)
         if (urls.isEmpty()) {
-            onResult("받을 수 있는 링크(아카라이브·트위터·테라박스)를 찾지 못했어요")
+            onResult(
+                if (io.github.arcadownloader.source.Sources.onlyDisabled(text)) "테라박스는 꺼 두었어요"
+                else "받을 수 있는 링크(${io.github.arcadownloader.source.Sources.label})를 찾지 못했어요"
+            )
             return@launch
         }
         var added = 0

@@ -157,7 +157,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                 }
             }
 
-            SettingsSection("테라박스") {
+            if (io.github.arcadownloader.source.Sources.TERABOX_ENABLED) SettingsSection("테라박스") {
                 Text(if (teraLoggedIn) "로그인됨" else "로그인 안 됨")
                 Hint("테라박스 공유 링크는 대부분 로그인해야 받을 수 있어요. 로그인 정보는 이 폰에만 남아요.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

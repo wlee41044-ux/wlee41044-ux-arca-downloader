@@ -7,7 +7,6 @@ import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.ComponentActivity
 import io.github.arcadownloader.ArcaApp
-import io.github.arcadownloader.core.UrlExtractor
 import kotlinx.coroutines.launch
 
 /** 공유받은 링크를 대기열에 넣고 토스트만 띄운 뒤 바로 닫힌다. */
@@ -21,9 +20,11 @@ class ShareActivity : ComponentActivity() {
             ).joinToString(" ")
         } else intent?.dataString
 
-        val urls = UrlExtractor.extractUrls(text)
+        val urls = io.github.arcadownloader.source.Sources.extract(text)
         if (urls.isEmpty()) {
-            Toast.makeText(this, "받을 수 있는 링크(아카라이브·트위터·테라박스)를 찾지 못했어요", Toast.LENGTH_SHORT).show()
+            val msg = if (io.github.arcadownloader.source.Sources.onlyDisabled(text)) "테라박스는 꺼 두었어요"
+            else "받을 수 있는 링크(${io.github.arcadownloader.source.Sources.label})를 찾지 못했어요"
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             finish()
             return
         }

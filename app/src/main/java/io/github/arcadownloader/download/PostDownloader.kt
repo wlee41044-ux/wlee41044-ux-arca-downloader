@@ -132,7 +132,10 @@ class PostDownloader(
     /** 사이트별 분석 */
     private suspend fun fetchPost(url: String): PostInfo = when (UrlExtractor.sourceOf(url)) {
         Source.TWITTER -> SiteFetchers.tweet(client, url, ::waitBlocked)
-        Source.TERABOX -> SiteFetchers.teraBox(teraClient, url, teraLoggedIn, ::waitBlocked, onTeraSubfolders)
+        Source.TERABOX -> {
+            if (!io.github.arcadownloader.source.Sources.TERABOX_ENABLED) throw IllegalStateException("테라박스는 꺼 두었어요")
+            SiteFetchers.teraBox(teraClient, url, teraLoggedIn, ::waitBlocked, onTeraSubfolders)
+        }
         else -> fetchArca(url)
     }
 
