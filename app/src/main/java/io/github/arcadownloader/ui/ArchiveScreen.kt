@@ -223,8 +223,8 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                 )
             }
             if (shelf) {
-                // 칸 너비 = 화면 - 바깥 여백 - 책장 옆판
-                val shelfWidth = screenWidth - 32.dp - Bookshelf.SIDE * 2 - 4.dp
+                // 책장 너비 = 화면 - 바깥 여백
+                val shelfWidth = Bookshelf.shelfWidth(screenWidth - 32.dp - 12.dp)
                 val cases = Bookshelf.pack(rows, shelfWidth).chunked(Bookshelf.SHELVES_PER_CASE)
                 cases.forEachIndexed { i, shelves ->
                     item(key = "case-$i") {
