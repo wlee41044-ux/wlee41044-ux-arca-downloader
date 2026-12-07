@@ -215,7 +215,7 @@ fun BookReader(
                             scope.launch { turn.snapTo(t) }
                         }
                     }
-                    .pointerInput(Unit) {
+                    .pointerInput(count) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             // 확대한 채로 가장자리 너머로 더 밀면 쪽 넘기기
