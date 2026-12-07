@@ -109,6 +109,13 @@ fun ArchiveScreen(
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     BackHandler(enabled = shelf && selected.isEmpty()) { onExit() }
     val fromComputer by vm.fromComputer.collectAsStateWithLifecycle()
+    val totals by vm.totals.collectAsStateWithLifecycle()
+    /** "글 N개 · 총 X" (검색·필터 중이면 보이는 것도 함께) */
+    val totalText = run {
+        val all = "글 ${totals.first}개 · 총 ${io.github.arcadownloader.core.Sizes.human(totals.second)}"
+        if (rows.size == totals.first) all
+        else "$all (보이는 ${rows.size}개 · ${io.github.arcadownloader.core.Sizes.human(rows.sumOf { it.post.totalBytes })})"
+    }
     var showFilters by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     /** 디지털 모드 끄기: 옛날 모니터처럼 가로줄로 줄었다가 점으로 사라짐 */
@@ -197,7 +204,12 @@ fun ArchiveScreen(
                 // 서재 모드는 방 화면 위에 작은 버튼만 (아래 content 에서)
             } else if (selected.isEmpty()) {
                 TopAppBar(
-                    title = { Text("보관함") },
+                    title = {
+                        Column {
+                            Text("보관함")
+                            Text(totalText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
                     actions = {
                         IconButton(onClick = {
                             if (powerOff.value == 0f) scope.launch {
@@ -244,7 +256,12 @@ fun ArchiveScreen(
             if (selected.isEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onExit) { Text("← 다운로드", color = Color(0xFF3A342C)) }
-                    Spacer(Modifier.weight(1f))
+                    Text(
+                        totalText, color = Color(0xFF3A342C), style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
                     if (working) CircularProgressIndicator(Modifier.padding(12.dp).size(20.dp), strokeWidth = 2.dp)
                     IconButton(onClick = { showFilters = !showFilters }) {
                         Icon(if (showFilters) Icons.Default.Close else Icons.Default.Search, "검색·필터", tint = Color(0xFF3A342C))

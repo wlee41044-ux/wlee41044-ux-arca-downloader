@@ -83,6 +83,10 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 
     fun setShelf(value: Boolean) = viewModelScope.launch { app.settings.setArchiveShelf(value) }
 
+    /** 보관함 전체 (글 수, 총 저장 용량) — 필터와 상관없이 */
+    val totals: StateFlow<Pair<Int, Long>> = dao.observeDone().map { list -> list.size to list.sumOf { it.totalBytes } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0 to 0L)
+
     /** 텔레그램 + 메가로 옮길 수 있는 드라이브 글 */
     val drivePosts: StateFlow<List<ArchivePost>> = dao.observeDone().map { list -> list.filter { ArchiveStorage.isDrive(it.storage) && !io.github.arcadownloader.core.UrlExtractor.isUpload(it.postUrl) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

@@ -145,13 +145,50 @@ fun ShelfRoom(
                 colors = colors, modifier = Modifier.offset(x = maxWidth - 42.dp, y = arrowY).size(36.dp),
             ) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "다음 진열대") }
         }
-        Text(
-            if (pager.currentPage == 0) "컴퓨터" else "${pager.currentPage} / ${racks.size}",
-            color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 20.dp)
-                .background(Color.Black.copy(alpha = 0.25f), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                .padding(horizontal = 10.dp, vertical = 3.dp),
+        // 아래 번호 줄: [컴퓨터] 1 2 3 … 누르면 그 진열대로
+        PageNumbers(
+            current = pager.currentPage,
+            count = racks.size,
+            onGo = { scope.launch { pager.animateScrollToPage(it) } },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp, start = 16.dp, end = 16.dp),
         )
+    }
+}
+
+/** 진열대 번호 줄. 0 = 컴퓨터. 많으면 옆으로 밀리고 지금 번호가 보이게 따라감 */
+@Composable
+private fun PageNumbers(current: Int, count: Int, onGo: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(current) {
+        val visible = list.layoutInfo.visibleItemsInfo
+        if (visible.none { it.index == current } || visible.firstOrNull()?.index == current || visible.lastOrNull()?.index == current) {
+            list.animateScrollToItem((current - 3).coerceAtLeast(0))
+        }
+    }
+    androidx.compose.foundation.lazy.LazyRow(
+        state = list,
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.28f), androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(count + 1) { i ->
+            val on = i == current
+            Box(
+                Modifier
+                    .size(width = if (i == 0) 40.dp else 32.dp, height = 30.dp)
+                    .background(if (on) Color.White.copy(alpha = 0.92f) else Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(15.dp))
+                    .clickable { onGo(i) },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (i == 0) PowerIcon(if (on) Color(0xFF3A342C) else Color.White, size = 16.dp)
+                else Text(
+                    "$i", fontSize = 14.sp, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                    color = if (on) Color(0xFF3A342C) else Color.White,
+                )
+            }
+        }
     }
 }
 
