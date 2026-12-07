@@ -226,7 +226,7 @@ class CloudUploader(
         val thumbDir = Thumbnails.dir(context, post.id)
         val thumbs = files.mapIndexed { i, f ->
             progress("썸네일 만드는 중", i, files.size, title)
-            if (FileNames.isImage(f.name)) Thumbnails.create(context, f, Thumbnails.fileFor(thumbDir, f.name)) else null
+            Thumbnails.create(context, f, Thumbnails.fileFor(thumbDir, f.name))
         }
         val id = archive.insert(
             ArchivePost(

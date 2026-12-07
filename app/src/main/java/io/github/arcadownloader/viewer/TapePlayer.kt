@@ -133,7 +133,7 @@ fun TapePlayer(
                         alpha = 1f - e * e
                     },
             ) {
-                CassetteArt(p?.title.orEmpty(), archiveId, Modifier.fillMaxSize(), spin = spin, wound = 0.65f - 0.4f * (load?.progress ?: 0f), titleSize = 13.sp)
+                CassetteArt(p?.title.orEmpty(), archiveId, Modifier.fillMaxSize(), spin = spin, wound = 0.65f - 0.4f * (load?.progress ?: 0f), titleSize = 13.sp, thumb = images.firstOrNull()?.thumbPath)
             }
         }
 

@@ -150,7 +150,7 @@ fun BookReader(
         else -> {
             val img = images[i]
             val load = loads[img.idx]
-            PageContent.Photo(i, load?.file ?: img.thumbFile(), load, FileNames.isVideo(img.fileName))
+            PageContent.Photo(i, load?.file ?: img.thumbFile(), load, FileNames.isVideo(img.fileName), img.thumbFile())
         }
     }
 
@@ -392,7 +392,7 @@ private sealed interface PageContent {
     /** 표지: 첫 장 썸네일을 꽉 채우고 제목 */
     data class Cover(val title: String, val thumb: File?) : PageContent
     data class Title(val title: String) : PageContent
-    data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean) : PageContent
+    data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean, val thumb: File? = null) : PageContent
 }
 
 /**
@@ -469,7 +469,16 @@ private fun PaperPage(content: PageContent, isLeft: Boolean, shade: Float, modif
                 Box(inner, contentAlignment = Alignment.Center) {
                     val error = content.load?.error
                     when {
-                        content.video -> Text("영상은 글 정보 화면에서 재생해요", color = INK, textAlign = TextAlign.Center, fontSize = 12.sp)
+                        content.video -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            // 영상 쪽: 썸네일 장면 + 안내
+                            content.thumb?.let {
+                                AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                            }
+                            Text(
+                                "▶ 영상은 글 정보 화면에서 재생해요", color = Color.White, textAlign = TextAlign.Center, fontSize = 11.sp,
+                                modifier = Modifier.background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
                         content.file != null -> AsyncImage(
                             model = content.file, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
                         )

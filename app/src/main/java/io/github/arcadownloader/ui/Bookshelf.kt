@@ -238,7 +238,7 @@ private fun RackCassette(
             .padding(horizontal = 2.dp, vertical = 2.5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        CassetteArt(row.post.title, row.post.id, Modifier.fillMaxSize(), titleSize = 5.sp)
+        CassetteArt(row.post.title, row.post.id, Modifier.fillMaxSize(), titleSize = 5.sp, thumb = row.thumb)
     }
 }
 
@@ -330,7 +330,7 @@ fun PulledBook(
                             .shadow(16.dp, RoundedCornerShape(6.dp))
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { read() },
                     ) {
-                        CassetteArt(p.title, p.id, Modifier.fillMaxSize(), spin = spin, titleSize = 13.sp)
+                        CassetteArt(p.title, p.id, Modifier.fillMaxSize(), spin = spin, titleSize = 13.sp, thumb = row.thumb)
                     }
                 } else {
                     Box(

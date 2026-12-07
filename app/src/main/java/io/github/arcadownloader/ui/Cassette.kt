@@ -35,6 +35,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import kotlin.math.abs
 
 /**
@@ -87,14 +89,23 @@ fun CassetteArt(
     spin: Float = 0f,
     wound: Float = 0.65f,
     titleSize: TextUnit = 7.sp,
+    /** 영상 썸네일 (라벨 가운데 띠에 인쇄된 그림처럼) */
+    thumb: String? = null,
 ) {
     val body = Cassette.body(seed)
     val stripe = Cassette.stripe(seed)
     BoxWithConstraints(modifier.aspectRatio(Cassette.ASPECT)) {
-        Canvas(Modifier.fillMaxSize()) { drawCassette(body, stripe, spin, wound) }
-        // 라벨에 쓴 제목 (위쪽 흰 부분)
         val w = maxWidth
         val h = maxHeight
+        Canvas(Modifier.fillMaxSize()) { drawCassette(body, stripe) }
+        if (thumb != null) {
+            AsyncImage(
+                model = java.io.File(thumb), contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.offset(x = w * 0.065f, y = h * 0.33f).size(w * 0.87f, h * 0.30f),
+            )
+        }
+        Canvas(Modifier.fillMaxSize()) { drawWindow(spin, wound) }
+        // 라벨에 쓴 제목 (위쪽 흰 부분)
         Box(
             Modifier.offset(x = w * 0.10f, y = h * 0.085f).size(w * 0.80f, h * 0.22f),
             contentAlignment = Alignment.Center,
@@ -107,7 +118,7 @@ fun CassetteArt(
     }
 }
 
-private fun DrawScope.drawCassette(body: Color, stripe: Color, spin: Float, wound: Float) {
+private fun DrawScope.drawCassette(body: Color, stripe: Color) {
     val w = size.width
     val h = size.height
     val r = w * 0.035f
@@ -138,6 +149,35 @@ private fun DrawScope.drawCassette(body: Color, stripe: Color, spin: Float, woun
     drawCircle(Color(0xFF2B2622), radius = h * 0.035f, center = Offset(lx + w * 0.045f, h * 0.48f))
     drawCircle(Color(0xFFF4EFE3), radius = h * 0.022f, center = Offset(lx + w * 0.045f, h * 0.48f))
 
+    // 아래 사다리꼴 (테이프가 지나가는 곳)
+    val trap = Path().apply {
+        moveTo(w * 0.17f, h)
+        lineTo(w * 0.23f, h * 0.76f)
+        lineTo(w * 0.77f, h * 0.76f)
+        lineTo(w * 0.83f, h)
+        close()
+    }
+    drawPath(trap, dark)
+    drawPath(trap, Color.Black.copy(alpha = 0.35f), style = Stroke(width = h * 0.008f))
+    for (fx in listOf(0.33f, 0.67f)) drawCircle(Color(0xFF0E0C0A), radius = h * 0.032f, center = Offset(w * fx, h * 0.88f))
+    for (fx in listOf(0.43f, 0.57f)) {
+        drawRect(Color(0xFF0E0C0A), topLeft = Offset(w * fx - h * 0.025f, h * 0.85f), size = Size(h * 0.05f, h * 0.05f))
+    }
+
+    // 나사 5개
+    val screws = listOf(Offset(0.035f, 0.055f), Offset(0.965f, 0.055f), Offset(0.035f, 0.945f), Offset(0.965f, 0.945f), Offset(0.5f, 0.705f))
+    for (s in screws) {
+        val c = Offset(w * s.x, h * s.y)
+        drawCircle(Color(0xFFBFC3C7), radius = h * 0.022f, center = c)
+        drawLine(Color(0xFF6B6F73), Offset(c.x - h * 0.014f, c.y), Offset(c.x + h * 0.014f, c.y), strokeWidth = h * 0.006f)
+        drawLine(Color(0xFF6B6F73), Offset(c.x, c.y - h * 0.014f), Offset(c.x, c.y + h * 0.014f), strokeWidth = h * 0.006f)
+    }
+}
+
+/** 창과 릴 (라벨 그림 위에 그림) */
+private fun DrawScope.drawWindow(spin: Float, wound: Float) {
+    val w = size.width
+    val h = size.height
     // 창 (연기색 투명 플라스틱)
     val wl = w * Cassette.WIN_L
     val wt = h * Cassette.WIN_T
@@ -180,28 +220,4 @@ private fun DrawScope.drawCassette(body: Color, stripe: Color, spin: Float, woun
         Color.Black.copy(alpha = 0.5f), topLeft = Offset(wl, wt), size = Size(ww, wh),
         cornerRadius = CornerRadius(h * 0.05f), style = Stroke(width = h * 0.008f),
     )
-
-    // 아래 사다리꼴 (테이프가 지나가는 곳)
-    val trap = Path().apply {
-        moveTo(w * 0.17f, h)
-        lineTo(w * 0.23f, h * 0.76f)
-        lineTo(w * 0.77f, h * 0.76f)
-        lineTo(w * 0.83f, h)
-        close()
-    }
-    drawPath(trap, dark)
-    drawPath(trap, Color.Black.copy(alpha = 0.35f), style = Stroke(width = h * 0.008f))
-    for (fx in listOf(0.33f, 0.67f)) drawCircle(Color(0xFF0E0C0A), radius = h * 0.032f, center = Offset(w * fx, h * 0.88f))
-    for (fx in listOf(0.43f, 0.57f)) {
-        drawRect(Color(0xFF0E0C0A), topLeft = Offset(w * fx - h * 0.025f, h * 0.85f), size = Size(h * 0.05f, h * 0.05f))
-    }
-
-    // 나사 5개
-    val screws = listOf(Offset(0.035f, 0.055f), Offset(0.965f, 0.055f), Offset(0.035f, 0.945f), Offset(0.965f, 0.945f), Offset(0.5f, 0.705f))
-    for (s in screws) {
-        val c = Offset(w * s.x, h * s.y)
-        drawCircle(Color(0xFFBFC3C7), radius = h * 0.022f, center = c)
-        drawLine(Color(0xFF6B6F73), Offset(c.x - h * 0.014f, c.y), Offset(c.x + h * 0.014f, c.y), strokeWidth = h * 0.006f)
-        drawLine(Color(0xFF6B6F73), Offset(c.x, c.y - h * 0.014f), Offset(c.x, c.y + h * 0.014f), strokeWidth = h * 0.006f)
-    }
 }
