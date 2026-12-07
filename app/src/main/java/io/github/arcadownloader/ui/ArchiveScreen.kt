@@ -110,7 +110,6 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                     title = { Text("보관함") },
                     actions = {
                         if (working) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
-                        TextButton(onClick = { vm.setShelf(!shelf) }) { Text(if (shelf) "목록" else "책장") }
                         TextButton(onClick = { managing = true }) { Text("분류 관리") }
                     },
                 )
@@ -145,6 +144,13 @@ fun ArchiveScreen(vm: ArchiveViewModel, onOpen: (Long) -> Unit) {
                         )
                         androidx.compose.material3.Button(onClick = { migrating = drivePosts }) { Text("모두 텔레그램 + 메가로 옮기기") }
                     }
+                }
+            }
+            item {
+                // 서재 모드(책장) / 디지털 모드(목록)
+                ChipRow {
+                    FilterChip(selected = shelf, onClick = { vm.setShelf(true) }, label = { Text("서재 모드") })
+                    FilterChip(selected = !shelf, onClick = { vm.setShelf(false) }, label = { Text("디지털 모드") })
                 }
             }
             item {
