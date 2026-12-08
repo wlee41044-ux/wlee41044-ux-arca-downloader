@@ -109,6 +109,29 @@ fun TranslateScreen(
             }
         }
     }
+    // 다운로드 폴더 자동 찾기: 화면으로 돌아올 때마다 "…_번역완료.zip" 을 찾아 바로 적용
+    var access by remember { mutableStateOf(AiZipExchange.hasFileAccess(context)) }
+    var resumeTick by remember { mutableStateOf(0) }
+    var autoMsgs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var autoBusy by remember { mutableStateOf(false) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumeTick++ }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(resumeTick) {
+        access = AiZipExchange.hasFileAccess(context)
+        if (access && !autoBusy) {
+            autoBusy = true
+            val r = runCatching { AiZipExchange.autoScan(app) }.getOrDefault(emptyList())
+            autoBusy = false
+            if (r.isNotEmpty()) { autoMsgs = r; refresh++ }
+        }
+    }
+    val readPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { resumeTick++ }
     val rows = books.filter { (doneCounts[it.id] ?: 0) > 0 }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -127,6 +150,32 @@ fun TranslateScreen(
                         enabled = !importBusy,
                     ) { Text(if (importBusy) "읽는 중…" else "번역 ZIP 가져오기") }
                 }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("돌려받은 ZIP 자동 적용", style = MaterialTheme.typography.titleSmall)
+                        if (!access) {
+                            Text(
+                                "AI 앱이 돌려준 「…_번역완료.zip」 을 다운로드 폴더에서 찾아 바로 적용해요. 다른 앱이 받은 파일을 읽으려면 [허용하기] → \"모든 파일 접근 허용\" 을 켜 주세요. (안 켜도 [번역 ZIP 가져오기]로 직접 넣을 수 있어요)",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            OutlinedButton(onClick = {
+                                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                    val i = android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:${context.packageName}"))
+                                    runCatching { context.startActivity(i) }.onFailure {
+                                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                    }
+                                } else readPermission.launch(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                            }) { Text("허용하기") }
+                        } else {
+                            Text(
+                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "이 화면을 열 때마다 다운로드 폴더에서 「…_번역완료.zip」 을 찾아 바로 적용해요.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            for (m in autoMsgs) Text("· $m", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            TextButton(onClick = { resumeTick++ }, enabled = !autoBusy) { Text("지금 찾기") }
+                        }
+                    }
+                }
                 OutlinedButton(
                     onClick = { LangScan.start(app, books, skip = doneCounts.filterValues { it > 0 }.keys) },
                     enabled = scanState?.finished != false,
@@ -143,7 +192,7 @@ fun TranslateScreen(
                             Text("${ex.message} (${ex.done}/${ex.total}쪽)", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             LinearProgressIndicator(progress = { if (ex.total > 0) ex.done.toFloat() / ex.total else 0f }, modifier = Modifier.fillMaxWidth())
                         } else if (ex.zips.isNotEmpty()) {
-                            Text("AI 앱에 ZIP 을 보내고 \"안에 든 지시서대로 해 줘\" 라고 하세요. 여러 개면 하나씩.", style = MaterialTheme.typography.bodySmall)
+                            Text("AI 앱에 ZIP 을 보내고 \"안에 든 지시서대로 해 줘\" 라고 하세요. 여러 개면 하나씩. 돌려받은 「…_번역완료.zip」 을 다운로드 폴더에 받으면 이 화면에서 자동으로 적용해요.", style = MaterialTheme.typography.bodySmall)
                         }
                         for (e in ex.errors) Text("못 만듦 · $e", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         Column(Modifier.heightIn(max = 360.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
@@ -352,6 +401,7 @@ private fun AiImportPreview(imp: AiZipExchange.Import, onClose: () -> Unit, onAp
                     "맞춘 쪽 ${imp.matches.size}쪽" +
                         (if (imp.unmatched > 0) " · 책에 없는 쪽 번호 ${imp.unmatched}개(빼고 적용)" else "") +
                         (if (imp.missingPages > 0) " · 번역본이 없는 쪽 ${imp.missingPages}쪽" else "") +
+                        (if (imp.unchanged > 0) " · 원본 그대로(번역 안 됨)라 뺀 쪽 ${imp.unchanged}쪽" else "") +
                         ". 왼쪽 원본, 오른쪽 번역본. 누르면 크게 보여요. 적용하면 그 쪽의 번역본이 이것으로 바뀌어요.",
                     style = MaterialTheme.typography.bodySmall,
                 )

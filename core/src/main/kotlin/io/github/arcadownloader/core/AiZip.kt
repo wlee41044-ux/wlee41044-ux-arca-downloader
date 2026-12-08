@@ -42,14 +42,16 @@ object AiZip {
         return (0 until total step size).map { it until minOf(it + size, total) }
     }
 
-    fun manifest(archiveId: Long, title: String, pages: Map<String, Long>): String = buildJsonObject {
+    /** [crcs] = 쪽 이름 → 원본 CRC32 (돌려받은 ZIP 에서 번역 안 된(원본 그대로인) 쪽을 가려내려고) */
+    fun manifest(archiveId: Long, title: String, pages: Map<String, Long>, crcs: Map<String, Long> = emptyMap()): String = buildJsonObject {
         put("app", "arca-downloader")
         put("archive", archiveId)
         put("title", title)
         put("pages", buildJsonObject { for ((k, v) in pages) put(k, v) })
+        if (crcs.isNotEmpty()) put("crc", buildJsonObject { for ((k, v) in crcs) put(k, v) })
     }.toString()
 
-    data class Manifest(val archiveId: Long, val title: String, val pages: Map<Int, Long>)
+    data class Manifest(val archiveId: Long, val title: String, val pages: Map<Int, Long>, val crcs: Map<Int, Long> = emptyMap())
 
     fun parseManifest(text: String): Manifest? = runCatching {
         val o = json.parseToJsonElement(text).jsonObject
@@ -58,8 +60,25 @@ object AiZip {
             val no = pageNo(k) ?: return@mapNotNull null
             v.jsonPrimitive.longOrNull?.let { no to it }
         }?.toMap().orEmpty()
-        Manifest(id, o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(), pages)
+        val crcs = (o["crc"] as? JsonObject)?.mapNotNull { (k, v) ->
+            val no = pageNo(k) ?: return@mapNotNull null
+            v.jsonPrimitive.longOrNull?.let { no to it }
+        }?.toMap().orEmpty()
+        Manifest(id, o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(), pages, crcs)
     }.getOrNull()
+
+    /** AI 가 돌려줄 ZIP 이름: 보낸 ZIP 이름 + "_번역완료" */
+    fun doneName(title: String, part: Int, parts: Int) = zipName(title, part, parts).removeSuffix(".zip") + "_번역완료.zip"
+
+    /** 돌려받은 ZIP 이름인지 ("…_번역완료.zip", "…_번역완료_2.zip", 다운로드 중복 "…_번역완료 (1).zip") */
+    fun isDoneName(name: String) = Regex("""_번역완료(_\d+)?( ?\(\d+\))?\.zip$""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+
+    /** 이 앱이 만든(번역 전) ZIP 이름인지: "…_번역용.zip", "…_번역용_2of3.zip" (뒤에 _id 가 붙을 수 있음) */
+    fun isExportName(name: String) = Regex("""_번역용(_\d+of\d+)?(_\d+)?\.zip$""").containsMatchIn(name)
+
+    /** 파일 이름에서 책 제목 부분 (manifest 가 없을 때 책 찾기용) */
+    fun titleOf(zipName: String): String =
+        zipName.substringBeforeLast('.').replace(Regex("""_번역(용|완료).*$"""), "").replace(Regex("""(?i)[_ -]*(ko|kr|korean|translated|번역본?)$"""), "").trim()
 
     /** 묶음 ZIP 이름 (파일 이름에 못 쓰는 글자는 뺌) */
     fun zipName(title: String, part: Int, parts: Int): String {
@@ -70,9 +89,12 @@ object AiZip {
     /** 작업 지시서 (사용자가 Musely 로 다듬은 판, 0.0.82). 맨 위에 이 묶음의 책·쪽 정보 */
     fun prompt(title: String, count: Int, first: Int, last: Int, part: Int, parts: Int): String {
         val range = "p%03d ~ p%03d".format(first, last)
+        val out = doneName(title, part, parts)
         val head = "이 ZIP: 만화 「$title」 의 쪽 그림 ${count}장($range)" + (if (parts > 1) " (전체 ${parts}묶음 중 ${part}번째)" else "") + "\n" +
+            "★ 돌려줄 ZIP 파일 이름은 반드시 「$out」 (글자 하나 바꾸지 말 것 — 앱이 이 이름으로 찾아 자동 적용한다)\n" +
             "(English summary: translate every page of this comic into natural Korean and re-letter it by inpainting and redrawing the art — no pasted boxes — keep file names and image size, return one ZIP.)\n\n"
         return head + PROMPT_BODY.replace("p001.jpg ~ pNNN.jpg", "%s (.jpg 등 원래 확장자 그대로)".format(range))
+            .replace("- 출력: 완성된 ZIP 딱 1개.", "- 출력: 완성된 ZIP 딱 1개. 파일 이름은 「$out」. 나눠서 줄 때는 「${out.removeSuffix(".zip")}_1.zip」, 「…_2.zip」 처럼 뒤에 번호만 붙인다.")
     }
 
     private val PROMPT_BODY = """

@@ -15,6 +15,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipEntry
@@ -77,6 +79,7 @@ object AiZipExchange {
                                 if (z.exists()) File(out, z.nameWithoutExtension + "_" + post.id + ".zip") else z
                             }
                             val names = linkedMapOf<String, Long>()
+                            val crcs = linkedMapOf<String, Long>()
                             ZipOutputStream(zip.outputStream().buffered()).use { zo ->
                                 zo.putNextEntry(ZipEntry(AiZip.PROMPT_FILE))
                                 zo.write(AiZip.prompt(post.title, range.count(), range.first + 1, range.last + 1, pi + 1, ranges.size).toByteArray())
@@ -89,12 +92,22 @@ object AiZipExchange {
                                     val name = AiZip.pageName(i + 1, img.fileName)
                                     names[name] = img.id
                                     zo.putNextEntry(ZipEntry(name))
-                                    file.inputStream().use { it.copyTo(zo) }
+                                    val crc = java.util.zip.CRC32()
+                                    file.inputStream().use { input ->
+                                        val buf = ByteArray(64 * 1024)
+                                        while (true) {
+                                            val r = input.read(buf)
+                                            if (r < 0) break
+                                            crc.update(buf, 0, r)
+                                            zo.write(buf, 0, r)
+                                        }
+                                    }
+                                    crcs[name] = crc.value
                                     zo.closeEntry()
                                     if (file.parentFile == work) file.delete()
                                 }
                                 zo.putNextEntry(ZipEntry(AiZip.MANIFEST))
-                                zo.write(AiZip.manifest(post.id, post.title, names).toByteArray())
+                                zo.write(AiZip.manifest(post.id, post.title, names, crcs).toByteArray())
                                 zo.closeEntry()
                             }
                             st = st.copy(zips = st.zips + zip); export.value = st
@@ -127,7 +140,7 @@ object AiZipExchange {
     // ---- 가져오기 ----
 
     /** 돌려받은 ZIP 에서 꺼낸 그림 하나: 쪽 번호와 파일 */
-    data class Incoming(val pageNo: Int, val file: File)
+    data class Incoming(val pageNo: Int, val file: File, val crc: Long = 0)
 
     /** 미리 보기 한 줄: 맞춘 쪽 */
     data class Match(val pageNo: Int, val image: ArchiveImage, val file: File)
@@ -140,17 +153,30 @@ object AiZipExchange {
         /** 쪽 번호를 못 읽었거나 책에 없는 쪽 번호인 그림 수 */
         val unmatched: Int = 0,
         val missingPages: Int = 0,
+        /** 원본 그대로라(번역 안 됨) 뺀 쪽 수 */
+        val unchanged: Int = 0,
+        /** manifest 의 쪽 ID (있으면) */
+        val ids: Map<Int, Long> = emptyMap(),
     )
 
     private fun importDir(app: ArcaApp) = File(app.cacheDir, "ai-import")
 
-    /** ZIP 을 풀어 쪽 번호를 읽음 (manifest 가 있으면 어느 책인지도) */
+    /** 고른 ZIP 을 풀어 쪽 번호를 읽음 (manifest 나 파일 이름으로 어느 책인지도) */
     suspend fun readZip(app: ArcaApp, uri: Uri): Import = withContext(Dispatchers.IO) {
         val dir = importDir(app).apply { deleteRecursively(); mkdirs() }
+        val name = runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        }.getOrNull().orEmpty()
+        val input = app.contentResolver.openInputStream(uri) ?: throw IOException("파일을 열 수 없어요")
+        readStream(app, input, dir, name)
+    }
+
+    private suspend fun readStream(app: ArcaApp, input: java.io.InputStream, dir: File, zipName: String): Import {
         var manifest: AiZip.Manifest? = null
         val incoming = mutableListOf<Incoming>()
         var total = 0L
-        val input = app.contentResolver.openInputStream(uri) ?: throw IOException("파일을 열 수 없어요")
         ZipInputStream(input.buffered()).use { zin ->
             var n = 0
             while (true) {
@@ -165,6 +191,7 @@ object AiZipExchange {
                     AiZip.isImage(base) -> {
                         val no = AiZip.pageNo(base) ?: continue
                         val f = File(dir, "%04d_%d.%s".format(no, n, base.substringAfterLast('.', "jpg").lowercase()))
+                        val crc = java.util.zip.CRC32()
                         f.outputStream().use { out ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
@@ -172,20 +199,93 @@ object AiZipExchange {
                                 if (r < 0) break
                                 total += r
                                 if (total > 3L * 1024 * 1024 * 1024) throw IOException("ZIP 이 너무 커요")
+                                crc.update(buf, 0, r)
                                 out.write(buf, 0, r)
                             }
                         }
-                        incoming += Incoming(no, f)
+                        incoming += Incoming(no, f, crc.value)
                     }
                 }
             }
         }
         if (incoming.isEmpty()) throw IOException("ZIP 안에 쪽 그림(p001.jpg 같은 이름)이 없어요")
         // 같은 쪽 번호가 여러 개면 나중 것
-        val dedup = incoming.groupBy { it.pageNo }.map { it.value.last() }.sortedBy { it.pageNo }
+        var dedup = incoming.groupBy { it.pageNo }.map { it.value.last() }.sortedBy { it.pageNo }
         val m = manifest
-        val base = Import(m?.archiveId, m?.title.orEmpty(), dedup)
-        if (m != null && app.database.archiveDao().get(m.archiveId) != null) match(app, base, m.archiveId, m.pages) else base.copy(archiveId = null)
+        // 원본과 똑같은 쪽(번역 안 됨)은 뺌
+        val before = dedup.size
+        if (m != null && m.crcs.isNotEmpty()) dedup = dedup.filter { m.crcs[it.pageNo] != it.crc }
+        val unchanged = before - dedup.size
+        dedup.let { kept -> incoming.filter { it !in kept }.forEach { it.file.delete() } }
+        val dao = app.database.archiveDao()
+        // 어느 책인지: manifest → 파일 이름의 제목
+        val bookId = m?.archiveId?.takeIf { dao.get(it) != null } ?: findByTitle(app, AiZip.titleOf(zipName).ifBlank { m?.title.orEmpty() })
+        val base = Import(bookId, m?.title ?: AiZip.titleOf(zipName), dedup, unchanged = unchanged, ids = m?.pages.orEmpty())
+        return if (bookId != null) match(app, base, bookId, base.ids) else base
+    }
+
+    /** 제목이 같은 책 (파일 이름에 못 쓰는 글자는 빼고 비교) */
+    private suspend fun findByTitle(app: ArcaApp, title: String): Long? {
+        if (title.isBlank()) return null
+        fun norm(s: String) = s.replace(Regex("""[\\/:*?"<>|\s_]"""), "").lowercase()
+        val t = norm(title)
+        return app.database.archiveDao().observeDone().first().filter { norm(it.title).take(40) == t.take(40) }.singleOrNull()?.id
+    }
+
+    // ---- 다운로드 폴더 자동 찾기 ----
+
+    /** 다운로드 폴더를 읽을 수 있는지 (Android 11+ 는 "모든 파일 접근") */
+    fun hasFileAccess(context: android.content.Context): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= 30) android.os.Environment.isExternalStorageManager()
+        else androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private val autoLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * 다운로드 폴더(하위 3단계까지)에서 돌려받은 번역 ZIP 을 찾아 바로 적용.
+     * 대상: 이름이 "…_번역완료.zip" 이거나, 이 앱이 만든 이름이 아닌 최근 3일 안의 ZIP. 한 번 본 ZIP(경로·크기·시각)은 다시 안 봄.
+     * 반환: 사람이 볼 결과 문구들.
+     */
+    suspend fun autoScan(app: ArcaApp): List<String> = autoLock.withLock {
+        withContext(Dispatchers.IO) {
+            if (!hasFileAccess(app)) return@withContext emptyList()
+            @Suppress("DEPRECATION")
+            val root = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+            val seenFile = File(app.filesDir, "ai-zip-seen.txt")
+            val seen = (if (seenFile.isFile) seenFile.readLines() else emptyList()).toMutableSet()
+            val now = System.currentTimeMillis()
+            val zips = root.walkTopDown().maxDepth(3).filter { f ->
+                f.isFile && f.name.endsWith(".zip", ignoreCase = true) && f.length() in 1..(3L * 1024 * 1024 * 1024) &&
+                    (AiZip.isDoneName(f.name) || (!AiZip.isExportName(f.name) && now - f.lastModified() < 3L * 24 * 3600 * 1000))
+            }.sortedBy { it.lastModified() }.toList()
+            val out = mutableListOf<String>()
+            for (z in zips) {
+                val key = "${z.path}|${z.length()}|${z.lastModified()}"
+                if (key in seen) continue
+                val dir = File(app.cacheDir, "ai-auto").apply { deleteRecursively(); mkdirs() }
+                try {
+                    val imp = z.inputStream().use { readStream(app, it, dir, z.name) }
+                    when {
+                        imp.archiveId == null -> if (AiZip.isDoneName(z.name)) out += "「${z.name}」 어느 책인지 몰라요 → [번역 ZIP 가져오기]로 직접"
+                        imp.matches.isEmpty() -> if (imp.unchanged > 0) Unit else out += "「${z.name}」 맞는 쪽이 없어요"
+                        else -> {
+                            val n = apply(app, imp.archiveId, imp.matches)
+                            out += "「${imp.title.take(30)}」 번역본 ${n}쪽 자동 적용" + if (imp.unchanged > 0) " (번역 안 된 ${imp.unchanged}쪽 뺌)" else ""
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "자동 찾기: ${z.name}", e)
+                    if (AiZip.isDoneName(z.name)) out += "「${z.name}」 읽지 못했어요: ${e.message}"
+                } finally {
+                    dir.deleteRecursively()
+                }
+                seen += key
+            }
+            if (zips.isNotEmpty()) seenFile.writeText(seen.toList().takeLast(2000).joinToString("\n"))
+            out
+        }
     }
 
     /** 책을 정해 쪽 맞추기 (manifest 의 쪽 ID 가 있으면 그걸, 없으면 책 안 순서) */
