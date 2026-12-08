@@ -132,7 +132,10 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
                     Button(onClick = { if (ready) { pickMode = PickMode.TRANSLATE; picking = true } else askingKey = true }) { Text("+ 책 맡기기") }
                     if (!ready) OutlinedButton(onClick = { askingKey = true }) { Text("AI 키 넣기") }
                 }
-                OutlinedButton(onClick = { LangScan.start(app, books) }, enabled = scanState?.finished != false) { Text("한국어 없는 만화 찾기") }
+                OutlinedButton(onClick = {
+                    // 번역했거나 하는 중인 책은 검사하지 않음
+                    LangScan.start(app, books, skip = doneCounts.filterValues { it > 0 }.keys + latest.keys)
+                }, enabled = scanState?.finished != false) { Text("한국어 없는 만화 찾기") }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 Text("다른 AI 앱으로 번역", style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -354,22 +357,33 @@ private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloade
         val n = st.hangul[b.id]
         n != null && n in 0 until LangScan.HANGUL_MIN && (doneCounts[b.id] ?: 0) < b.imageCount && b.id !in running
     }
-    var chosen by remember(found.map { it.id }) { mutableStateOf(found.map { it.id }.toSet()) }
-    val failed = st.hangul.count { it.value < 0 }
+    // 기본은 이번에 새로 검사한 책만 (예전에 검사해 둔 책은 [예전에 찾은 책도 보기])
+    var showOld by remember { mutableStateOf(false) }
+    val shown = if (showOld) found else found.filter { it.id in st.scanned }
+    var chosen by remember(shown.map { it.id }) { mutableStateOf(shown.map { it.id }.toSet()) }
+    val failed = st.hangul.count { it.key in st.scanned && it.value == -1 }
+    val oldCount = found.size - found.count { it.id in st.scanned }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("한국어 없는 만화 찾기", style = MaterialTheme.typography.titleSmall)
             if (!st.finished) {
-                Text("책마다 가운데쯤 3쪽의 글자를 폰에서 읽어 보는 중 (${st.done}/${st.total}) ${st.current}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("새 책마다 가운데쯤 3쪽의 글자를 폰에서 읽어 보는 중 (${st.done}/${st.total}) ${st.current}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 LinearProgressIndicator(progress = { if (st.total > 0) st.done.toFloat() / st.total else 0f }, modifier = Modifier.fillMaxWidth())
             }
-            if (st.finished || found.isNotEmpty()) {
+            if (st.finished || shown.isNotEmpty()) {
                 Text(
-                    if (found.isEmpty()) "한국어가 없는 (번역 안 한) 책이 없어요" else "한국어가 안 보이는 책 ${found.size}권" + if (failed > 0) " · 검사 못 한 책 ${failed}권" else "",
+                    when {
+                        st.finished && st.total == 0 -> "새로 검사할 책이 없어요 (한 번 검사한 책·영상·번역한 책은 빼요)"
+                        shown.isEmpty() -> "새로 검사한 책 중 한국어가 없는 책이 없어요"
+                        else -> "한국어가 안 보이는 책 ${shown.size}권"
+                    } + (if (failed > 0) " · 검사 못 한 책 ${failed}권" else ""),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (oldCount > 0 && st.finished) TextButton(onClick = { showOld = !showOld }) {
+                    Text(if (showOld) "이번에 찾은 책만" else "예전에 찾은 책도 보기 (${oldCount}권)")
+                }
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                    for (b in found) Row(
+                    for (b in shown) Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().clickable { chosen = if (b.id in chosen) chosen - b.id else chosen + b.id },
                     ) {
@@ -380,15 +394,12 @@ private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloade
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (st.finished && chosen.isNotEmpty()) Button(onClick = {
-                    for (id in found.map { it.id }.filter { it in chosen }) TranslateWorker.enqueue(context, id)
+                    for (id in shown.map { it.id }.filter { it in chosen }) TranslateWorker.enqueue(context, id)
                     android.widget.Toast.makeText(context, "${chosen.size}권을 맡겼어요. 한 권씩 차례로 해요", android.widget.Toast.LENGTH_LONG).show()
                     LangScan.close()
                 }) { Text("${chosen.size}권 한꺼번에 번역 맡기기") }
                 if (!st.finished) TextButton(onClick = { LangScan.cancel() }) { Text("멈추기") }
-                else {
-                    TextButton(onClick = { LangScan.start(app, books, again = true) }) { Text("다시 검사") }
-                    TextButton(onClick = { LangScan.close() }) { Text("닫기") }
-                }
+                else TextButton(onClick = { LangScan.close() }) { Text("닫기") }
             }
         }
     }

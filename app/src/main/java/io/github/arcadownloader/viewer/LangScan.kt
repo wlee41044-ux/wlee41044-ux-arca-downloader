@@ -36,6 +36,8 @@ object LangScan {
     private const val TAG = "LangScan"
     /** 이 글자 수 미만이면 한국어 없음 */
     const val HANGUL_MIN = 4
+    /** 영상 글 표시 */
+    const val VIDEO = -2
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class State(
@@ -43,8 +45,10 @@ object LangScan {
         val total: Int = 0,
         val current: String = "",
         val finished: Boolean = false,
-        /** 책 ID → 한글 글자 수 (-1 = 검사 못 함) */
+        /** 책 ID → 한글 글자 수 (-1 = 검사 못 함, -2 = 영상 글이라 뺌) */
         val hangul: Map<Long, Int> = emptyMap(),
+        /** 이번에 새로 검사한 책 */
+        val scanned: Set<Long> = emptySet(),
     )
 
     val state = MutableStateFlow<State?>(null)
@@ -59,15 +63,15 @@ object LangScan {
     }.getOrDefault(emptyMap())
 
     private fun save(app: ArcaApp, m: Map<Long, Int>) {
-        store(app).writeText(JsonObject(m.filterValues { it >= 0 }.mapKeys { it.key.toString() }.mapValues { JsonPrimitive(it.value) }).toString())
+        store(app).writeText(JsonObject(m.filterValues { it >= 0 || it == VIDEO }.mapKeys { it.key.toString() }.mapValues { JsonPrimitive(it.value) }).toString())
     }
 
-    /** [again] = 이미 검사한 책도 다시 */
-    fun start(app: ArcaApp, books: List<ArchivePost>, again: Boolean = false) {
+    /** 한 번 검사한 책([saved])과 [skip](번역했거나 하는 중인 책)은 빼고 새 책만 검사 */
+    fun start(app: ArcaApp, books: List<ArchivePost>, skip: Set<Long> = emptySet()) {
         job?.cancel()
         job = scope.launch {
-            val result = (if (again) emptyMap() else saved(app)).toMutableMap()
-            val todo = books.filter { it.id !in result }
+            val result = saved(app).toMutableMap()
+            val todo = books.filter { it.id !in result && it.id !in skip }
             var st = State(total = todo.size, hangul = result.toMap())
             state.value = st
             val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
@@ -79,8 +83,8 @@ object LangScan {
                         Log.w(TAG, "검사 실패 ${post.id}", e); -1
                     }
                     result[post.id] = n
-                    if (n >= 0) save(app, result)
-                    st = st.copy(done = i + 1, hangul = result.toMap()); state.value = st
+                    if (n >= 0 || n == VIDEO) save(app, result)
+                    st = st.copy(done = i + 1, hangul = result.toMap(), scanned = st.scanned + post.id); state.value = st
                 }
                 state.value = st.copy(finished = true, current = "")
             } finally {
@@ -98,8 +102,11 @@ object LangScan {
     fun close() { if (state.value?.finished != false) state.value = null }
 
     private suspend fun scanBook(app: ArcaApp, post: ArchivePost, recognizer: com.google.mlkit.vision.text.TextRecognizer, work: File): Int {
-        val pages = app.database.archiveDao().images(post.id).filter { !FileNames.isVideo(it.fileName) }.sortedBy { it.idx }
-        if (pages.isEmpty()) return 0
+        val all = app.database.archiveDao().images(post.id).sortedBy { it.idx }
+        // 영상 글(첫 파일이 영상 = 디스크 케이스, 또는 사진이 없음)은 검사하지 않음
+        if (all.isEmpty() || FileNames.isVideo(all.first().fileName)) return VIDEO
+        val pages = all.filter { !FileNames.isVideo(it.fileName) }
+        if (pages.isEmpty()) return VIDEO
         // 표지·끝(번역 정보·광고)은 피하고 가운데쯤 3장
         val picks = listOf(0.3, 0.5, 0.7).map { (pages.size * it).toInt().coerceIn(0, pages.lastIndex) }.distinct()
         val fetch = PageFetch(app, post)
