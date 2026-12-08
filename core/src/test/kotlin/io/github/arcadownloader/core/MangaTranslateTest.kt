@@ -42,7 +42,7 @@ class MangaTranslateTest {
         assertTrue(body.contains("\"inline_data\""))
         assertTrue(body.contains("\"QUJD\""))
         assertTrue(body.contains("application/json"))
-        assertTrue(MangaTranslate.url(" ").endsWith("/gemini-2.5-flash:generateContent"))
+        assertTrue(MangaTranslate.url(" ").endsWith("/gemini-flash-latest:generateContent"))
     }
 
     @Test
@@ -57,5 +57,18 @@ class MangaTranslateTest {
         val big = MangaTranslate.fitTextPx(100f, 100f, 2, 8f, 40f)
         assertTrue(small < big)
         assertEquals(40f, big)
+    }
+
+    @Test
+    fun picksModel() {
+        fun m(n: String, gen: Boolean = true) = """{"name":"models/$n","supportedGenerationMethods":[${if (gen) "\"generateContent\"" else "\"embedContent\""}]}"""
+        val withAlias = """{"models":[${m("gemini-3.7-flash")},${m("gemini-flash-latest")},${m("text-embedding-004", false)}]}"""
+        assertEquals("gemini-flash-latest", MangaTranslate.pickModel(withAlias))
+        val noAlias = """{"models":[${m("gemini-3.5-flash")},${m("gemini-3.7-flash")},${m("gemini-3.7-flash-lite")},${m("gemini-3.8-flash-preview-09-2026")},${m("gemini-3.7-pro")}]}"""
+        assertEquals("gemini-3.7-flash", MangaTranslate.pickModel(noAlias))
+        val onlyPreview = """{"models":[${m("gemini-4.0-flash-preview")}]}"""
+        assertEquals("gemini-4.0-flash-preview", MangaTranslate.pickModel(onlyPreview))
+        assertEquals(null, MangaTranslate.pickModel("""{"models":[]}"""))
+        assertEquals(null, MangaTranslate.pickModel("oops"))
     }
 }

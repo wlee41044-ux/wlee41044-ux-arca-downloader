@@ -48,33 +48,53 @@ object PageTranslator {
     suspend fun translate(app: ArcaApp, archiveId: Long, imageId: Long, file: File): PageTranslation = lock.withLock {
         withContext(Dispatchers.IO) { cached(app, archiveId, imageId) }?.let { return@withLock it }
         val key = app.settings.geminiKey() ?: throw TranslateKeyError("설정에서 Gemini API 키를 넣어 주세요")
-        val model = app.settings.geminiModel.first()
+        var model = app.settings.geminiModel.first()
         withContext(Dispatchers.IO) {
             val (w, h, jpeg) = shrink(file)
             val body = MangaTranslate.requestBody(android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP), "image/jpeg")
-            val req = Request.Builder().url(MangaTranslate.url(model))
-                .header("x-goog-api-key", key)
-                .post(body.toRequestBody("application/json".toMediaType()))
-                .build()
             val client = app.http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
-            val text = client.newCall(req).await().use { r ->
-                val t = r.body?.string()
-                if (!r.isSuccessful) {
-                    val msg = MangaTranslate.errorMessage(r.code, t)
-                    throw when {
-                        r.code == 429 -> TranslateRateLimit(msg)
-                        r.code == 401 || r.code == 403 || (r.code == 400 && msg.contains("키")) || r.code == 404 -> TranslateKeyError(msg)
-                        else -> IOException(msg)
+            var text: String? = null
+            for (attempt in 0..1) {
+                val req = Request.Builder().url(MangaTranslate.url(model))
+                    .header("x-goog-api-key", key)
+                    .post(body.toRequestBody("application/json".toMediaType()))
+                    .build()
+                val (code, t) = client.newCall(req).await().use { r -> r.code to r.body?.string() }
+                if (code in 200..299) { text = t.orEmpty(); break }
+                // 모델이 없어졌으면(구글이 옛 모델을 내림) 지금 쓸 수 있는 Flash 를 찾아 저장하고 한 번 더
+                if (code == 404 && attempt == 0) {
+                    val found = findModel(client, key)
+                    if (found != null && found != model) {
+                        model = found
+                        app.settings.setGemini(null, found)
+                        continue
                     }
                 }
-                t.orEmpty()
+                val msg = MangaTranslate.errorMessage(code, t)
+                throw when {
+                    code == 429 -> TranslateRateLimit(msg)
+                    code == 401 || code == 403 || (code == 400 && msg.contains("키")) || code == 404 -> TranslateKeyError(msg)
+                    else -> IOException(msg)
+                }
             }
-            val bubbles = MangaTranslate.parse(text)
+            val bubbles = MangaTranslate.parse(text ?: throw IOException("응답 없음"))
             val out = cacheFile(app, archiveId, imageId)
             out.parentFile?.mkdirs()
             out.writeText(MangaTranslate.toCache(w, h, bubbles))
             PageTranslation(w, h, bubbles)
         }
+    }
+
+    /** 키로 쓸 수 있는 모델 목록에서 역식용 Flash 고르기 */
+    private suspend fun findModel(client: okhttp3.OkHttpClient, key: String): String? = runCatching {
+        val req = Request.Builder().url(MangaTranslate.MODELS_URL).header("x-goog-api-key", key).build()
+        client.newCall(req).await().use { r -> if (r.isSuccessful) MangaTranslate.pickModel(r.body?.string().orEmpty()) else null }
+    }.getOrNull()
+
+    /** 설정의 [자동으로 찾기] */
+    suspend fun autoModel(app: ArcaApp): String? {
+        val key = app.settings.geminiKey() ?: return null
+        return withContext(Dispatchers.IO) { findModel(app.http, key) }?.also { app.settings.setGemini(null, it) }
     }
 
     /** 원본 크기와, 긴 변 1600px 이하로 줄인 JPEG */

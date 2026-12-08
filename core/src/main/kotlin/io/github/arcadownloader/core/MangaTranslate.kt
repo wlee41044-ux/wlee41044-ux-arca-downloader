@@ -20,7 +20,9 @@ data class Bubble(val top: Float, val left: Float, val bottom: Float, val right:
  * 위치는 Gemini 방식 box_2d = [ymin, xmin, ymax, xmax] (0~1000).
  */
 object MangaTranslate {
-    const val DEFAULT_MODEL = "gemini-2.5-flash"
+    /** 구글이 늘 최신 Flash 로 바꿔 주는 별칭 (특정 버전 이름은 1년쯤 지나면 없어짐) */
+    const val DEFAULT_MODEL = "gemini-flash-latest"
+    const val MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     val PROMPT = """
@@ -75,6 +77,27 @@ object MangaTranslate {
             if (ko.isEmpty() || y1 <= y0 || x1 <= x0) return@mapNotNull null
             Bubble(y0, x0, y1, x1, o["text"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(), ko)
         }
+    }
+
+    /**
+     * 모델 목록(GET /v1beta/models) 에서 역식에 쓸 모델 고르기: generateContent 되는 Flash 중
+     * 별칭 gemini-flash-latest → 정식(미리보기 아님) 가장 높은 버전 → 미리보기 가장 높은 버전. lite·이미지·음성·임베딩 제외.
+     */
+    fun pickModel(listBody: String): String? {
+        val models = runCatching { json.parseToJsonElement(listBody).jsonObject["models"]?.jsonArray }.getOrNull() ?: return null
+        val names = models.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = o["name"]?.jsonPrimitive?.contentOrNull?.removePrefix("models/") ?: return@mapNotNull null
+            val methods = (o["supportedGenerationMethods"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+            name.takeIf { "generateContent" in methods }
+        }.filter { n ->
+            n.startsWith("gemini") && "flash" in n &&
+                listOf("lite", "image", "tts", "audio", "live", "embedding", "thinking-exp", "8b").none { it in n }
+        }
+        if (DEFAULT_MODEL in names) return DEFAULT_MODEL
+        fun version(n: String) = Regex("""gemini-(\d+(?:\.\d+)?)""").find(n)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val stable = names.filter { "preview" !in it && "exp" !in it && !Regex("""-\d{3,}$""").containsMatchIn(it) }
+        return (stable.ifEmpty { names }).sortedWith(compareByDescending<String> { version(it) }.thenBy { it.length }).firstOrNull()
     }
 
     /** 오류 응답에서 사람이 볼 말 (키 값은 들어 있지 않음) */

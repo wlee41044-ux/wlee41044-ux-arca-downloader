@@ -174,7 +174,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                 }
             }
 
-            SettingsSection("만화 역식 (안경 모드)") {
+            SettingsSection("만화 역식 (번역 맡기기)") {
                 val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
                 val ready by app.settings.geminiReady.collectAsState(initial = false)
                 val model by app.settings.geminiModel.collectAsState(initial = io.github.arcadownloader.core.MangaTranslate.DEFAULT_MODEL)
@@ -182,13 +182,19 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                 var editingKey by remember { mutableStateOf(false) }
                 var editingModel by remember { mutableStateOf(false) }
                 Text(if (ready) "Gemini API 키: 넣어 둠" else "Gemini API 키: 없음")
-                Hint("책 읽기 [⋮] → [안경 모드(역식) 켜기] 를 누르면 보이는 쪽의 말풍선을 찾아 한국어로 바꿔 덮어 써요. 구글 Gemini 무료 키를 써요 (aistudio.google.com → Get API key). 한 번 역식한 쪽은 저장돼서 다시 안 보내요. 무료 사용량은 1분에 몇 쪽 정도예요.")
+                Hint("홈 아래 [번역] 탭에서 책을 맡기면 백그라운드에서 말풍선을 한국어로 역식해 둬요. 구글 Gemini 무료 키를 써요 (aistudio.google.com → Get API key). 무료 사용량은 1분에 몇 쪽 정도예요.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { editingKey = true }) { Text(if (ready) "키 바꾸기" else "키 넣기") }
                     if (ready) OutlinedButton(onClick = { sc.launch { app.settings.setGemini("", null) } }) { Text("키 지우기") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("모델: $model", modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        sc.launch {
+                            val m = io.github.arcadownloader.viewer.PageTranslator.autoModel(app)
+                            android.widget.Toast.makeText(app, if (m != null) "모델: $m" else "모델을 찾지 못했어요 (키 확인)", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }, enabled = ready) { Text("자동으로 찾기") }
                     TextButton(onClick = { editingModel = true }) { Text("바꾸기") }
                 }
                 if (editingKey) TextInputDialog(
@@ -199,7 +205,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                 )
                 if (editingModel) TextInputDialog(
                     title = "역식 모델", initial = model, label = "모델 이름",
-                    hint = "보통은 그대로 두세요. 구글이 모델을 바꾸면(404 오류) 새 이름을 넣어요. 비우면 기본값(${io.github.arcadownloader.core.MangaTranslate.DEFAULT_MODEL}).",
+                    hint = "보통은 그대로 두세요. 모델이 없어지면(404) 앱이 알아서 쓸 수 있는 Flash 모델을 찾아 바꿔요. 비우면 기본값(${io.github.arcadownloader.core.MangaTranslate.DEFAULT_MODEL}).",
                     confirm = "저장", onDismiss = { editingModel = false },
                     onConfirm = { v -> editingModel = false; sc.launch { app.settings.setGemini(null, v) } },
                 )
