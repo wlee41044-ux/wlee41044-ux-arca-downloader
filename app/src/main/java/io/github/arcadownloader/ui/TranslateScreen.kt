@@ -253,16 +253,15 @@ private enum class PickMode { ZIP, IMPORT }
 /** 한국어 없는 만화 찾기: 검사 진행 → 다 되면 한국어가 적은 책들을 골라 한꺼번에 ZIP 만들기 */
 @Composable
 private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloader.data.ArchivePost>, doneCounts: Map<Long, Int>, onZip: (List<Long>) -> Unit) {
-    // 한글 비율 30% 미만 + 아직 번역본이 다 있지 않음
+    // 한국어가 1등이 아님 + 아직 번역본이 다 있지 않음
     val found = books.filter { b ->
-        val n = st.hangul[b.id]
-        n != null && n in 0 until LangScan.HANGUL_MIN && (doneCounts[b.id] ?: 0) < b.imageCount
+        st.results[b.id]?.needsTranslation == true && (doneCounts[b.id] ?: 0) < b.imageCount
     }
     // 기본은 이번에 새로 검사한 책만 (예전에 검사해 둔 책은 [예전에 찾은 책도 보기])
     var showOld by remember { mutableStateOf(false) }
     val shown = if (showOld) found else found.filter { it.id in st.scanned }
     var chosen by remember(shown.map { it.id }) { mutableStateOf(shown.map { it.id }.toSet()) }
-    val failed = st.hangul.count { it.key in st.scanned && it.value == -1 }
+    val failed = st.results.count { it.key in st.scanned && it.value.failed }
     val oldCount = found.size - found.count { it.id in st.scanned }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -275,8 +274,8 @@ private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloade
                 Text(
                     when {
                         st.finished && st.total == 0 -> "새로 검사할 책이 없어요 (한 번 검사한 책·영상·번역한 책은 빼요)"
-                        shown.isEmpty() -> "새로 검사한 책 중 한국어가 30% 미만인 책이 없어요"
-                        else -> "한국어가 30% 미만인 책 ${shown.size}권"
+                        shown.isEmpty() -> "새로 검사한 책은 모두 한국어가 가장 많아요"
+                        else -> "한국어가 가장 많지 않은 책 ${shown.size}권"
                     } + (if (failed > 0) " · 검사 못 한 책 ${failed}권" else ""),
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -289,7 +288,9 @@ private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloade
                         modifier = Modifier.fillMaxWidth().clickable { chosen = if (b.id in chosen) chosen - b.id else chosen + b.id },
                     ) {
                         androidx.compose.material3.Checkbox(checked = b.id in chosen, onCheckedChange = { chosen = if (it) chosen + b.id else chosen - b.id })
-                        Text("${b.title} (${b.imageCount}쪽)", maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        val c = st.results[b.id]
+                        val langs = c?.let { "한 ${it.ko} · 일·중 ${it.cjk} · 영 ${it.latin}" }.orEmpty()
+                        Text("${b.title} (${b.imageCount}쪽)\n$langs", maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
