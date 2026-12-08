@@ -50,6 +50,28 @@ object AiZipExchange {
 
     private fun exportDir(app: ArcaApp) = File(app.cacheDir, "ai-zip")
 
+    // ---- 번역 코드: 책마다 "몇 번째로 번역 맡긴 책" 번호 (N[MGTL]). filesDir/ai-zip-codes.txt 에 "책ID=번호" ----
+    private val codeLock = Any()
+    private fun codesFile(app: ArcaApp) = File(app.filesDir, "ai-zip-codes.txt")
+    private fun readCodes(app: ArcaApp): Map<Long, Int> = codesFile(app).takeIf { it.isFile }?.readLines().orEmpty().mapNotNull { l ->
+        val (a, b) = l.split('=').takeIf { it.size == 2 } ?: return@mapNotNull null
+        (a.trim().toLongOrNull() ?: return@mapNotNull null) to (b.trim().toIntOrNull() ?: return@mapNotNull null)
+    }.toMap()
+
+    /** 이 책의 번역 코드 번호 (처음이면 다음 번호를 줌, 같은 책은 늘 같은 번호) */
+    fun codeFor(app: ArcaApp, archiveId: Long): Int = synchronized(codeLock) {
+        val codes = readCodes(app)
+        codes[archiveId] ?: ((codes.values.maxOrNull() ?: 0) + 1).also { n ->
+            codesFile(app).appendText("$archiveId=$n\n")
+        }
+    }
+
+    /** 번역 코드 번호 → 책 ID */
+    fun bookOfCode(app: ArcaApp, code: Int): Long? = synchronized(codeLock) { readCodes(app).entries.firstOrNull { it.value == code }?.key }
+
+    /** 책 ID → 번역 코드 번호 (없으면 null) */
+    fun codeOf(app: ArcaApp, archiveId: Long): Int? = synchronized(codeLock) { readCodes(app)[archiveId] }
+
     /** 책들([archiveIds], 차례로)을 [chunk] 쪽씩 나눠 ZIP 으로 (0 = 책마다 하나) */
     fun startExport(app: ArcaApp, archiveIds: List<Long>, chunk: Int) {
         exportJob?.cancel()
@@ -73,8 +95,9 @@ object AiZipExchange {
                         val fetch = PageFetch(app, post)
                         val viewDir = ViewCache.dir(app, post.id)
                         val ranges = AiZip.chunks(pages.size, chunk)
+                        val code = codeFor(app, post.id)
                         for ((pi, range) in ranges.withIndex()) {
-                            val zip = File(out, AiZip.zipName(post.title, pi + 1, ranges.size)).let { z ->
+                            val zip = File(out, AiZip.zipName(post.title, pi + 1, ranges.size, code)).let { z ->
                                 // 같은 이름(제목이 같은 책)이면 번호를 붙임
                                 if (z.exists()) File(out, z.nameWithoutExtension + "_" + post.id + ".zip") else z
                             }
@@ -82,7 +105,7 @@ object AiZipExchange {
                             val crcs = linkedMapOf<String, Long>()
                             ZipOutputStream(zip.outputStream().buffered()).use { zo ->
                                 zo.putNextEntry(ZipEntry(AiZip.PROMPT_FILE))
-                                zo.write(AiZip.prompt(post.title, range.count(), range.first + 1, range.last + 1, pi + 1, ranges.size).toByteArray())
+                                zo.write(AiZip.prompt(post.title, range.count(), range.first + 1, range.last + 1, pi + 1, ranges.size, code).toByteArray())
                                 zo.closeEntry()
                                 for (i in range) {
                                     val img = pages[i]
@@ -218,9 +241,11 @@ object AiZipExchange {
         val unchanged = before - dedup.size
         dedup.let { kept -> incoming.filter { it !in kept }.forEach { it.file.delete() } }
         val dao = app.database.archiveDao()
-        // 어느 책인지: manifest → 파일 이름의 제목
-        val bookId = m?.archiveId?.takeIf { dao.get(it) != null } ?: findByTitle(app, AiZip.titleOf(zipName).ifBlank { m?.title.orEmpty() })
-        val base = Import(bookId, m?.title ?: AiZip.titleOf(zipName), dedup, unchanged = unchanged, ids = m?.pages.orEmpty())
+        // 어느 책인지: manifest → 파일 이름의 번역 코드(N[MGTL]) → 파일 이름의 제목
+        val bookId = m?.archiveId?.takeIf { dao.get(it) != null }
+            ?: AiZip.codeOf(zipName)?.let { bookOfCode(app, it) }?.takeIf { dao.get(it) != null }
+            ?: findByTitle(app, AiZip.titleOf(zipName).ifBlank { m?.title.orEmpty() })
+        val base = Import(bookId, m?.title ?: bookId?.let { dao.get(it)?.title } ?: AiZip.titleOf(zipName), dedup, unchanged = unchanged, ids = m?.pages.orEmpty())
         return if (bookId != null) match(app, base, bookId, base.ids) else base
     }
 
@@ -243,7 +268,7 @@ object AiZipExchange {
 
     /**
      * 다운로드 폴더(하위 3단계까지)에서 돌려받은 번역 ZIP 을 찾아 바로 적용.
-     * 대상: 이름이 "…_번역완료.zip" 이거나, 이 앱이 만든 이름이 아닌 최근 3일 안의 ZIP. 한 번 본 ZIP(경로·크기·시각)은 다시 안 봄.
+     * 대상: 이름에 번역 코드(N[MGTL])가 있거나 "…_번역완료.zip" 이거나, 이 앱이 만든 이름이 아닌 최근 3일 안의 ZIP. 한 번 본 ZIP(경로·크기·시각)은 다시 안 봄.
      * 반환: 사람이 볼 결과 문구들.
      */
     suspend fun autoScan(app: ArcaApp): List<String> = autoLock.withLock {

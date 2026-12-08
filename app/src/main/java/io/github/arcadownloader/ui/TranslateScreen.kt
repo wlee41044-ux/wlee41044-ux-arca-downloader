@@ -109,7 +109,7 @@ fun TranslateScreen(
             }
         }
     }
-    // 다운로드 폴더 자동 찾기: 화면으로 돌아올 때마다 "…_번역완료.zip" 을 찾아 바로 적용
+    // 다운로드 폴더 자동 찾기: 화면으로 돌아올 때마다 번역 코드(N[MGTL])가 붙은 ZIP 을 찾아 바로 적용
     var access by remember { mutableStateOf(AiZipExchange.hasFileAccess(context)) }
     var resumeTick by remember { mutableStateOf(0) }
     var autoMsgs by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -155,7 +155,7 @@ fun TranslateScreen(
                         Text("돌려받은 ZIP 자동 적용", style = MaterialTheme.typography.titleSmall)
                         if (!access) {
                             Text(
-                                "AI 앱이 돌려준 「…_번역완료.zip」 을 다운로드 폴더에서 찾아 바로 적용해요. 다른 앱이 받은 파일을 읽으려면 [허용하기] → \"모든 파일 접근 허용\" 을 켜 주세요. (안 켜도 [번역 ZIP 가져오기]로 직접 넣을 수 있어요)",
+                                "AI 앱이 돌려준 「(한국어 제목) 3[MGTL].zip」 처럼 번역 코드가 붙은 ZIP 을 다운로드 폴더에서 찾아 바로 적용해요. 다른 앱이 받은 파일을 읽으려면 [허용하기] → \"모든 파일 접근 허용\" 을 켜 주세요. (안 켜도 [번역 ZIP 가져오기]로 직접 넣을 수 있어요)",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             OutlinedButton(onClick = {
@@ -168,7 +168,7 @@ fun TranslateScreen(
                             }) { Text("허용하기") }
                         } else {
                             Text(
-                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "이 화면을 열 때마다 다운로드 폴더에서 「…_번역완료.zip」 을 찾아 바로 적용해요.",
+                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "이 화면을 열 때마다 다운로드 폴더에서 번역 코드(예 3[MGTL])가 붙은 ZIP 을 찾아 바로 적용해요.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             for (m in autoMsgs) Text("· $m", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -192,7 +192,7 @@ fun TranslateScreen(
                             Text("${ex.message} (${ex.done}/${ex.total}쪽)", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             LinearProgressIndicator(progress = { if (ex.total > 0) ex.done.toFloat() / ex.total else 0f }, modifier = Modifier.fillMaxWidth())
                         } else if (ex.zips.isNotEmpty()) {
-                            Text("AI 앱에 ZIP 을 보내고 \"안에 든 지시서대로 해 줘\" 라고 하세요. 여러 개면 하나씩. 돌려받은 「…_번역완료.zip」 을 다운로드 폴더에 받으면 이 화면에서 자동으로 적용해요.", style = MaterialTheme.typography.bodySmall)
+                            Text("AI 앱에 ZIP 을 보내고 \"안에 든 지시서대로 해 줘\" 라고 하세요. 여러 개면 하나씩. 돌려받은 「(한국어 제목) N[MGTL].zip」 을 다운로드 폴더에 받으면 이 화면에서 자동으로 적용해요.", style = MaterialTheme.typography.bodySmall)
                         }
                         for (e in ex.errors) Text("못 만듦 · $e", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         Column(Modifier.heightIn(max = 360.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
@@ -217,7 +217,7 @@ fun TranslateScreen(
         items(rows, key = { it.id }) { b ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text((AiZipExchange.codeOf(app, b.id)?.let { "$it[MGTL] " } ?: "") + b.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("번역본 ${doneCounts[b.id] ?: 0} / ${b.imageCount}쪽", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = { onRead(b.id) }) { Text("번역본 읽기") }

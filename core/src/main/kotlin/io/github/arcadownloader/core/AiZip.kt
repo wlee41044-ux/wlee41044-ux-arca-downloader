@@ -67,34 +67,46 @@ object AiZip {
         Manifest(id, o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(), pages, crcs)
     }.getOrNull()
 
-    /** AI 가 돌려줄 ZIP 이름: 보낸 ZIP 이름 + "_번역완료" */
-    fun doneName(title: String, part: Int, parts: Int) = zipName(title, part, parts).removeSuffix(".zip") + "_번역완료.zip"
+    /** 책마다 붙는 번역 코드: 몇 번째로 번역 맡긴 책인지 + [MGTL] (예 "3[MGTL]") */
+    fun code(n: Int) = "$n[MGTL]"
 
-    /** 돌려받은 ZIP 이름인지 ("…_번역완료.zip", "…_번역완료_2.zip", 다운로드 중복 "…_번역완료 (1).zip") */
-    fun isDoneName(name: String) = Regex("""_번역완료(_\d+)?( ?\(\d+\))?\.zip$""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+    /** 이름에서 번역 코드 번호. AI 앱이 괄호를 바꾸거나 빼도 찾음: 3[MGTL], 3(MGTL), 3_MGTL_, 3 MGTL, 3【mgtl】 */
+    fun codeOf(name: String): Int? =
+        Regex("""(?i)(?<![0-9])(\d{1,6})\s*[\[(（【{<_\- ]?\s*MGTL(?![a-z])""").find(name)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+
+    /** AI 가 돌려줄 ZIP 이름: 한국어로 번역한 제목 + 공백 + 코드 (예 "고양이의 하루 3[MGTL].zip") */
+    fun doneName(koreanTitle: String, code: Int) = "${koreanTitle.trim()} ${code(code)}.zip"
+
+    /** 돌려받은 ZIP 이름인지: 코드가 있고 이 앱이 만든 이름이 아니거나, 예전 규칙 "…_번역완료.zip" (뒤에 _2, " (1)" 가능) */
+    fun isDoneName(name: String) = (codeOf(name) != null && !isExportName(name)) ||
+        Regex("""_번역완료(_\d+)?( ?\(\d+\))?\.zip$""", RegexOption.IGNORE_CASE).containsMatchIn(name)
 
     /** 이 앱이 만든(번역 전) ZIP 이름인지: "…_번역용.zip", "…_번역용_2of3.zip" (뒤에 _id 가 붙을 수 있음) */
     fun isExportName(name: String) = Regex("""_번역용(_\d+of\d+)?(_\d+)?\.zip$""").containsMatchIn(name)
 
     /** 파일 이름에서 책 제목 부분 (manifest 가 없을 때 책 찾기용) */
     fun titleOf(zipName: String): String =
-        zipName.substringBeforeLast('.').replace(Regex("""_번역(용|완료).*$"""), "").replace(Regex("""(?i)[_ -]*(ko|kr|korean|translated|번역본?)$"""), "").trim()
+        zipName.substringBeforeLast('.').replace(Regex("""_번역(용|완료).*$"""), "")
+            .replace(Regex("""(?i)\s*(?<![0-9])\d{1,6}\s*[\[(（【{<_\- ]?\s*MGTL(?![a-z])[\])）】}>_]?.*$"""), "").replace(Regex("""(?i)[_ -]*(ko|kr|korean|translated|번역본?)$"""), "").trim()
 
     /** 묶음 ZIP 이름 (파일 이름에 못 쓰는 글자는 뺌) */
-    fun zipName(title: String, part: Int, parts: Int): String {
-        val t = title.replace(Regex("""[\\/:*?"<>|\n\r\t]"""), " ").trim().take(40).ifEmpty { "book" }
+    fun zipName(title: String, part: Int, parts: Int, code: Int? = null): String {
+        val t = title.replace(Regex("""[\\/:*?"<>|\n\r\t]"""), " ").trim().take(40).ifEmpty { "book" } +
+            (code?.let { " " + code(it) } ?: "")
         return if (parts > 1) "${t}_번역용_${part}of$parts.zip" else "${t}_번역용.zip"
     }
 
     /** 작업 지시서 (사용자가 Musely 로 다듬은 판, 0.0.82). 맨 위에 이 묶음의 책·쪽 정보 */
-    fun prompt(title: String, count: Int, first: Int, last: Int, part: Int, parts: Int): String {
+    fun prompt(title: String, count: Int, first: Int, last: Int, part: Int, parts: Int, code: Int): String {
         val range = "p%03d ~ p%03d".format(first, last)
-        val out = doneName(title, part, parts)
-        val head = "이 ZIP: 만화 「$title」 의 쪽 그림 ${count}장($range)" + (if (parts > 1) " (전체 ${parts}묶음 중 ${part}번째)" else "") + "\n" +
-            "★ 돌려줄 ZIP 파일 이름은 반드시 「$out」 (글자 하나 바꾸지 말 것 — 앱이 이 이름으로 찾아 자동 적용한다)\n" +
+        val tag = code(code)
+        val out = "(제목을 한국어로 번역한 것) $tag.zip"
+        val head = "이 ZIP: 만화 「$title」 의 쪽 그림 ${count}장($range)" + (if (parts > 1) " (전체 ${parts}묶음 중 ${part}번째)" else "") + " · 번역 코드 $tag\n" +
+            "★ 돌려줄 ZIP 파일 이름은 반드시 「제목을 한국어로 번역한 것 + 공백 + $tag + .zip」. 예: 원제가 「猫の一日」 이면 「고양이의 하루 $tag.zip」. " +
+            "코드 「$tag」 는 숫자·대괄호·대문자까지 글자 하나 바꾸지 말 것 — 앱이 이 코드로 책을 찾아 자동 적용한다. 파일 이름에 못 쓰는 글자(\\ / : * ? \" < > |)는 빼라.\n" +
             "(English summary: translate every page of this comic into natural Korean and re-letter it by inpainting and redrawing the art — no pasted boxes — keep file names and image size, return one ZIP.)\n\n"
         return head + PROMPT_BODY.replace("p001.jpg ~ pNNN.jpg", "%s (.jpg 등 원래 확장자 그대로)".format(range))
-            .replace("- 출력: 완성된 ZIP 딱 1개.", "- 출력: 완성된 ZIP 딱 1개. 파일 이름은 「$out」. 나눠서 줄 때는 「${out.removeSuffix(".zip")}_1.zip」, 「…_2.zip」 처럼 뒤에 번호만 붙인다.")
+            .replace("- 출력: 완성된 ZIP 딱 1개.", "- 출력: 완성된 ZIP 딱 1개. 파일 이름은 「$out」. 나눠서 줄 때는 「… ${tag}_1.zip」, 「… ${tag}_2.zip」 처럼 코드 뒤에 번호만 붙인다.")
     }
 
     private val PROMPT_BODY = """

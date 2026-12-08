@@ -40,7 +40,7 @@ class AiZipTest {
 
     @Test
     fun promptAndZipName() {
-        val p = AiZip.prompt("책", 10, 11, 20, 2, 3)
+        val p = AiZip.prompt("책", 10, 11, 20, 2, 3, 4)
         assertTrue(p.contains("p011 ~ p020"))
         assertTrue(p.contains("2번째"))
         assertTrue(p.contains("효과음"))
@@ -61,13 +61,23 @@ class AiZipTest {
         assertFalse(AiZip.isExportName("translated.zip"))
         assertEquals("책 제목", AiZip.titleOf("책 제목_번역용_2of3_ko.zip"))
         assertEquals("책 제목", AiZip.titleOf("책 제목_translated.zip"))
-        assertEquals("책_번역용_2of3_번역완료.zip", AiZip.doneName("책", 2, 3))
+        assertEquals("고양이의 하루 3[MGTL].zip", AiZip.doneName("고양이의 하루", 3))
+        assertEquals("猫 3[MGTL]_번역용_2of3.zip", AiZip.zipName("猫", 2, 3, 3))
+        assertEquals(3, AiZip.codeOf("고양이의 하루 3[MGTL].zip"))
+        assertEquals(12, AiZip.codeOf("고양이 12(MGTL)_2 (1).zip"))
+        assertEquals(7, AiZip.codeOf("x_7_mgtl_.zip"))
+        assertEquals(null, AiZip.codeOf("p012.zip"))
+        assertEquals(null, AiZip.codeOf("1[MGTLX].zip"))
+        assertTrue(AiZip.isDoneName("고양이의 하루 3[MGTL].zip"))
+        assertTrue(AiZip.isDoneName("고양이의 하루 3[MGTL]_2.zip"))
+        assertFalse(AiZip.isDoneName("猫 3[MGTL]_번역용_2of3.zip"))
+        assertEquals("고양이의 하루", AiZip.titleOf("고양이의 하루 3[MGTL]_2.zip"))
         assertTrue(AiZip.isDoneName("책_번역용_2of3_번역완료.zip"))
         assertTrue(AiZip.isDoneName("책_번역용_번역완료_2.zip"))
         assertTrue(AiZip.isDoneName("책_번역용_번역완료 (1).zip"))
         assertFalse(AiZip.isDoneName("책_번역용.zip"))
         assertFalse(AiZip.isExportName("책_번역용_2of3_번역완료.zip"))
         assertEquals("책", AiZip.titleOf("책_번역완료.zip"))
-        assertTrue(AiZip.prompt("책", 5, 1, 5, 1, 2).contains("책_번역용_1of2_번역완료.zip"))
+        assertTrue(AiZip.prompt("책", 5, 1, 5, 1, 2, 9).contains("고양이의 하루 9[MGTL].zip"))
     }
 }
