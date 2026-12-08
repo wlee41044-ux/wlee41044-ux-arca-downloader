@@ -52,7 +52,7 @@ object PageTranslator {
         withContext(Dispatchers.IO) {
             val (w, h, jpeg) = shrink(file)
             val body = MangaTranslate.requestBody(android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP), "image/jpeg")
-            val client = app.http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+            val client = app.http.newBuilder().readTimeout(240, TimeUnit.SECONDS).build()
             var text: String? = null
             for (attempt in 0..1) {
                 val req = Request.Builder().url(MangaTranslate.url(model))

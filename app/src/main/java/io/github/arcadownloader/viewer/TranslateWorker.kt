@@ -46,8 +46,11 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
         else ForegroundInfo(id, n)
     }
 
+    /** 마지막으로 실패한 쪽의 이유 (칸에 보여 줌) */
+    private var lastError: String? = null
+
     private suspend fun report(done: Int, total: Int, failed: Int, message: String) {
-        setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total, KEY_FAILED to failed, KEY_MESSAGE to message))
+        setProgress(workDataOf(KEY_DONE to done, KEY_TOTAL to total, KEY_FAILED to failed, KEY_MESSAGE to message, KEY_ERROR to lastError))
         runCatching { setForeground(foreground("번역 중 $done/$total", done, total)) }
     }
 
@@ -76,6 +79,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "원본 받기 실패 ${img.idx}", e)
+                    lastError = "${img.idx}쪽 원본 받기: ${e.message ?: e.javaClass.simpleName}"
                     failed++
                     continue
                 }
@@ -96,6 +100,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
                         return fail(e.message ?: "API 키 오류")
                     } catch (e: Exception) {
                         Log.w(TAG, "역식 실패 ${img.idx}", e)
+                        lastError = "${img.idx}쪽: ${e.message ?: e.javaClass.simpleName}"
                         if (++tries >= 2) { failed++; break }
                         delay(3000)
                     }
@@ -105,8 +110,8 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
         } finally {
             withContext(Dispatchers.IO) { work.deleteRecursively() }
         }
-        val msg = if (failed > 0) "다 했어요 (${failed}쪽 실패)" else "다 했어요"
-        return Result.success(workDataOf(KEY_DONE to done, KEY_TOTAL to total, KEY_FAILED to failed, KEY_MESSAGE to msg))
+        val msg = if (failed > 0) "끝까지 했어요 (${failed}쪽 실패, [이어서]로 실패한 쪽만 다시)" else "다 했어요"
+        return Result.success(workDataOf(KEY_DONE to done, KEY_TOTAL to total, KEY_FAILED to failed, KEY_MESSAGE to msg, KEY_ERROR to lastError))
     }
 
     private fun fail(message: String) = Result.failure(workDataOf(KEY_MESSAGE to message))
@@ -179,6 +184,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
         const val KEY_TOTAL = "total"
         const val KEY_FAILED = "failed"
         const val KEY_MESSAGE = "message"
+        const val KEY_ERROR = "error"
 
         fun name(archiveId: Long) = "translate-$archiveId"
         fun tagFor(archiveId: Long) = "translate-a$archiveId"

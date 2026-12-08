@@ -100,6 +100,9 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
             val p = info?.progress
             val running = info != null && !info.state.isFinished
             val done = if (running && p != null && p.getInt(TranslateWorker.KEY_TOTAL, 0) > 0) p.getInt(TranslateWorker.KEY_DONE, 0) else saved
+            val data = if (running) p else info?.outputData
+            val failed = data?.getInt(TranslateWorker.KEY_FAILED, 0) ?: 0
+            val lastError = data?.getString(TranslateWorker.KEY_ERROR)
             val status = when {
                 info == null -> "역식 $saved/${pages}쪽"
                 info.state == WorkInfo.State.ENQUEUED -> "대기 중 (인터넷 연결되면 시작)"
@@ -112,8 +115,10 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text("역식한 쪽 $done / $pages · $status", style = MaterialTheme.typography.bodySmall)
-                    if (running) LinearProgressIndicator(progress = { if (pages > 0) done.toFloat() / pages else 0f }, modifier = Modifier.fillMaxWidth())
+                    Text("역식한 쪽 $done / $pages" + (if (failed > 0) " · 실패 ${failed}쪽" else "") + " · $status", style = MaterialTheme.typography.bodySmall)
+                    if (failed > 0 && lastError != null) Text("실패 이유: $lastError", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    // 게이지 = 지나간 쪽 (성공 + 실패)
+                    if (running) LinearProgressIndicator(progress = { if (pages > 0) (done + failed).toFloat() / pages else 0f }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = { onRead(b.id) }, enabled = done > 0) { Text("번역본 읽기") }
                         if (running) TextButton(onClick = { TranslateWorker.cancel(context, b.id) }) { Text("멈추기") }
