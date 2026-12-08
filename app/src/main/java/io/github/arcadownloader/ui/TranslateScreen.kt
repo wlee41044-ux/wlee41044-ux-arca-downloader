@@ -169,6 +169,8 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
     }
 
     picking?.let { mode ->
+        // ZIP 만들기는 여러 권 고르기 (체크), 가져온 ZIP 의 책 정하기는 한 권 누르기
+        var sel by remember(mode) { mutableStateOf<Set<Long>>(emptySet()) }
         AlertDialog(
             onDismissRequest = { picking = null; if (mode == PickMode.IMPORT && importState?.archiveId == null) { importState = null; AiZipExchange.discardImport(app) } },
             title = { Text(if (mode == PickMode.ZIP) "ZIP 으로 보낼 책 고르기" else "이 번역 ZIP 은 어느 책인가요?") },
@@ -177,21 +179,38 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
                 else LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(books, key = { it.id }) { b ->
                         val n = doneCounts[b.id] ?: 0
-                        Text(
-                            b.title + if (n > 0) "  (번역본 $n/${b.imageCount})" else "",
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        val label = b.title + if (n > 0) "  (번역본 $n/${b.imageCount})" else "  (${b.imageCount}쪽)"
+                        if (mode == PickMode.ZIP) Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { sel = if (b.id in sel) sel - b.id else sel + b.id },
+                        ) {
+                            androidx.compose.material3.Checkbox(checked = b.id in sel, onCheckedChange = { sel = if (it) sel + b.id else sel - b.id })
+                            Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        } else Text(
+                            label, maxLines = 2, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth().clickable {
                                 picking = null
-                                when (mode) {
-                                    PickMode.ZIP -> chunkFor = listOf(b.id)
-                                    PickMode.IMPORT -> importState?.let { imp -> scope.launch { importState = AiZipExchange.match(app, imp, b.id) } }
-                                }
+                                importState?.let { imp -> scope.launch { importState = AiZipExchange.match(app, imp, b.id) } }
                             }.padding(vertical = 10.dp),
                         )
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { picking = null }) { Text("닫기") } },
+            confirmButton = {
+                if (mode == PickMode.ZIP) Button(onClick = {
+                    picking = null
+                    chunkFor = books.map { it.id }.filter { it in sel }
+                }, enabled = sel.isNotEmpty()) { Text("${sel.size}권 ZIP 만들기") }
+                else TextButton(onClick = { picking = null }) { Text("닫기") }
+            },
+            dismissButton = {
+                if (mode == PickMode.ZIP) Row {
+                    TextButton(onClick = { sel = if (sel.size == books.size) emptySet() else books.map { it.id }.toSet() }) {
+                        Text(if (sel.size == books.size) "모두 풀기" else "모두")
+                    }
+                    TextButton(onClick = { picking = null }) { Text("닫기") }
+                }
+            },
         )
     }
     chunkFor?.let { ids ->
@@ -258,7 +277,8 @@ private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloade
         st.results[b.id]?.needsTranslation == true && (doneCounts[b.id] ?: 0) < b.imageCount
     }
     // 기본은 이번에 새로 검사한 책만 (예전에 검사해 둔 책은 [예전에 찾은 책도 보기])
-    var showOld by remember { mutableStateOf(false) }
+    // 새로 검사한 책이 없으면 예전 결과를 바로 보여 줌
+    var showOld by remember(st.finished, st.scanned.isEmpty()) { mutableStateOf(st.finished && st.scanned.isEmpty()) }
     val shown = if (showOld) found else found.filter { it.id in st.scanned }
     var chosen by remember(shown.map { it.id }) { mutableStateOf(shown.map { it.id }.toSet()) }
     val failed = st.results.count { it.key in st.scanned && it.value.failed }
@@ -273,7 +293,8 @@ private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloade
             if (st.finished || shown.isNotEmpty()) {
                 Text(
                     when {
-                        st.finished && st.total == 0 -> "새로 검사할 책이 없어요 (한 번 검사한 책·영상·번역한 책은 빼요)"
+                        st.finished && st.total == 0 && shown.isEmpty() -> "새로 검사할 책이 없어요 (한 번 검사한 책·영상·번역한 책은 빼요)"
+                        st.total == 0 || showOld -> "번역할 책 (한국어가 가장 많지 않은 책) ${shown.size}권"
                         shown.isEmpty() -> "새로 검사한 책은 모두 한국어가 가장 많아요"
                         else -> "한국어가 가장 많지 않은 책 ${shown.size}권"
                     } + (if (failed > 0) " · 검사 못 한 책 ${failed}권" else ""),
