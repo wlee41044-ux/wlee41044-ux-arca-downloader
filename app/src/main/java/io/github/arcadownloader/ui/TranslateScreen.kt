@@ -62,7 +62,7 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
     LaunchedEffect(infos) {
         doneCounts = withContext(Dispatchers.IO) {
             File(app.filesDir, "translations").listFiles()?.mapNotNull { d ->
-                d.name.removePrefix("a").toLongOrNull()?.let { it to (d.list()?.count { n -> n.endsWith(".json") } ?: 0) }
+                d.name.removePrefix("a").toLongOrNull()?.let { it to (d.list()?.count { n -> n.endsWith(".jpg") && n.removeSuffix(".jpg").all(Char::isDigit) } ?: 0) }
             }?.toMap().orEmpty()
         }
     }

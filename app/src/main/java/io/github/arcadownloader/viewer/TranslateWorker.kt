@@ -72,7 +72,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
         log("시작: ${pages.size}쪽 (이미 한 쪽은 건너뜀)")
         try {
             val fetch = Fetch(app, post)
-            for (img in pages) {
+            for ((pi, img) in pages.withIndex()) {
                 if (PageTranslator.cached(app, archiveId, img.id) != null) { done++; continue }
                 report(done, total, failed, "${img.idx}쪽 원본 받는 중")
                 val file = try {
@@ -99,7 +99,9 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
                                 while (true) { delay(5000); sec += 5; report(done, total, failed, "${img.idx}쪽 역식 중… $waiting 응답 기다리는 중 ${sec}초") }
                             }
                             try {
-                                PageTranslator.translate(app, archiveId, img.id, file,
+                                // 맥락: 책 제목 + 바로 앞 쪽 대사 (말투·이름이 쪽마다 달라지지 않게)
+                                val prev = pages.getOrNull(pi - 1)?.let { PageTranslator.cached(app, archiveId, it.id)?.bubbles }.orEmpty()
+                                PageTranslator.translate(app, archiveId, img.id, file, io.github.arcadownloader.core.TrContext(post.title, previous = prev),
                                     onNote = { log("${img.idx}쪽: $it") },
                                     onWaiting = { waiting = it; sec = 0 })
                             } finally { ticker.cancel() }

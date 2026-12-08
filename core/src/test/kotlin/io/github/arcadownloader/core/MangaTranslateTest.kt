@@ -79,7 +79,7 @@ class MangaTranslateTest {
         val body = MangaTranslate.openAiBody("m", "QUJD", "image/jpeg")
         assertTrue(body.contains("data:image/jpeg;base64,QUJD"))
         assertTrue(body.contains("json_object"))
-        assertTrue(MangaTranslate.PROMPT_OBJECT.contains("items"))
+        assertTrue(MangaTranslate.PROMPT.contains("items"))
         val res = """{"choices":[{"message":{"content":"{\"items\":[{\"box_2d\":[100,200,300,400],\"text\":\"a\",\"ko\":\"가\"}]}"}}]}"""
         assertEquals(listOf(Bubble(0.1f, 0.2f, 0.3f, 0.4f, "a", "가")), MangaTranslate.parseOpenAi(res))
         assertEquals(emptyList<Bubble>(), MangaTranslate.parseOpenAi("""{"choices":[{"message":{"content":"{\"items\":[]}"}}]}"""))
@@ -105,5 +105,63 @@ class MangaTranslateTest {
         assertEquals("http://pc.local:11434/v1/chat/completions", MangaTranslate.localUrl("http://pc.local:11434/v1"))
         assertEquals("https://x.ts.net:443/v1/chat/completions", MangaTranslate.localUrl("https://x.ts.net:443/v1/chat/completions"))
         assertEquals(null, MangaTranslate.localUrl("  "))
+    }
+
+    @Test
+    fun objectResultWithBubbleAndNames() {
+        val (items, names) = MangaTranslate.parseResult(
+            """```json
+            {"items":[{"box_2d":[200,300,300,400],"bubble_2d":[150,250,350,450],"text":"ナルト","ko":"나루토"},{"box_2d":[1,2,3,4],"ko":""}],"names":{"ナルト":"나루토"}}
+            ```""",
+        )
+        assertEquals(1, items.size)
+        assertEquals(0.15f, items[0].bTop, 1e-4f)
+        assertEquals(0.45f, items[0].bRight, 1e-4f)
+        assertEquals(mapOf("ナルト" to "나루토"), names)
+        // 배열만 와도 됨, 말풍선 자리는 글자 자리와 같음
+        val (arr, n2) = MangaTranslate.parseResult("""[{"box_2d":[100,200,300,400],"text":"a","ko":"가"}]""")
+        assertEquals(listOf(Bubble(0.1f, 0.2f, 0.3f, 0.4f, "a", "가")), arr)
+        assertTrue(n2.isEmpty())
+        // 말풍선이 글자를 못 품으면 합침
+        val (m, _) = MangaTranslate.parseResult("""{"items":[{"box_2d":[100,100,500,500],"bubble_2d":[200,200,300,300],"ko":"가"}]}""")
+        assertEquals(0.1f, m[0].bTop, 1e-4f)
+        assertEquals(0.5f, m[0].bRight, 1e-4f)
+    }
+
+    @Test
+    fun cacheVersion() {
+        val b = listOf(Bubble(0.1f, 0.2f, 0.3f, 0.4f, "a", "가", 0.05f, 0.15f, 0.35f, 0.45f))
+        assertEquals(b, MangaTranslate.fromCache(MangaTranslate.toCache(10, 20, b))!!.third)
+        // 예전(v 없음) 결과는 다시 역식
+        assertNull(MangaTranslate.fromCache("""{"w":1,"h":1,"items":[]}"""))
+    }
+
+    @Test
+    fun promptContext() {
+        val p = MangaTranslate.prompt(TrContext("제목", mapOf("Taro" to "타로"), listOf(Bubble(0f, 0f, 1f, 1f, "hi", "안녕")), 1, 3))
+        assertTrue(p.contains("Taro = 타로"))
+        assertTrue(p.contains("hi => 안녕"))
+        assertTrue(p.contains("part 2 of 3"))
+        assertEquals(MangaTranslate.PROMPT, MangaTranslate.prompt())
+    }
+
+    @Test
+    fun tallWebtoonTiles() {
+        assertEquals(listOf(Tile(0, 1500, 0, 1500)), MangaTranslate.tiles(1000, 1500))
+        val t = MangaTranslate.tiles(800, 10000)
+        assertTrue(t.size > 1)
+        assertEquals(0, t.first().start)
+        assertEquals(10000, t.last().end)
+        // 맡은 자리가 빈틈·겹침 없이 이어짐
+        for (i in 1 until t.size) assertEquals(t[i - 1].ownEnd, t[i].ownStart)
+        assertEquals(0, t.first().ownStart)
+        assertEquals(10000, t.last().ownEnd)
+        for (x in t) assertTrue(x.end - x.start <= 1280 && x.ownStart >= x.start && x.ownEnd <= x.end)
+        // 조각 → 전체 좌표
+        val tile = Tile(1000, 2000, 1100, 1900)
+        val b = MangaTranslate.fromTile(Bubble(0.4f, 0.1f, 0.6f, 0.2f, "a", "가"), tile, 4000)!!
+        assertEquals(0.35f, b.top, 1e-4f)
+        assertEquals(0.4f, b.bottom, 1e-4f)
+        assertNull(MangaTranslate.fromTile(Bubble(0.0f, 0.1f, 0.05f, 0.2f, "a", "가"), tile, 4000))
     }
 }

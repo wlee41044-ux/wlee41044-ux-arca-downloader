@@ -146,7 +146,8 @@ fun BookReader(
     val geminiReady by app.settings.trReady.collectAsState(initial = false)
     var showTr by rememberSaveable { mutableStateOf(true) }
     var askingKey by remember { mutableStateOf(false) }
-    val trs = remember { androidx.compose.runtime.mutableStateMapOf<Long, PageTranslation>() }
+    /** 쪽 ID → 식자한 그림 */
+    val trs = remember { androidx.compose.runtime.mutableStateMapOf<Long, java.io.File>() }
     var hasTr by remember { mutableStateOf(false) }
 
     BackHandler { if (fullscreen) fullscreen = false else onClose() }
@@ -184,8 +185,8 @@ fun BookReader(
     LaunchedEffect(visiblePages, images) {
         while (true) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val found = java.io.File(app.filesDir, "translations/a$archiveId").list()?.isNotEmpty() == true
-                val got = visiblePages.mapNotNull { i -> images.getOrNull(i)?.let { img -> if (trs[img.id] == null) PageTranslator.cached(app, archiveId, img.id)?.let { img.id to it } else null } }
+                val found = java.io.File(app.filesDir, "translations/a$archiveId").list()?.any { it.endsWith(".jpg") } == true
+                val got = visiblePages.mapNotNull { i -> images.getOrNull(i)?.let { img -> if (trs[img.id] == null) PageTranslator.rendered(app, archiveId, img.id)?.let { img.id to it } else null } }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { hasTr = found; got.forEach { (k, v) -> trs[k] = v } }
             }
             kotlinx.coroutines.delay(4000)
@@ -653,52 +654,7 @@ private sealed interface PageContent {
     /** 표지: 첫 장 썸네일을 꽉 채우고 제목 */
     data class Cover(val title: String, val thumb: File?) : PageContent
     data class Title(val title: String) : PageContent
-    data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean, val thumb: File? = null, val tr: PageTranslation? = null) : PageContent
-}
-
-/** 그림 위에 번역한 말풍선을 덮어 씀 (ContentScale.Fit 로 그려진 그림 자리에 맞춰서) */
-@Composable
-private fun TranslationOverlay(t: PageTranslation) {
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        run {
-            run {
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                val bw = constraints.maxWidth.toFloat()
-                val bh = constraints.maxHeight.toFloat()
-                if (t.width <= 0 || t.height <= 0 || bw <= 0f || bh <= 0f) return@BoxWithConstraints
-                val imgAspect = t.width.toFloat() / t.height
-                val dw = if (imgAspect > bw / bh) bw else bh * imgAspect
-                val dh = dw / imgAspect
-                val ox = (bw - dw) / 2f
-                val oy = (bh - dh) / 2f
-                for (b in t.bubbles) {
-                    val x = ox + b.left * dw
-                    val y = oy + b.top * dh
-                    val w = (b.right - b.left) * dw
-                    val h = (b.bottom - b.top) * dh
-                    val px = io.github.arcadownloader.core.MangaTranslate.fitTextPx(w - 6f, h - 4f, b.translated.length, with(density) { 6.sp.toPx() }, with(density) { 18.sp.toPx() })
-                    Box(
-                        Modifier
-                            .offset { androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt()) }
-                            .size(with(density) { w.toDp() }, with(density) { h.toDp() })
-                            .background(Color.White.copy(alpha = 0.96f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 2.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            b.translated, color = Color.Black, textAlign = TextAlign.Center, fontWeight = FontWeight.Medium,
-                            fontSize = with(density) { px.toSp() }, lineHeight = with(density) { (px * 1.2f).toSp() },
-                            overflow = TextOverflow.Clip,
-                        )
-                    }
-                }
-                if (t.bubbles.isEmpty()) Text(
-                    "글자 없음", color = Color.White, fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(4.dp).background(Color(0x992D5BD7), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
-                )
-            }
-        }
-    }
+    data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean, val thumb: File? = null, val tr: File? = null) : PageContent
 }
 
 /**
@@ -784,8 +740,8 @@ private fun PaperPage(content: PageContent, isLeft: Boolean, shade: Float, modif
                             )
                         }
                         content.file != null -> Box(Modifier.fillMaxSize()) {
-                            AsyncImage(model = content.file, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                            content.tr?.let { TranslationOverlay(it) }
+                            // 번역본: 원래 글자를 지우고 한국어를 써 넣은 그림
+                            AsyncImage(model = content.tr ?: content.file, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                         }
                         error != null -> Text(error, color = INK, textAlign = TextAlign.Center, fontSize = 12.sp)
                         else -> {
