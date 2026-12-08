@@ -34,8 +34,8 @@ import java.io.File
  */
 object LangScan {
     private const val TAG = "LangScan"
-    /** 저장 값: 1 = 한국어 있음, 0 = 없음 */
-    const val HANGUL_MIN = 1
+    /** 저장 값 = 읽은 글자 중 한글 비율(%). 이것보다 작으면 "한국어 없음" (번역할 책) */
+    const val HANGUL_MIN = 30
     /** 영상 글 표시 */
     const val VIDEO = -2
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -54,8 +54,11 @@ object LangScan {
     val state = MutableStateFlow<State?>(null)
     private var job: Job? = null
 
-    // v2: 일본어 인식과 비교하는 방식 (예전 lang-scan.json 은 한국어가 없는데 있다고 본 게 많아 버림)
-    private fun store(app: ArcaApp) = File(app.filesDir, "lang-scan2.json").also { File(app.filesDir, "lang-scan.json").delete() }
+    // v3: 한글 비율(%). 예전 결과(lang-scan.json = 한글 수, lang-scan2.json = 있음/없음)는 기준이 달라 버림
+    private fun store(app: ArcaApp) = File(app.filesDir, "lang-scan3.json").also {
+        File(app.filesDir, "lang-scan.json").delete()
+        File(app.filesDir, "lang-scan2.json").delete()
+    }
 
     fun saved(app: ArcaApp): Map<Long, Int> = runCatching {
         (Json.parseToJsonElement(store(app).readText()) as JsonObject).mapNotNull { (k, v) ->
@@ -119,6 +122,7 @@ object LangScan {
         val viewDir = ViewCache.dir(app, post.id)
         var hangul = 0
         var foreign = 0
+        var latin = 0
         for (i in picks) {
             val img = pages[i]
             val own = File(viewDir, img.fileName).takeIf { it.isFile }
@@ -127,18 +131,31 @@ object LangScan {
                 val bmp = load(file) ?: continue
                 try {
                     val input = InputImage.fromBitmap(bmp, 0)
-                    hangul += koreanScore(recognizer.process(input).await())
+                    val ko = recognizer.process(input).await()
+                    hangul += koreanScore(ko)
+                    latin += latinScore(ko)
                     // 일본어·중국어 글자(가나·한자)를 일본어 인식으로 셈. 한국어 인식은 이런 글자를 엉뚱한 한글로 읽기도 함
                     foreign += japanese.process(input).await().text.count { isKanaOrHan(it) }
                 } finally { bmp.recycle() }
             } finally {
                 if (own == null) file.delete()
             }
-            if (hangul >= 30 && hangul > foreign * 2) break // 확실히 한국어
+            if (hangul >= 40 && hangul > (foreign + latin) * 4) break // 확실히 한국어
         }
         work.listFiles()?.forEach { it.deleteRecursively() }
-        // 한국어: 믿을 만한 한글이 어느 정도 있고, 가나·한자보다 많음
-        return if (hangul >= 8 && hangul >= foreign) 1 else 0
+        // 한글 비율 = 믿을 만한 한글 / (한글 + 가나·한자 + 영어 글자). 글자가 거의 없으면 0
+        val all = hangul + foreign + latin
+        return if (all < 10) 0 else hangul * 100 / all
+    }
+
+    /** 영어 등 로마자 (영어 만화). 확신도 0.7 이상 줄에서 2글자 이상 낱말만 */
+    private fun latinScore(t: com.google.mlkit.vision.text.Text): Int {
+        var n = 0
+        for (block in t.textBlocks) for (line in block.lines) {
+            if (line.confidence < 0.7f) continue
+            n += line.elements.sumOf { e -> e.text.count { it in 'a'..'z' || it in 'A'..'Z' }.takeIf { it >= 2 } ?: 0 }
+        }
+        return n
     }
 
     private fun isHangul(c: Char) = c in '\uAC00'..'\uD7A3'

@@ -2,6 +2,7 @@ package io.github.arcadownloader
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.launch
 import io.github.arcadownloader.data.AppDatabase
 import io.github.arcadownloader.data.PostEntity
 import io.github.arcadownloader.data.SettingsRepository
@@ -17,6 +18,14 @@ class ArcaApp : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Notifications.createChannels(this)
+        // API 역식을 없앰(0.0.80): 남은 번역 작업·저장된 API 키·역식 기록을 정리 (번역본 그림은 남김)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching { androidx.work.WorkManager.getInstance(this@ArcaApp).cancelAllWorkByTag("translate") }
+            runCatching { settings.dropOldAiKeys() }
+            java.io.File(filesDir, "translations").listFiles()?.forEach { d ->
+                d.listFiles()?.filter { it.name.endsWith(".json") || it.name == "log.txt" }?.forEach { it.delete() }
+            }
+        }
     }
 
     /** 썸네일/미리보기 이미지 로더 (gif 움직임, 영상 첫 프레임) */

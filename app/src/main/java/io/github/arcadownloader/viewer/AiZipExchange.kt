@@ -6,7 +6,6 @@ import android.util.Log
 import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.AiZip
 import io.github.arcadownloader.core.FileNames
-import io.github.arcadownloader.core.MangaTranslate
 import io.github.arcadownloader.data.ArchiveImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,13 +31,14 @@ object AiZipExchange {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class Export(
-        val archiveId: Long,
+        /** 책 이름 (여러 권이면 "n권") */
         val title: String,
         val done: Int = 0,
         val total: Int = 0,
         val message: String = "준비 중…",
         val zips: List<File> = emptyList(),
-        val error: String? = null,
+        /** 못 만든 책: 이름 → 이유 */
+        val errors: List<String> = emptyList(),
         val finished: Boolean = false,
     )
 
@@ -48,56 +48,70 @@ object AiZipExchange {
 
     private fun exportDir(app: ArcaApp) = File(app.cacheDir, "ai-zip")
 
-    /** [chunk] 쪽씩 나눠 ZIP 여러 개 (0 = 하나로) */
-    fun startExport(app: ArcaApp, archiveId: Long, chunk: Int) {
+    /** 책들([archiveIds], 차례로)을 [chunk] 쪽씩 나눠 ZIP 으로 (0 = 책마다 하나) */
+    fun startExport(app: ArcaApp, archiveIds: List<Long>, chunk: Int) {
         exportJob?.cancel()
         exportJob = scope.launch {
             val dao = app.database.archiveDao()
-            val post = dao.get(archiveId) ?: return@launch
-            var st = Export(archiveId, post.title)
+            val posts = archiveIds.mapNotNull { dao.get(it) }
+            if (posts.isEmpty()) return@launch
+            val books = posts.map { it to dao.images(it.id).filter { img -> !FileNames.isVideo(img.fileName) }.sortedBy { img -> img.idx } }
+            var st = Export(if (posts.size == 1) posts[0].title else "${posts.size}권", total = books.sumOf { it.second.size })
             export.value = st
             val out = exportDir(app).apply { deleteRecursively(); mkdirs() }
-            val work = File(out, "src").apply { mkdirs() }
+            val work = File(out, "src")
+            var base = 0
             try {
-                val pages = dao.images(archiveId).filter { !FileNames.isVideo(it.fileName) }.sortedBy { it.idx }
-                if (pages.isEmpty()) throw IOException("쪽이 없어요")
-                st = st.copy(total = pages.size); export.value = st
-                val fetch = PageFetch(app, post)
-                val viewDir = ViewCache.dir(app, archiveId)
-                val ranges = AiZip.chunks(pages.size, chunk)
-                val zips = mutableListOf<File>()
-                for ((pi, range) in ranges.withIndex()) {
-                    val zip = File(out, AiZip.zipName(post.title, pi + 1, ranges.size))
-                    val names = linkedMapOf<String, Long>()
-                    ZipOutputStream(zip.outputStream().buffered()).use { zo ->
-                        zo.putNextEntry(ZipEntry(AiZip.PROMPT_FILE))
-                        zo.write(AiZip.prompt(post.title, range.count(), range.first + 1, range.last + 1, pi + 1, ranges.size).toByteArray())
-                        zo.closeEntry()
-                        for (i in range) {
-                            val img = pages[i]
-                            st = st.copy(done = i, message = "${i + 1}쪽 원본 받는 중"); export.value = st
-                            val file = File(viewDir, img.fileName).takeIf { it.isFile } ?: File(work, img.fileName).takeIf { it.isFile }
-                                ?: fetch.get(img, work)
-                            val name = AiZip.pageName(i + 1, img.fileName)
-                            names[name] = img.id
-                            zo.putNextEntry(ZipEntry(name))
-                            file.inputStream().use { it.copyTo(zo) }
-                            zo.closeEntry()
-                            if (file.parentFile == work) file.delete()
+                for ((bi, pair) in books.withIndex()) {
+                    val (post, pages) = pair
+                    val label = if (books.size > 1) "[${bi + 1}/${books.size}] " else ""
+                    work.deleteRecursively(); work.mkdirs()
+                    try {
+                        if (pages.isEmpty()) throw IOException("쪽이 없어요")
+                        val fetch = PageFetch(app, post)
+                        val viewDir = ViewCache.dir(app, post.id)
+                        val ranges = AiZip.chunks(pages.size, chunk)
+                        for ((pi, range) in ranges.withIndex()) {
+                            val zip = File(out, AiZip.zipName(post.title, pi + 1, ranges.size)).let { z ->
+                                // 같은 이름(제목이 같은 책)이면 번호를 붙임
+                                if (z.exists()) File(out, z.nameWithoutExtension + "_" + post.id + ".zip") else z
+                            }
+                            val names = linkedMapOf<String, Long>()
+                            ZipOutputStream(zip.outputStream().buffered()).use { zo ->
+                                zo.putNextEntry(ZipEntry(AiZip.PROMPT_FILE))
+                                zo.write(AiZip.prompt(post.title, range.count(), range.first + 1, range.last + 1, pi + 1, ranges.size).toByteArray())
+                                zo.closeEntry()
+                                for (i in range) {
+                                    val img = pages[i]
+                                    st = st.copy(done = base + i, message = "$label${post.title.take(30)} ${i + 1}쪽 받는 중"); export.value = st
+                                    val file = File(viewDir, img.fileName).takeIf { it.isFile } ?: File(work, img.fileName).takeIf { it.isFile }
+                                        ?: fetch.get(img, work)
+                                    val name = AiZip.pageName(i + 1, img.fileName)
+                                    names[name] = img.id
+                                    zo.putNextEntry(ZipEntry(name))
+                                    file.inputStream().use { it.copyTo(zo) }
+                                    zo.closeEntry()
+                                    if (file.parentFile == work) file.delete()
+                                }
+                                zo.putNextEntry(ZipEntry(AiZip.MANIFEST))
+                                zo.write(AiZip.manifest(post.id, post.title, names).toByteArray())
+                                zo.closeEntry()
+                            }
+                            st = st.copy(zips = st.zips + zip); export.value = st
                         }
-                        zo.putNextEntry(ZipEntry(AiZip.MANIFEST))
-                        zo.write(AiZip.manifest(archiveId, post.title, names).toByteArray())
-                        zo.closeEntry()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "내보내기 실패 ${post.id}", e)
+                        st = st.copy(errors = st.errors + "${post.title.take(30)}: ${e.message ?: e.javaClass.simpleName}")
+                        export.value = st
                     }
-                    zips += zip
+                    base += pages.size
                 }
-                export.value = st.copy(done = pages.size, zips = zips, finished = true, message = "다 만들었어요")
+                export.value = st.copy(done = st.total, finished = true, message = "다 만들었어요")
             } catch (e: CancellationException) {
                 export.value = null
                 throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "내보내기 실패", e)
-                export.value = st.copy(error = e.message ?: e.javaClass.simpleName, finished = true)
             } finally {
                 work.deleteRecursively()
             }
@@ -200,11 +214,8 @@ object AiZipExchange {
             if (bounds.outWidth <= 0) continue
             val dir = File(app.filesDir, "translations/a$archiveId").apply { mkdirs() }
             m.file.copyTo(File(dir, "${m.image.id}.jpg"), overwrite = true)
-            // 다 된 쪽으로 표시 (번역 맡기기가 이 쪽을 다시 하지 않게). 말풍선 정보는 없음
-            File(dir, "${m.image.id}.json").writeText(MangaTranslate.toCache(bounds.outWidth, bounds.outHeight, emptyList()))
             n++
         }
-        runCatching { TranslateLog.add(app, archiveId, "다른 AI 앱 번역본 ${n}쪽 적용") }
         n
     }
 

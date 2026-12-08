@@ -141,11 +141,9 @@ fun BookReader(
     var editingMark by remember { mutableStateOf<Bookmark?>(null) }
     var sizing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
-    // 번역본: [번역 맡기기]로 미리 역식해 둔 쪽을 원본 위에 덮어 보여 줌. 위 [번역본]/[원본] 으로 전환
+    // 번역본: 다른 AI 앱에서 번역해 가져온 쪽을 원본 대신 보여 줌. 위 [번역본]/[원본] 으로 전환
     val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
-    val geminiReady by app.settings.trReady.collectAsState(initial = false)
     var showTr by rememberSaveable { mutableStateOf(true) }
-    var askingKey by remember { mutableStateOf(false) }
     /** 쪽 ID → 식자한 그림 */
     val trs = remember { androidx.compose.runtime.mutableStateMapOf<Long, java.io.File>() }
     var hasTr by remember { mutableStateOf(false) }
@@ -186,7 +184,7 @@ fun BookReader(
         while (true) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val found = java.io.File(app.filesDir, "translations/a$archiveId").list()?.any { it.endsWith(".jpg") } == true
-                val got = visiblePages.mapNotNull { i -> images.getOrNull(i)?.let { img -> if (trs[img.id] == null) PageTranslator.rendered(app, archiveId, img.id)?.let { img.id to it } else null } }
+                val got = visiblePages.mapNotNull { i -> images.getOrNull(i)?.let { img -> if (trs[img.id] == null) Translations.rendered(app, archiveId, img.id)?.let { img.id to it } else null } }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { hasTr = found; got.forEach { (k, v) -> trs[k] = v } }
             }
             kotlinx.coroutines.delay(4000)
@@ -447,14 +445,6 @@ fun BookReader(
                             onClick = { menu = false; removing = true },
                         )
                         DropdownMenuItem(text = { Text("돋보기 크기") }, onClick = { menu = false; sizing = true })
-                        DropdownMenuItem(
-                            text = { Text("번역 맡기기 (책 전체)") },
-                            onClick = {
-                                menu = false
-                                if (!geminiReady) askingKey = true
-                                else { TranslateWorker.enqueue(app, archiveId); android.widget.Toast.makeText(app, "번역을 맡겼어요. 홈의 [번역] 탭에서 진행을 볼 수 있어요", android.widget.Toast.LENGTH_LONG).show() }
-                            },
-                        )
                     }
                 }
                 if (hasTr) TextButton(onClick = { showTr = !showTr }) {
@@ -536,25 +526,6 @@ fun BookReader(
             onOpen = { i -> removing = false; if (!busy) spread = BookPages.spreadOf(i).coerceIn(0, lastSpread) },
             onRemove = { archiveVm.removePages(archiveId, it) },
             onClose = { removing = false },
-        )
-    }
-    if (askingKey) {
-        io.github.arcadownloader.ui.TextInputDialog(
-            title = "번역용 Gemini API 키",
-            initial = "",
-            label = "API 키",
-            hint = "무료예요: 크롬에서 aistudio.google.com 에 구글 로그인 → [Get API key] → [Create API key] → 복사해서 붙여넣기. " +
-                "키는 이 폰에만 저장되고, 역식할 쪽 그림만 Google 로 보내져요. 무료 사용량은 1분에 몇 쪽 정도예요. 설정에서 바꾸거나 지울 수 있어요.",
-            confirm = "저장하고 맡기기",
-            onDismiss = { askingKey = false },
-            onConfirm = { v ->
-                askingKey = false
-                if (v.isNotBlank()) scope.launch {
-                    app.settings.setTrKey(io.github.arcadownloader.core.TrProvider.GEMINI, v)
-                    TranslateWorker.enqueue(app, archiveId)
-                    android.widget.Toast.makeText(app, "번역을 맡겼어요. 홈의 [번역] 탭에서 진행을 볼 수 있어요", android.widget.Toast.LENGTH_LONG).show()
-                }
-            },
         )
     }
     if (sizing) {
