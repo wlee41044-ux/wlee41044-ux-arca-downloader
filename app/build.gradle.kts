@@ -114,6 +114,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
     // 한국어 없는 만화 찾기: 폰 안 글자 인식 (모델은 Play 서비스가 받아 둠)
     implementation(libs.mlkit.text.korean)
+    implementation(libs.mlkit.text.japanese)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

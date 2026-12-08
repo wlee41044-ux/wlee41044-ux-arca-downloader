@@ -34,8 +34,8 @@ import java.io.File
  */
 object LangScan {
     private const val TAG = "LangScan"
-    /** 이 글자 수 미만이면 한국어 없음 */
-    const val HANGUL_MIN = 4
+    /** 저장 값: 1 = 한국어 있음, 0 = 없음 */
+    const val HANGUL_MIN = 1
     /** 영상 글 표시 */
     const val VIDEO = -2
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -54,7 +54,8 @@ object LangScan {
     val state = MutableStateFlow<State?>(null)
     private var job: Job? = null
 
-    private fun store(app: ArcaApp) = File(app.filesDir, "lang-scan.json")
+    // v2: 일본어 인식과 비교하는 방식 (예전 lang-scan.json 은 한국어가 없는데 있다고 본 게 많아 버림)
+    private fun store(app: ArcaApp) = File(app.filesDir, "lang-scan2.json").also { File(app.filesDir, "lang-scan.json").delete() }
 
     fun saved(app: ArcaApp): Map<Long, Int> = runCatching {
         (Json.parseToJsonElement(store(app).readText()) as JsonObject).mapNotNull { (k, v) ->
@@ -75,11 +76,12 @@ object LangScan {
             var st = State(total = todo.size, hangul = result.toMap())
             state.value = st
             val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+            val japanese = TextRecognition.getClient(com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions.Builder().build())
             val work = File(app.cacheDir, "lang-scan").apply { mkdirs() }
             try {
                 for ((i, post) in todo.withIndex()) {
                     st = st.copy(done = i, current = post.title); state.value = st
-                    val n = try { scanBook(app, post, recognizer, work) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    val n = try { scanBook(app, post, recognizer, japanese, work) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                         Log.w(TAG, "검사 실패 ${post.id}", e); -1
                     }
                     result[post.id] = n
@@ -89,6 +91,7 @@ object LangScan {
                 state.value = st.copy(finished = true, current = "")
             } finally {
                 recognizer.close()
+                japanese.close()
                 work.deleteRecursively()
             }
         }
@@ -101,7 +104,10 @@ object LangScan {
 
     fun close() { if (state.value?.finished != false) state.value = null }
 
-    private suspend fun scanBook(app: ArcaApp, post: ArchivePost, recognizer: com.google.mlkit.vision.text.TextRecognizer, work: File): Int {
+    private suspend fun scanBook(
+        app: ArcaApp, post: ArchivePost, recognizer: com.google.mlkit.vision.text.TextRecognizer,
+        japanese: com.google.mlkit.vision.text.TextRecognizer, work: File,
+    ): Int {
         val all = app.database.archiveDao().images(post.id).sortedBy { it.idx }
         // 영상 글(첫 파일이 영상 = 디스크 케이스, 또는 사진이 없음)은 검사하지 않음
         if (all.isEmpty() || FileNames.isVideo(all.first().fileName)) return VIDEO
@@ -112,6 +118,7 @@ object LangScan {
         val fetch = PageFetch(app, post)
         val viewDir = ViewCache.dir(app, post.id)
         var hangul = 0
+        var foreign = 0
         for (i in picks) {
             val img = pages[i]
             val own = File(viewDir, img.fileName).takeIf { it.isFile }
@@ -119,16 +126,39 @@ object LangScan {
             try {
                 val bmp = load(file) ?: continue
                 try {
-                    val text = recognizer.process(InputImage.fromBitmap(bmp, 0)).await().text
-                    hangul += text.count { it in '가'..'힣' }
+                    val input = InputImage.fromBitmap(bmp, 0)
+                    hangul += koreanScore(recognizer.process(input).await())
+                    // 일본어·중국어 글자(가나·한자)를 일본어 인식으로 셈. 한국어 인식은 이런 글자를 엉뚱한 한글로 읽기도 함
+                    foreign += japanese.process(input).await().text.count { isKanaOrHan(it) }
                 } finally { bmp.recycle() }
             } finally {
                 if (own == null) file.delete()
             }
-            if (hangul >= HANGUL_MIN * 3) break // 확실히 한국어
+            if (hangul >= 30 && hangul > foreign * 2) break // 확실히 한국어
         }
         work.listFiles()?.forEach { it.deleteRecursively() }
-        return hangul
+        // 한국어: 믿을 만한 한글이 어느 정도 있고, 가나·한자보다 많음
+        return if (hangul >= 8 && hangul >= foreign) 1 else 0
+    }
+
+    private fun isHangul(c: Char) = c in '\uAC00'..'\uD7A3'
+    private fun isKanaOrHan(c: Char) = c in '\u3040'..'\u30FF' || c in '\u4E00'..'\u9FFF'
+
+    /**
+     * 한국어 인식 결과 중 믿을 만한 한글만 셈: 줄의 확신도 0.7 이상, 한글이 2글자 넘게 이어진 낱말,
+     * 줄 글자의 절반 이상이 한글 (그림 선·일본어를 한글로 잘못 읽은 조각 빼기)
+     */
+    private fun koreanScore(t: com.google.mlkit.vision.text.Text): Int {
+        var n = 0
+        for (block in t.textBlocks) for (line in block.lines) {
+            if (line.confidence < 0.7f) continue
+            val s = line.text.filter { !it.isWhitespace() }
+            if (s.isEmpty()) continue
+            val h = s.count(::isHangul)
+            if (h * 2 < s.length) continue
+            n += line.elements.filter { e -> e.text.count(::isHangul) >= 2 }.sumOf { e -> e.text.count(::isHangul) }
+        }
+        return n
     }
 
     /** 글자 인식용: 너비 1400px 이하, 긴 웹툰은 가운데 부분만 */
