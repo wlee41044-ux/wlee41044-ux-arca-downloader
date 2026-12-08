@@ -45,20 +45,56 @@ object StickerStore {
         added
     }
 
-    /** 이미지 주소(공유된 글자)를 받아서 붙임 */
-    suspend fun addUrl(context: Context, url: String): File = withContext(Dispatchers.IO) {
-        val req = okhttp3.Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36").build()
+    const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+
+    /** 공유받은 주소: 사진이면 바로 붙인 파일, 웹 페이지면 그 페이지의 사진 주소들 */
+    sealed interface UrlResult {
+        data class Image(val file: File) : UrlResult
+        data class Page(val urls: List<String>, val referer: String) : UrlResult
+    }
+
+    suspend fun fromUrl(context: Context, url: String): UrlResult = withContext(Dispatchers.IO) {
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", UA).build()
         (context.applicationContext as StickerApp).http.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) throw IOException("받지 못했어요 (${res.code})")
             val type = res.body?.contentType()
-            if (type?.type != "image") throw IOException("사진 주소가 아니에요")
-            val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType("${type.type}/${type.subtype}")
-            val d = dir(context).apply { mkdirs() }
-            val out = File(d, StickerBook.fileName(System.currentTimeMillis(), 0, ext))
-            res.body!!.byteStream().use { src -> out.outputStream().use { src.copyTo(it) } }
-            refresh(context)
-            out
+            if (res.isSuccessful && type?.type == "image") {
+                val out = save(context, res, 0)
+                refresh(context)
+                return@use UrlResult.Image(out)
+            }
+            val body = res.body?.string().orEmpty()
+            if (io.github.arcadownloader.core.CloudflareDetector.isChallenge(res.code, res.header("cf-mitigated"), body))
+                throw IOException("이 사이트는 앱이 직접 못 읽어요. 사진을 꾹 눌러 [이미지 공유]로 보내 주세요")
+            if (!res.isSuccessful) throw IOException("받지 못했어요 (${res.code})")
+            UrlResult.Page(io.github.arcadownloader.core.PageImages.extract(body, res.request.url.toString()), res.request.url.toString())
         }
+    }
+
+    private fun save(context: Context, res: okhttp3.Response, i: Int): File {
+        val type = res.body!!.contentType()
+        val ext = type?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType("${it.type}/${it.subtype}") }
+            ?: res.request.url.encodedPath.substringAfterLast('.', "").takeIf { it.length in 2..5 }
+        val d = dir(context).apply { mkdirs() }
+        val out = File(d, StickerBook.fileName(System.currentTimeMillis(), i, ext))
+        res.body!!.byteStream().use { src -> out.outputStream().use { src.copyTo(it) } }
+        return out
+    }
+
+    /** 웹 페이지에서 고른 사진 주소들을 받아 차례로 붙임 (사진이 아닌 것·실패한 것은 건너뜀) */
+    suspend fun addUrls(context: Context, urls: List<String>, referer: String, progress: (Int) -> Unit = {}): List<File> = withContext(Dispatchers.IO) {
+        val http = (context.applicationContext as StickerApp).http
+        val out = mutableListOf<File>()
+        for ((i, u) in urls.withIndex()) {
+            progress(i)
+            runCatching {
+                val req = okhttp3.Request.Builder().url(u).header("User-Agent", UA).header("Referer", referer).build()
+                http.newCall(req).execute().use { res ->
+                    if (res.isSuccessful && res.body?.contentType()?.type == "image") out += save(context, res, i)
+                }
+            }
+        }
+        refresh(context)
+        out
     }
 
     suspend fun removeAll(context: Context, files: List<File>) = withContext(Dispatchers.IO) {

@@ -89,7 +89,13 @@ private val FAINT = Color(0xFF9A948B)
 
 /** 한 권뿐인 짤 스티커북: 붙인 순서대로 3×4 격자에 한 장씩, 다 차면 다음 장 */
 @Composable
-fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit, onDownloads: (DownloadImport.Found) -> Unit) {
+fun StickerBookScreen(
+    fresh: MutableStateFlow<Set<String>>,
+    onClose: () -> Unit,
+    onDownloads: (DownloadImport.Found) -> Unit,
+    pagePick: MutableStateFlow<StickerStore.UrlResult.Page?>,
+    onPagePaste: (List<String>, String) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // ---- 웹에서 받은 짤: 다운로드 폴더에 새로 생긴 사진을 열 때마다(앱으로 돌아올 때 포함) 자동으로 붙임 ----
@@ -248,6 +254,8 @@ fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit,
             },
         )
     }
+    val pick by pagePick.collectAsState()
+    pick?.let { p -> PagePicker(p, onCancel = { pagePick.value = null }, onPaste = { onPagePaste(it, p.referer) }) }
     firstFound?.let { f ->
         AlertDialog(
             onDismissRequest = { },
@@ -401,4 +409,51 @@ private fun share(context: android.content.Context, f: File) {
     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(f.extension.lowercase()) ?: "image/*"
     val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(send, "짤 보내기"))
+}
+
+/** 공유받은 웹 페이지의 사진들 → 붙일 것 고르기 (기본 모두) */
+@Composable
+private fun PagePicker(page: StickerStore.UrlResult.Page, onCancel: () -> Unit, onPaste: (List<String>) -> Unit) {
+    val context = LocalContext.current
+    var chosen by remember(page) { mutableStateOf(page.urls.toSet()) }
+    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(PAPER).statusBarsPadding().navigationBarsPadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onCancel) { Icon(Icons.Default.Close, "취소", tint = INK) }
+                Text("이 페이지의 사진 ${page.urls.size}장", color = INK, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { chosen = if (chosen.size == page.urls.size) emptySet() else page.urls.toSet() }) {
+                    Text(if (chosen.size == page.urls.size) "모두 풀기" else "모두", color = INK)
+                }
+            }
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp),
+            ) {
+                items(page.urls.size) { i ->
+                    val u = page.urls[i]
+                    val on = u in chosen
+                    Box(
+                        Modifier.padding(3.dp).aspectRatio(1f).clip(RoundedCornerShape(4.dp)).background(SLOT)
+                            .border(if (on) 3.dp else 0.dp, if (on) Color(0xFF1E88E5) else Color.Transparent, RoundedCornerShape(4.dp))
+                            .clickable { chosen = if (on) chosen - u else chosen + u },
+                    ) {
+                        AsyncImage(
+                            model = coil.request.ImageRequest.Builder(context).data(u)
+                                .addHeader("User-Agent", StickerStore.UA).addHeader("Referer", page.referer).build(),
+                            contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (on) 1f else 0.45f },
+                        )
+                        if (on) Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF1E88E5), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onCancel) { Text("취소", color = INK) }
+                TextButton(onClick = { onPaste(page.urls.filter { it in chosen }) }, enabled = chosen.isNotEmpty()) {
+                    Text("${chosen.size}장 붙이기", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }

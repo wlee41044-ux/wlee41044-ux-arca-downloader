@@ -19,12 +19,17 @@ import java.io.File
 class StickerActivity : ComponentActivity() {
     /** 방금 붙인 스티커 (붙는 모션 + 그 장 펼치기) */
     private val fresh = MutableStateFlow<Set<String>>(emptySet())
+    /** 공유받은 웹 페이지의 사진들 (골라서 붙이기) */
+    private val pagePick = MutableStateFlow<StickerStore.UrlResult.Page?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch { StickerStore.refresh(this@StickerActivity) }
         if (savedInstanceState == null) handle(intent)
-        setContent { StickerTheme { StickerBookScreen(fresh, onClose = { finish() }, onDownloads = { pasteDownloads(it) }) } }
+        setContent { StickerTheme { StickerBookScreen(
+            fresh, onClose = { finish() }, onDownloads = { pasteDownloads(it) },
+            pagePick = pagePick, onPagePaste = { urls, referer -> pastePage(urls, referer) },
+        ) } }
     }
 
     /** 다운로드 폴더에서 찾은 짤 붙이기 */
@@ -58,8 +63,17 @@ class StickerActivity : ComponentActivity() {
             if (url == null) { toast("붙일 사진이 없어요"); return }
             lifecycleScope.launch {
                 toast("짤 받는 중…")
-                runCatching { StickerStore.addUrl(this@StickerActivity, url) }
-                    .onSuccess { added(listOf(it)) }
+                runCatching { StickerStore.fromUrl(this@StickerActivity, url) }
+                    .onSuccess { r ->
+                        when (r) {
+                            is StickerStore.UrlResult.Image -> added(listOf(r.file))
+                            is StickerStore.UrlResult.Page -> when (r.urls.size) {
+                                0 -> toast("이 페이지에서 사진을 못 찾았어요. 사진을 꾹 눌러 [이미지 공유]로 보내 주세요")
+                                1 -> pastePage(r.urls, r.referer)
+                                else -> pagePick.value = r
+                            }
+                        }
+                    }
                     .onFailure { toast("붙이지 못했어요: ${it.message}") }
             }
             return
@@ -68,6 +82,16 @@ class StickerActivity : ComponentActivity() {
         lifecycleScope.launch {
             val files = StickerStore.addUris(this@StickerActivity, uris)
             if (files.isEmpty()) toast("붙일 사진이 없어요") else added(files)
+        }
+    }
+
+    private fun pastePage(urls: List<String>, referer: String) {
+        pagePick.value = null
+        if (urls.isEmpty()) return
+        lifecycleScope.launch {
+            toast("짤 ${urls.size}장 받는 중…")
+            val files = StickerStore.addUrls(this@StickerActivity, urls, referer)
+            if (files.isEmpty()) toast("붙이지 못했어요 (사진을 받을 수 없어요)") else added(files)
         }
     }
 
