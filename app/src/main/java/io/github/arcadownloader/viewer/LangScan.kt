@@ -58,9 +58,9 @@ object LangScan {
     val state = MutableStateFlow<State?>(null)
     private var job: Job? = null
 
-    // v4: 언어별 글자 수를 그대로 저장 (기준이 바뀌어도 다시 검사하지 않게). 예전 판(한 숫자)은 버림
-    private fun store(app: ArcaApp) = File(app.filesDir, "lang-scan4.json").also {
-        for (old in listOf("lang-scan.json", "lang-scan2.json", "lang-scan3.json")) File(app.filesDir, old).delete()
+    // v5: 말풍선 안 글자만 센 언어별 글자 수 (v4 는 쪽 전체를 세서 효과음·워터마크 때문에 틀림 → 버림)
+    private fun store(app: ArcaApp) = File(app.filesDir, "lang-scan5.json").also {
+        for (old in listOf("lang-scan.json", "lang-scan2.json", "lang-scan3.json", "lang-scan4.json")) File(app.filesDir, old).delete()
     }
 
     fun saved(app: ArcaApp): Map<Long, Counts> = runCatching {
@@ -164,13 +164,17 @@ object LangScan {
         @Suppress("DEPRECATION")
         val dec = runCatching { if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(file.path) else BitmapRegionDecoder.newInstance(file.path, false) }.getOrNull()
         try {
-            suspend fun read(bmp: Bitmap): Counts {
+            /** [edges] = 이 그림의 왼·위·오른·아래 가장자리가 쪽의 가장자리인지 (여백 글자 빼기용) */
+            suspend fun read(bmp: Bitmap, edges: BooleanArray): Counts {
                 try {
                     val input = InputImage.fromBitmap(bmp, 0)
                     val ko = recognizer.process(input).await()
+                    val jpText = japanese.process(input).await()
+                    // 말풍선 안 글자만 셈 (그림 위 효과음·간판·워터마크·쪽 번호는 뺌)
+                    val bubble = { r: Rect? -> r != null && inBubble(bmp, r, edges) }
                     // 일본어·중국어 글자(가나·한자)는 일본어 인식으로 셈. 한국어 인식은 이런 글자를 엉뚱한 한글로 읽기도 함
-                    val jp = japanese.process(input).await().text.count { isKanaOrHan(it) }
-                    return Counts(koreanScore(ko), jp, latinScore(ko))
+                    val jp = jpText.textBlocks.filter { bubble(it.boundingBox) }.sumOf { b -> b.text.count { isKanaOrHan(it) } }
+                    return Counts(koreanScore(ko, bubble), jp, latinScore(ko, bubble))
                 } finally { bmp.recycle() }
             }
             fun region(r: Rect, sample: Int): Bitmap? =
@@ -193,7 +197,7 @@ object LangScan {
             // ① 축소: 전체를 너비 1080
             var sample = 1
             while (area.width() / (sample * 2) >= 1080) sample *= 2
-            val small = region(area, sample)?.let { scaled(it, 1080f / it.width) }?.let { read(it) } ?: Counts()
+            val small = region(area, sample)?.let { scaled(it, 1080f / it.width) }?.let { read(it, booleanArrayOf(true, area.top == 0, true, area.bottom == h)) } ?: Counts()
             // ② 확대: 원본 해상도 조각(약 900px, 10% 겹침). 원본이 작으면(너비 1200 미만) 2배로 키워 읽음
             val zoom = if (w < 1200) 2f else 1f
             val tile = 900
@@ -205,7 +209,7 @@ object LangScan {
                 while (x < w) {
                     val r = Rect(x, y, minOf(w, x + tile), minOf(area.bottom, y + tile))
                     if (r.width() > 40 && r.height() > 40) {
-                        region(r, 1)?.let { scaled(it, zoom) }?.let { read(it) }?.let { c ->
+                        region(r, 1)?.let { scaled(it, zoom) }?.let { read(it, booleanArrayOf(r.left == 0, r.top == 0, r.right == w, r.bottom == h)) }?.let { c ->
                             big = Counts(big.ko + c.ko, big.cjk + c.cjk, big.latin + c.latin)
                         }
                     }
@@ -222,9 +226,9 @@ object LangScan {
     }
 
     /** 영어 등 로마자 (영어 만화). 확신도 0.7 이상 줄에서 2글자 이상 낱말만 */
-    private fun latinScore(t: com.google.mlkit.vision.text.Text): Int {
+    private fun latinScore(t: com.google.mlkit.vision.text.Text, bubble: (Rect?) -> Boolean): Int {
         var n = 0
-        for (block in t.textBlocks) for (line in block.lines) {
+        for (block in t.textBlocks.filter { bubble(it.boundingBox) }) for (line in block.lines) {
             if (line.confidence < 0.7f) continue
             n += line.elements.sumOf { e -> e.text.count { it in 'a'..'z' || it in 'A'..'Z' }.takeIf { it >= 2 } ?: 0 }
         }
@@ -238,9 +242,9 @@ object LangScan {
      * 한국어 인식 결과 중 믿을 만한 한글만 셈: 줄의 확신도 0.7 이상, 한글이 2글자 넘게 이어진 낱말,
      * 줄 글자의 절반 이상이 한글 (그림 선·일본어를 한글로 잘못 읽은 조각 빼기)
      */
-    private fun koreanScore(t: com.google.mlkit.vision.text.Text): Int {
+    private fun koreanScore(t: com.google.mlkit.vision.text.Text, bubble: (Rect?) -> Boolean): Int {
         var n = 0
-        for (block in t.textBlocks) for (line in block.lines) {
+        for (block in t.textBlocks.filter { bubble(it.boundingBox) }) for (line in block.lines) {
             if (line.confidence < 0.7f) continue
             val s = line.text.filter { !it.isWhitespace() }
             if (s.isEmpty()) continue
@@ -249,5 +253,48 @@ object LangScan {
             n += line.elements.filter { e -> e.text.count(::isHangul) >= 2 }.sumOf { e -> e.text.count(::isHangul) }
         }
         return n
+    }
+
+    /**
+     * 글자 덩어리가 말풍선 안인지: 글자 상자를 조금 넓힌 테두리를 둘러 점을 찍어 보고,
+     * 80% 이상이 고르게 밝은 무채색(흰 말풍선)이거나 고르게 어두우면(검은 말풍선) 말풍선 안으로 봄.
+     * 쪽 가장자리(2%)에 붙은 글자(여백의 워터마크·쪽 번호)는 뺌.
+     */
+    private fun inBubble(bmp: Bitmap, r: Rect, edges: BooleanArray): Boolean {
+        val bw = bmp.width
+        val bh = bmp.height
+        val mx = bw * 0.02f
+        val my = bh * 0.02f
+        if ((edges[0] && r.left < mx) || (edges[1] && r.top < my) || (edges[2] && r.right > bw - mx) || (edges[3] && r.bottom > bh - my)) return false
+        val pad = maxOf(4f, minOf(r.width(), r.height()) * 0.35f)
+        val l = r.left - pad
+        val t = r.top - pad
+        val rr = r.right + pad
+        val b = r.bottom + pad
+        var light = 0
+        var dark = 0
+        var n = 0
+        fun px(x: Float, y: Float) {
+            val ix = x.toInt()
+            val iy = y.toInt()
+            if (ix < 0 || iy < 0 || ix >= bw || iy >= bh) return
+            val c = bmp.getPixel(ix, iy)
+            val red = android.graphics.Color.red(c)
+            val green = android.graphics.Color.green(c)
+            val blue = android.graphics.Color.blue(c)
+            val mxc = maxOf(red, green, blue)
+            val mnc = minOf(red, green, blue)
+            val lum = (red * 299 + green * 587 + blue * 114) / 1000
+            n++
+            if (lum > 200 && mxc - mnc < 40) light++ else if (lum < 50) dark++
+        }
+        val steps = 24
+        for (i in 0..steps) {
+            val f = i / steps.toFloat()
+            px(l + (rr - l) * f, t); px(l + (rr - l) * f, b)
+            px(l, t + (b - t) * f); px(rr, t + (b - t) * f)
+        }
+        if (n < 20) return false
+        return light >= n * 0.8f || dark >= n * 0.8f
     }
 }
