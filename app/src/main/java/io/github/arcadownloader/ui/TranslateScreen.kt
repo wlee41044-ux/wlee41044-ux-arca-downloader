@@ -155,7 +155,7 @@ fun TranslateScreen(
                         Text("돌려받은 ZIP 자동 적용", style = MaterialTheme.typography.titleSmall)
                         if (!access) {
                             Text(
-                                "AI 앱이 돌려준 「(한국어 제목) 3[MGTL].zip」 처럼 번역 코드가 붙은 ZIP 을 다운로드 폴더에서 찾아 바로 적용해요. 다른 앱이 받은 파일을 읽으려면 [허용하기] → \"모든 파일 접근 허용\" 을 켜 주세요. (안 켜도 [번역 ZIP 가져오기]로 직접 넣을 수 있어요)",
+                                "AI 앱이 돌려준 「(한국어 제목) 0003[MGTL].zip」 처럼 번역 코드가 붙은 ZIP 을 다운로드 폴더에서 찾아 바로 적용해요. 다른 앱이 받은 파일을 읽으려면 [허용하기] → \"모든 파일 접근 허용\" 을 켜 주세요. (안 켜도 [번역 ZIP 가져오기]로 직접 넣을 수 있어요)",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             OutlinedButton(onClick = {
@@ -168,7 +168,7 @@ fun TranslateScreen(
                             }) { Text("허용하기") }
                         } else {
                             Text(
-                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "이 화면을 열 때마다 다운로드 폴더에서 번역 코드(예 3[MGTL])가 붙은 ZIP 을 찾아 바로 적용해요.",
+                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "이 화면을 열 때마다 다운로드 폴더에서 번역 코드(예 0001[MGTL])가 붙은 ZIP 을 찾아 바로 적용해요.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             for (m in autoMsgs) Text("· $m", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -217,7 +217,8 @@ fun TranslateScreen(
         items(rows, key = { it.id }) { b ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text((AiZipExchange.codeOf(app, b.id)?.let { "$it[MGTL] " } ?: "") + b.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    AiZipExchange.codeOf(app, b.id)?.let { Text("번역 코드 " + io.github.arcadownloader.core.AiZip.code(it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline) }
                     Text("번역본 ${doneCounts[b.id] ?: 0} / ${b.imageCount}쪽", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = { onRead(b.id) }) { Text("번역본 읽기") }
@@ -301,7 +302,7 @@ fun TranslateScreen(
     importState?.takeIf { it.archiveId != null }?.let { imp ->
         AiImportPreview(imp, onClose = { importState = null; AiZipExchange.discardImport(app) }, onApply = { chosen ->
             scope.launch {
-                val n = AiZipExchange.apply(app, imp.archiveId!!, chosen)
+                val n = AiZipExchange.apply(app, imp.archiveId!!, chosen, imp.koTitle)
                 importState = null
                 AiZipExchange.discardImport(app)
                 refresh++

@@ -61,9 +61,11 @@ class AiZipTest {
         assertFalse(AiZip.isExportName("translated.zip"))
         assertEquals("책 제목", AiZip.titleOf("책 제목_번역용_2of3_ko.zip"))
         assertEquals("책 제목", AiZip.titleOf("책 제목_translated.zip"))
-        assertEquals("고양이의 하루 3[MGTL].zip", AiZip.doneName("고양이의 하루", 3))
-        assertEquals("猫 3[MGTL]_번역용_2of3.zip", AiZip.zipName("猫", 2, 3, 3))
+        assertEquals("고양이의 하루 0003[MGTL].zip", AiZip.doneName("고양이의 하루", 3))
+        assertEquals("猫 0003[MGTL]_번역용_2of3.zip", AiZip.zipName("猫", 2, 3, 3))
         assertEquals(3, AiZip.codeOf("고양이의 하루 3[MGTL].zip"))
+        assertEquals(1, AiZip.codeOf("고양이의 하루 0001[MGTL].zip"))
+        assertEquals("고양이의 하루", AiZip.titleOf("고양이의 하루 0001[MGTL].zip"))
         assertEquals(12, AiZip.codeOf("고양이 12(MGTL)_2 (1).zip"))
         assertEquals(7, AiZip.codeOf("x_7_mgtl_.zip"))
         assertEquals(null, AiZip.codeOf("p012.zip"))
@@ -78,6 +80,6 @@ class AiZipTest {
         assertFalse(AiZip.isDoneName("책_번역용.zip"))
         assertFalse(AiZip.isExportName("책_번역용_2of3_번역완료.zip"))
         assertEquals("책", AiZip.titleOf("책_번역완료.zip"))
-        assertTrue(AiZip.prompt("책", 5, 1, 5, 1, 2, 9).contains("고양이의 하루 9[MGTL].zip"))
+        assertTrue(AiZip.prompt("책", 5, 1, 5, 1, 2, 9).contains("고양이의 하루 0009[MGTL].zip"))
     }
 }

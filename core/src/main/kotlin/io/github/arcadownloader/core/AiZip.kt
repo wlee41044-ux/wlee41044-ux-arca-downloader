@@ -67,8 +67,8 @@ object AiZip {
         Manifest(id, o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(), pages, crcs)
     }.getOrNull()
 
-    /** 책마다 붙는 번역 코드: 몇 번째로 번역 맡긴 책인지 + [MGTL] (예 "3[MGTL]") */
-    fun code(n: Int) = "$n[MGTL]"
+    /** 책마다 붙는 번역 코드: 몇 번째로 번역 맡긴 책인지(4자리) + [MGTL] (예 "0003[MGTL]") */
+    fun code(n: Int) = "%04d[MGTL]".format(n)
 
     /** 이름에서 번역 코드 번호. AI 앱이 괄호를 바꾸거나 빼도 찾음: 3[MGTL], 3(MGTL), 3_MGTL_, 3 MGTL, 3【mgtl】 */
     fun codeOf(name: String): Int? =
@@ -102,7 +102,7 @@ object AiZip {
         val tag = code(code)
         val out = "(제목을 한국어로 번역한 것) $tag.zip"
         val head = "이 ZIP: 만화 「$title」 의 쪽 그림 ${count}장($range)" + (if (parts > 1) " (전체 ${parts}묶음 중 ${part}번째)" else "") + " · 번역 코드 $tag\n" +
-            "★ 돌려줄 ZIP 파일 이름은 반드시 「제목을 한국어로 번역한 것 + 공백 + $tag + .zip」. 예: 원제가 「猫の一日」 이면 「고양이의 하루 $tag.zip」. " +
+            "★ 돌려줄 ZIP 파일 이름은 반드시 「제목을 한국어로 번역한 것 + 공백 + $tag + .zip」. 예: 원제가 「猫の一日」 이면 「고양이의 하루 $tag.zip」. 앞자리 0 도 그대로. " +
             "코드 「$tag」 는 숫자·대괄호·대문자까지 글자 하나 바꾸지 말 것 — 앱이 이 코드로 책을 찾아 자동 적용한다. 파일 이름에 못 쓰는 글자(\\ / : * ? \" < > |)는 빼라.\n" +
             "(English summary: translate every page of this comic into natural Korean and re-letter it by inpainting and redrawing the art — no pasted boxes — keep file names and image size, return one ZIP.)\n\n"
         return head + PROMPT_BODY.replace("p001.jpg ~ pNNN.jpg", "%s (.jpg 등 원래 확장자 그대로)".format(range))

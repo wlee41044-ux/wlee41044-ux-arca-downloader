@@ -180,6 +180,8 @@ object AiZipExchange {
         val unchanged: Int = 0,
         /** manifest 의 쪽 ID (있으면) */
         val ids: Map<Int, Long> = emptyMap(),
+        /** 돌려받은 ZIP 이름의 한국어 제목(번역 코드는 뺌). 적용하면 책 제목으로 저장 */
+        val koTitle: String? = null,
     )
 
     private fun importDir(app: ArcaApp) = File(app.cacheDir, "ai-import")
@@ -245,7 +247,8 @@ object AiZipExchange {
         val bookId = m?.archiveId?.takeIf { dao.get(it) != null }
             ?: AiZip.codeOf(zipName)?.let { bookOfCode(app, it) }?.takeIf { dao.get(it) != null }
             ?: findByTitle(app, AiZip.titleOf(zipName).ifBlank { m?.title.orEmpty() })
-        val base = Import(bookId, m?.title ?: bookId?.let { dao.get(it)?.title } ?: AiZip.titleOf(zipName), dedup, unchanged = unchanged, ids = m?.pages.orEmpty())
+        val base = Import(bookId, m?.title ?: bookId?.let { dao.get(it)?.title } ?: AiZip.titleOf(zipName), dedup, unchanged = unchanged, ids = m?.pages.orEmpty(),
+            koTitle = AiZip.titleOf(zipName).takeIf { AiZip.codeOf(zipName) != null && it.any { c -> c in '가'..'힣' } })
         return if (bookId != null) match(app, base, bookId, base.ids) else base
     }
 
@@ -294,8 +297,8 @@ object AiZipExchange {
                         imp.archiveId == null -> if (AiZip.isDoneName(z.name)) out += "「${z.name}」 어느 책인지 몰라요 → [번역 ZIP 가져오기]로 직접"
                         imp.matches.isEmpty() -> if (imp.unchanged > 0) Unit else out += "「${z.name}」 맞는 쪽이 없어요"
                         else -> {
-                            val n = apply(app, imp.archiveId, imp.matches)
-                            out += "「${imp.title.take(30)}」 번역본 ${n}쪽 자동 적용" + if (imp.unchanged > 0) " (번역 안 된 ${imp.unchanged}쪽 뺌)" else ""
+                            val n = apply(app, imp.archiveId, imp.matches, imp.koTitle)
+                            out += "「${(imp.koTitle ?: imp.title).take(30)}」 번역본 ${n}쪽 자동 적용" + if (imp.unchanged > 0) " (번역 안 된 ${imp.unchanged}쪽 뺌)" else ""
                         }
                     }
                 } catch (e: CancellationException) {
@@ -331,7 +334,7 @@ object AiZipExchange {
     }
 
     /** 고른 쪽을 번역본으로 (그 쪽의 AI 역식 결과는 덮어씀) */
-    suspend fun apply(app: ArcaApp, archiveId: Long, chosen: List<Match>): Int = withContext(Dispatchers.IO) {
+    suspend fun apply(app: ArcaApp, archiveId: Long, chosen: List<Match>, koTitle: String? = null): Int = withContext(Dispatchers.IO) {
         var n = 0
         for (m in chosen) {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -341,6 +344,16 @@ object AiZipExchange {
             m.file.copyTo(File(dir, "${m.image.id}.jpg"), overwrite = true)
             runCatching { Translations.makeThumb(app, archiveId, m.image.id) }
             n++
+        }
+        // 한국어 제목을 책 제목으로 (코드는 뺀 것). 원래 제목은 남겨 둠. 드라이브 폴더 이름은 그대로
+        if (n > 0 && !koTitle.isNullOrBlank()) {
+            val dao = app.database.archiveDao()
+            val post = dao.get(archiveId)
+            if (post != null && post.title != koTitle) {
+                val orig = File(app.filesDir, "translations/a$archiveId/original-title.txt")
+                if (!orig.exists()) runCatching { orig.writeText(post.title) }
+                dao.setTitle(archiveId, koTitle)
+            }
         }
         Translations.version.value++
         n
