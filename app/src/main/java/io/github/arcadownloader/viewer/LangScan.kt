@@ -29,11 +29,12 @@ import java.io.File
 
 /**
  * 한국어 없는 만화 찾기: 책마다 가운데쯤 쪽 3장을 폰 안 글자 인식(ML Kit, 무료·인터넷 없이)으로 읽어
- * 한글이 몇 글자 나오는지 셈. 한글이 거의 없으면 "한국어 없음" → 한꺼번에 번역 맡기기.
- * 결과는 filesDir/lang-scan.json 에 남겨 다음엔 새 책만 검사.
+ * 언어별 글자 수를 셈. 한국어가 1등이 아니면 번역할 책 → 한꺼번에 ZIP 만들기.
+ * 결과는 filesDir/lang-scan4.json 에 남겨 다음엔 새 책만 검사.
  */
 object LangScan {
     private const val TAG = "LangScan"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /**
      * 책 하나의 검사 결과: 믿을 만한 한글 / 가나·한자(일본어·중국어) / 로마자(영어) 글자 수.
      * [video] = 영상 글이라 뺌, [failed] = 검사 못 함(저장 안 함 → 다음에 다시).
@@ -91,7 +92,7 @@ object LangScan {
                 for ((i, post) in todo.withIndex()) {
                     st = st.copy(done = i, current = post.title); state.value = st
                     val n = try { scanBook(app, post, recognizer, japanese, work) } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                        Log.w(TAG, "검사 실패 ${post.id}", e); -1
+                        Log.w(TAG, "검사 실패 ${post.id}", e); Counts(failed = true)
                     }
                     result[post.id] = n
                     if (!n.failed) save(app, result)
