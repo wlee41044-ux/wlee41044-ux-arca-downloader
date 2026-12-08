@@ -123,8 +123,8 @@ object LangScan {
         if (all.isEmpty() || FileNames.isVideo(all.first().fileName)) return Counts(video = true)
         val pages = all.filter { !FileNames.isVideo(it.fileName) }
         if (pages.isEmpty()) return Counts(video = true)
-        // 표지·끝(번역 정보·광고)은 피하고 가운데쯤 3장
-        val picks = listOf(0.3, 0.5, 0.7).map { (pages.size * it).toInt().coerceIn(0, pages.lastIndex) }.distinct()
+        // 표지·끝(번역 정보·광고)은 피하고 고르게 5장
+        val picks = listOf(0.2, 0.35, 0.5, 0.65, 0.8).map { (pages.size * it).toInt().coerceIn(0, pages.lastIndex) }.distinct()
         val fetch = PageFetch(app, post)
         val viewDir = ViewCache.dir(app, post.id)
         var hangul = 0
@@ -135,22 +135,90 @@ object LangScan {
             val own = File(viewDir, img.fileName).takeIf { it.isFile }
             val file = own ?: File(work, img.fileName).takeIf { it.isFile } ?: fetch.get(img, work)
             try {
-                val bmp = load(file) ?: continue
-                try {
-                    val input = InputImage.fromBitmap(bmp, 0)
-                    val ko = recognizer.process(input).await()
-                    hangul += koreanScore(ko)
-                    latin += latinScore(ko)
-                    // 일본어·중국어 글자(가나·한자)를 일본어 인식으로 셈. 한국어 인식은 이런 글자를 엉뚱한 한글로 읽기도 함
-                    foreign += japanese.process(input).await().text.count { isKanaOrHan(it) }
-                } finally { bmp.recycle() }
+                val c = readPage(file, recognizer, japanese) ?: continue
+                hangul += c.ko; foreign += c.cjk; latin += c.latin
             } finally {
                 if (own == null) file.delete()
             }
-            if (hangul >= 40 && hangul > (foreign + latin) * 4) break // 확실히 한국어
+            if (hangul >= 60 && hangul > (foreign + latin) * 4) break // 확실히 한국어
         }
         work.listFiles()?.forEach { it.deleteRecursively() }
         return Counts(hangul, foreign, latin)
+    }
+
+    /**
+     * 한 쪽을 두 번 읽음 (확대·축소): ① 축소 = 읽을 부분 전체를 너비 1080px 로 (큰 글씨·효과음),
+     * ② 확대 = 원본 해상도로 조각조각(작은 원본은 2배로 키움) (작은 대사·작은 글씨). 언어마다 더 많이 읽힌 쪽을 씀.
+     */
+    private suspend fun readPage(
+        file: File, recognizer: com.google.mlkit.vision.text.TextRecognizer, japanese: com.google.mlkit.vision.text.TextRecognizer,
+    ): Counts? {
+        val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, b)
+        val w = b.outWidth
+        val h = b.outHeight
+        if (w <= 0 || h <= 0) return null
+        // 긴 웹툰은 가운데 부분(가로의 3배 높이)만
+        val top = if (h > w * 3) (h - w * 3) / 2 else 0
+        val area = Rect(0, top, w, minOf(h, top + w * 3))
+        @Suppress("DEPRECATION")
+        val dec = runCatching { if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(file.path) else BitmapRegionDecoder.newInstance(file.path, false) }.getOrNull()
+        try {
+            suspend fun read(bmp: Bitmap): Counts {
+                try {
+                    val input = InputImage.fromBitmap(bmp, 0)
+                    val ko = recognizer.process(input).await()
+                    // 일본어·중국어 글자(가나·한자)는 일본어 인식으로 셈. 한국어 인식은 이런 글자를 엉뚱한 한글로 읽기도 함
+                    val jp = japanese.process(input).await().text.count { isKanaOrHan(it) }
+                    return Counts(koreanScore(ko), jp, latinScore(ko))
+                } finally { bmp.recycle() }
+            }
+            fun region(r: Rect, sample: Int): Bitmap? =
+                (dec?.decodeRegion(r, BitmapFactory.Options().apply { inSampleSize = sample }))
+                    ?: BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.let { full ->
+                        // 영역 읽기를 못 하는 형식(GIF 등): 통째로 읽어 잘라냄
+                        val s = sample.toFloat()
+                        val cut = Bitmap.createBitmap(full, (r.left / s).toInt(), (r.top / s).toInt(),
+                            ((r.width() / s).toInt()).coerceAtMost(full.width - (r.left / s).toInt()).coerceAtLeast(1),
+                            ((r.height() / s).toInt()).coerceAtMost(full.height - (r.top / s).toInt()).coerceAtLeast(1))
+                        if (cut !== full) full.recycle()
+                        cut
+                    }
+            fun scaled(bmp: Bitmap, factor: Float): Bitmap {
+                if (factor in 0.95f..1.05f) return bmp
+                val out = Bitmap.createScaledBitmap(bmp, (bmp.width * factor).toInt().coerceAtLeast(1), (bmp.height * factor).toInt().coerceAtLeast(1), true)
+                if (out !== bmp) bmp.recycle()
+                return out
+            }
+            // ① 축소: 전체를 너비 1080
+            var sample = 1
+            while (area.width() / (sample * 2) >= 1080) sample *= 2
+            val small = region(area, sample)?.let { scaled(it, 1080f / it.width) }?.let { read(it) } ?: Counts()
+            // ② 확대: 원본 해상도 조각(약 900px, 10% 겹침). 원본이 작으면(너비 1200 미만) 2배로 키워 읽음
+            val zoom = if (w < 1200) 2f else 1f
+            val tile = 900
+            val step = (tile * 0.9f).toInt()
+            var big = Counts()
+            var y = area.top
+            while (y < area.bottom) {
+                var x = 0
+                while (x < w) {
+                    val r = Rect(x, y, minOf(w, x + tile), minOf(area.bottom, y + tile))
+                    if (r.width() > 40 && r.height() > 40) {
+                        region(r, 1)?.let { scaled(it, zoom) }?.let { read(it) }?.let { c ->
+                            big = Counts(big.ko + c.ko, big.cjk + c.cjk, big.latin + c.latin)
+                        }
+                    }
+                    if (x + tile >= w) break
+                    x += step
+                }
+                if (y + tile >= area.bottom) break
+                y += step
+            }
+            return Counts(maxOf(small.ko, big.ko), maxOf(small.cjk, big.cjk), maxOf(small.latin, big.latin))
+        } finally {
+            dec?.recycle()
+        }
     }
 
     /** 영어 등 로마자 (영어 만화). 확신도 0.7 이상 줄에서 2글자 이상 낱말만 */
@@ -181,27 +249,5 @@ object LangScan {
             n += line.elements.filter { e -> e.text.count(::isHangul) >= 2 }.sumOf { e -> e.text.count(::isHangul) }
         }
         return n
-    }
-
-    /** 글자 인식용: 너비 1400px 이하, 긴 웹툰은 가운데 부분만 */
-    private fun load(file: File): Bitmap? {
-        val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, b)
-        val w = b.outWidth
-        val h = b.outHeight
-        if (w <= 0 || h <= 0) return null
-        var sample = 1
-        while (w / (sample * 2) >= 1400) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val maxH = w * 3
-        if (h > maxH) {
-            @Suppress("DEPRECATION")
-            val dec = runCatching { if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(file.path) else BitmapRegionDecoder.newInstance(file.path, false) }.getOrNull()
-            if (dec != null) try {
-                val top = (h - maxH) / 2
-                return dec.decodeRegion(Rect(0, top, w, top + maxH), opts)
-            } finally { dec.recycle() }
-        }
-        return BitmapFactory.decodeFile(file.path, opts)
     }
 }
