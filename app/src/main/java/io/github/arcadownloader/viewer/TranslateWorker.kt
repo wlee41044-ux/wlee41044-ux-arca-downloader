@@ -23,6 +23,7 @@ import io.github.arcadownloader.drive.DriveApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,7 +59,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result {
         val dao = app.database.archiveDao()
         val post = dao.get(archiveId) ?: return Result.success()
-        if (app.settings.geminiKey() == null) return fail("설정 → 만화 역식에서 Gemini API 키를 넣어 주세요")
+        if (!app.settings.trReady.first()) return fail("설정 → 만화 역식에서 AI 키를 넣어 주세요")
         if (!ArchiveStorage.isDrive(post.storage) && post.storage != ArchiveStorage.CLOUD) {
             return fail("폰(갤러리·ZIP)에 저장한 책은 아직 번역할 수 없어요")
         }
@@ -68,6 +69,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val viewDir = ViewCache.dir(app, archiveId)
         var done = 0
         var failed = 0
+        log("시작: ${pages.size}쪽 (이미 한 쪽은 건너뜀)")
         try {
             val fetch = Fetch(app, post)
             for (img in pages) {
@@ -81,6 +83,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 } catch (e: Exception) {
                     Log.w(TAG, "원본 받기 실패 ${img.idx}", e)
                     lastError = "${img.idx}쪽 원본 받기: ${e.message ?: e.javaClass.simpleName}"
+                    log(lastError!!)
                     failed++
                     continue
                 }
@@ -89,26 +92,35 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
                     report(done, total, failed, "${img.idx}쪽 역식 중")
                     try {
                         // 기다리는 동안 몇 초째인지 보여 줌 (멈춘 건지 알 수 있게)
-                        kotlinx.coroutines.coroutineScope {
+                        var waiting = "AI"
+                        var sec = 0
+                        val t = kotlinx.coroutines.coroutineScope {
                             val ticker = launch {
-                                var sec = 0
-                                while (true) { delay(5000); sec += 5; report(done, total, failed, "${img.idx}쪽 역식 중… Gemini 응답 기다리는 중 ${sec}초") }
+                                while (true) { delay(5000); sec += 5; report(done, total, failed, "${img.idx}쪽 역식 중… $waiting 응답 기다리는 중 ${sec}초") }
                             }
-                            try { PageTranslator.translate(app, archiveId, img.id, file) } finally { ticker.cancel() }
+                            try {
+                                PageTranslator.translate(app, archiveId, img.id, file,
+                                    onNote = { log("${img.idx}쪽: $it") },
+                                    onWaiting = { waiting = it; sec = 0 })
+                            } finally { ticker.cancel() }
                         }
                         done++
+                        log("${img.idx}쪽 완료 · 말풍선 ${t.bubbles.size}개 ($waiting)")
                         break
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: TranslateRateLimit) {
                         // 무료 사용량: 1분 쉬고 다시 (하루 한도면 오래 걸림 → 5번 넘으면 멈춤, 다시 맡기면 이어서)
-                        if (++tries > 5) return fail("무료 사용량을 다 썼어요. 내일 [다시] 를 누르면 이어서 해요 ($done/$total)")
-                        for (s in 60 downTo 1 step 5) { report(done, total, failed, "무료 사용량 대기 중… ${s}초"); delay(5000) }
+                        lastError = "${img.idx}쪽: ${e.message}"
+                        log("${img.idx}쪽: 쓸 수 있는 AI 가 모두 바쁘거나 한도 → 1분 쉬고 다시 (${e.message})")
+                        if (++tries > 5) return fail("AI 가 계속 바쁘거나 무료 사용량을 다 썼어요. 나중에 [다시] 를 누르면 이어서 해요 ($done/$total)")
+                        for (s in 60 downTo 1 step 5) { report(done, total, failed, "AI 가 바빠서 쉬는 중… ${s}초 뒤 다시"); delay(5000) }
                     } catch (e: TranslateKeyError) {
                         return fail(e.message ?: "API 키 오류")
                     } catch (e: Exception) {
                         Log.w(TAG, "역식 실패 ${img.idx}", e)
                         lastError = "${img.idx}쪽: ${e.message ?: e.javaClass.simpleName}"
+                        log(lastError!!)
                         if (++tries >= 2) { failed++; break }
                         delay(3000)
                     }
@@ -119,10 +131,16 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
             withContext(Dispatchers.IO) { work.deleteRecursively() }
         }
         val msg = if (failed > 0) "끝까지 했어요 (${failed}쪽 실패, [이어서]로 실패한 쪽만 다시)" else "다 했어요"
+        log(msg)
         return Result.success(workDataOf(KEY_DONE to done, KEY_TOTAL to total, KEY_FAILED to failed, KEY_MESSAGE to msg, KEY_ERROR to lastError))
     }
 
-    private fun fail(message: String) = Result.failure(workDataOf(KEY_MESSAGE to message))
+    private fun fail(message: String): Result {
+        log("멈춤: $message")
+        return Result.failure(workDataOf(KEY_MESSAGE to message))
+    }
+
+    private fun log(line: String) = runCatching { TranslateLog.add(app, archiveId, line) }
 
     /** 원본 한 장 받기 (드라이브 / 드라이브 ZIP / 텔레그램 / 메가) — 뷰어와 같은 방식 */
     private class Fetch(private val app: ArcaApp, private val post: ArchivePost) {

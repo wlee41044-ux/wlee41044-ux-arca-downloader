@@ -156,6 +156,20 @@ class SettingsRepository(private val context: Context) {
     // 만화 역식 (Gemini): 키는 Settings 데이터(로그·toString 에 찍힐 수 있음)에 넣지 않고 따로 읽음
     private val keyGeminiKey = stringPreferencesKey("gemini_api_key")
     private val keyGeminiModel = stringPreferencesKey("gemini_model")
+    // 다른 역식 AI (Gemini 가 바쁘거나 한도일 때 넘겨받음). 키는 마찬가지로 따로
+    private val keyMistralKey = stringPreferencesKey("mistral_api_key")
+    private val keyOpenRouterKey = stringPreferencesKey("openrouter_api_key")
+    private val keyOpenRouterModel = stringPreferencesKey("openrouter_model")
+    private val keyTrFirst = stringPreferencesKey("tr_provider")
+    private val keyLocalUrl = stringPreferencesKey("local_ai_url")
+    private val keyLocalModel = stringPreferencesKey("local_ai_model")
+
+    private fun trKeyOf(p: io.github.arcadownloader.core.TrProvider) = when (p) {
+        io.github.arcadownloader.core.TrProvider.GEMINI -> keyGeminiKey
+        io.github.arcadownloader.core.TrProvider.MISTRAL -> keyMistralKey
+        io.github.arcadownloader.core.TrProvider.OPENROUTER -> keyOpenRouterKey
+        io.github.arcadownloader.core.TrProvider.LOCAL -> keyLocalUrl
+    }
     private val keyLoupe = intPreferencesKey("reader_loupe_dp")
     private val keyTgToken = stringPreferencesKey("telegram_token")
     private val keyTgChat = longPreferencesKey("telegram_chat_id")
@@ -287,6 +301,40 @@ class SettingsRepository(private val context: Context) {
             if (key != null) { if (key.isBlank()) p.remove(keyGeminiKey) else p[keyGeminiKey] = key.trim() }
             if (model != null) { if (model.isBlank()) p.remove(keyGeminiModel) else p[keyGeminiModel] = model.trim() }
         }
+    }
+
+    /** 키가 들어 있는 역식 AI 들 (값은 안 내보냄) */
+    val trWithKeys: Flow<Set<io.github.arcadownloader.core.TrProvider>> = context.dataStore.data.map { p ->
+        io.github.arcadownloader.core.TrProvider.entries.filter { !p[trKeyOf(it)].isNullOrBlank() }.toSet()
+    }
+    val trReady: Flow<Boolean> = trWithKeys.map { it.isNotEmpty() }
+
+    /** 먼저 쓸 AI */
+    val trFirst: Flow<io.github.arcadownloader.core.TrProvider> = context.dataStore.data.map { p ->
+        io.github.arcadownloader.core.TrProvider.entries.firstOrNull { it.name == p[keyTrFirst] } ?: io.github.arcadownloader.core.TrProvider.GEMINI
+    }
+
+    suspend fun trKey(p: io.github.arcadownloader.core.TrProvider): String? =
+        context.dataStore.data.first()[trKeyOf(p)]?.takeIf { it.isNotBlank() }
+
+    suspend fun setTrKey(p: io.github.arcadownloader.core.TrProvider, key: String) {
+        context.dataStore.edit { if (key.isBlank()) it.remove(trKeyOf(p)) else it[trKeyOf(p)] = key.trim() }
+    }
+
+    suspend fun setTrFirst(p: io.github.arcadownloader.core.TrProvider) {
+        context.dataStore.edit { it[keyTrFirst] = p.name }
+    }
+
+    val openRouterModel: Flow<String?> = context.dataStore.data.map { it[keyOpenRouterModel]?.takeIf { m -> m.isNotBlank() } }
+
+    suspend fun setOpenRouterModel(model: String?) {
+        context.dataStore.edit { if (model.isNullOrBlank()) it.remove(keyOpenRouterModel) else it[keyOpenRouterModel] = model.trim() }
+    }
+
+    val localModel: Flow<String> = context.dataStore.data.map { it[keyLocalModel]?.takeIf { m -> m.isNotBlank() } ?: io.github.arcadownloader.core.MangaTranslate.LOCAL_MODEL }
+
+    suspend fun setLocalModel(model: String) {
+        context.dataStore.edit { if (model.isBlank()) it.remove(keyLocalModel) else it[keyLocalModel] = model.trim() }
     }
 
     suspend fun setLoupeDp(dp: Int) {

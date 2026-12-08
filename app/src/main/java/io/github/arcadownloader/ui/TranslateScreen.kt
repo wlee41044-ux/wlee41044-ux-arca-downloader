@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,7 +54,7 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
     val context = LocalContext.current
     val app = ArcaApp.from(context)
     val scope = rememberCoroutineScope()
-    val ready by app.settings.geminiReady.collectAsState(initial = false)
+    val ready by app.settings.trReady.collectAsState(initial = false)
     val books by archiveVm.translatable.collectAsStateWithLifecycle()
     val infos by remember { WorkManager.getInstance(context).getWorkInfosByTagFlow(TranslateWorker.TAG_ALL) }.collectAsState(initial = emptyList())
     /** 책 → 역식해 둔 쪽 수 (폰에 저장된 것) */
@@ -60,13 +62,15 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
     LaunchedEffect(infos) {
         doneCounts = withContext(Dispatchers.IO) {
             File(app.filesDir, "translations").listFiles()?.mapNotNull { d ->
-                d.name.removePrefix("a").toLongOrNull()?.let { it to (d.list()?.size ?: 0) }
+                d.name.removePrefix("a").toLongOrNull()?.let { it to (d.list()?.count { n -> n.endsWith(".json") } ?: 0) }
             }?.toMap().orEmpty()
         }
     }
     var picking by remember { mutableStateOf(false) }
     var askingKey by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Long?>(null) }
+    /** 기록을 펼친 책 */
+    var showLog by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     // 책마다 가장 최근 작업
     val latest = infos.mapNotNull { i -> TranslateWorker.archiveOf(i.tags)?.let { it to i } }
@@ -81,12 +85,12 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
                 Text("번역 맡기기", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "책을 맡기면 처음부터 끝까지 말풍선을 찾아 한국어로 역식해 둬요 (앱을 닫아도 계속). " +
-                        "다 되면 [번역본 읽기], 읽는 중에도 위 [번역본]/[원본] 으로 바꿔 볼 수 있어요. 구글 Gemini 무료 키를 써서 1분에 몇 쪽씩 천천히 해요.",
+                        "다 되면 [번역본 읽기], 읽는 중에도 위 [번역본]/[원본] 으로 바꿔 볼 수 있어요. 설정에서 키를 넣은 무료 AI(Gemini·Mistral·OpenRouter·내 PC)를 쓰고, 하나가 바쁘면 다음 것으로 넘겨요.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { if (ready) picking = true else askingKey = true }) { Text("+ 책 맡기기") }
-                    if (!ready) OutlinedButton(onClick = { askingKey = true }) { Text("Gemini 키 넣기") }
+                    if (!ready) OutlinedButton(onClick = { askingKey = true }) { Text("AI 키 넣기") }
                 }
             }
         }
@@ -119,11 +123,15 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
                     if (failed > 0 && lastError != null) Text("실패 이유: $lastError", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     // 게이지 = 지나간 쪽 (성공 + 실패)
                     if (running) LinearProgressIndicator(progress = { if (pages > 0) (done + failed).toFloat() / pages else 0f }, modifier = Modifier.fillMaxWidth())
+                    if (b.id in showLog) TranslateLogView(b.id, running)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = { onRead(b.id) }, enabled = done > 0) { Text("번역본 읽기") }
                         if (running) TextButton(onClick = { TranslateWorker.cancel(context, b.id) }) { Text("멈추기") }
                         else TextButton(onClick = { if (ready) TranslateWorker.enqueue(context, b.id) else askingKey = true }) { Text(if (done in 1 until pages) "이어서" else "다시") }
                         TextButton(onClick = { removing = b.id }) { Text("번역 지우기") }
+                    }
+                    TextButton(onClick = { showLog = if (b.id in showLog) showLog - b.id else showLog + b.id }) {
+                        Text(if (b.id in showLog) "기록 닫기" else "기록 보기")
                     }
                 }
             }
@@ -155,13 +163,13 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
     }
     if (askingKey) {
         TextInputDialog(
-            title = "번역용 Gemini API 키",
+            title = "번역용 Gemini API 키 (다른 AI 는 설정에서)",
             initial = "",
             label = "API 키",
             hint = "무료예요: 크롬에서 aistudio.google.com 에 구글 로그인 → [Get API key] → [Create API key] → 복사해서 붙여넣기. 키는 이 폰에만 저장되고, 역식할 그림만 Google 로 보내져요.",
             confirm = "저장",
             onDismiss = { askingKey = false },
-            onConfirm = { v -> askingKey = false; if (v.isNotBlank()) scope.launch { app.settings.setGemini(v, null) } },
+            onConfirm = { v -> askingKey = false; if (v.isNotBlank()) scope.launch { app.settings.setTrKey(io.github.arcadownloader.core.TrProvider.GEMINI, v) } },
         )
     }
     removing?.let { id ->
@@ -181,6 +189,31 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
                 }) { Text("지우기") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("취소") } },
+        )
+    }
+}
+
+/** 번역 기록 (최근 것이 위). 돌아가는 중이면 2초마다 새로 읽음 */
+@Composable
+private fun TranslateLogView(archiveId: Long, running: Boolean) {
+    val context = LocalContext.current
+    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(archiveId, running) {
+        while (true) {
+            lines = withContext(Dispatchers.IO) { io.github.arcadownloader.viewer.TranslateLog.read(context, archiveId) }
+            if (!running) break
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxWidth().heightIn(max = 220.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+            .padding(8.dp),
+    ) {
+        Text(
+            if (lines.isEmpty()) "아직 기록이 없어요" else lines.asReversed().joinToString("\n"),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
         )
     }
 }

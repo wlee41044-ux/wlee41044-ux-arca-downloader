@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 내 PC 의 Ollama·LM Studio(같은 와이파이, http://192.168.x.x) 역식 때문에 http 허용. 그 밖의 통신은 코드에서 모두 https 를 씀 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

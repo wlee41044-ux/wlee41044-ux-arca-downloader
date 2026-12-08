@@ -143,7 +143,7 @@ fun BookReader(
     var removing by remember { mutableStateOf(false) }
     // 번역본: [번역 맡기기]로 미리 역식해 둔 쪽을 원본 위에 덮어 보여 줌. 위 [번역본]/[원본] 으로 전환
     val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
-    val geminiReady by app.settings.geminiReady.collectAsState(initial = false)
+    val geminiReady by app.settings.trReady.collectAsState(initial = false)
     var showTr by rememberSaveable { mutableStateOf(true) }
     var askingKey by remember { mutableStateOf(false) }
     val trs = remember { androidx.compose.runtime.mutableStateMapOf<Long, PageTranslation>() }
@@ -549,7 +549,7 @@ fun BookReader(
             onConfirm = { v ->
                 askingKey = false
                 if (v.isNotBlank()) scope.launch {
-                    app.settings.setGemini(v, null)
+                    app.settings.setTrKey(io.github.arcadownloader.core.TrProvider.GEMINI, v)
                     TranslateWorker.enqueue(app, archiveId)
                     android.widget.Toast.makeText(app, "번역을 맡겼어요. 홈의 [번역] 탭에서 진행을 볼 수 있어요", android.widget.Toast.LENGTH_LONG).show()
                 }

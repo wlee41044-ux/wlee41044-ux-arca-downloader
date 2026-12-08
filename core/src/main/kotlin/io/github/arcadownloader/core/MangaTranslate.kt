@@ -12,6 +12,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
+/** 역식에 쓸 수 있는 AI (모두 무료 키). 앞의 것이 바쁘거나 한도면 키가 있는 다음 것으로 */
+enum class TrProvider(val label: String, val keyHelp: String) {
+    GEMINI("구글 Gemini", "aistudio.google.com → Get API key → Create API key"),
+    MISTRAL("Mistral", "console.mistral.ai 가입 → API Keys → Create new key (무료 Experiment 요금제 선택)"),
+    OPENROUTER("OpenRouter (무료 모델)", "openrouter.ai 가입 → Keys → Create Key"),
+    /** 내 PC 에서 돌리는 Ollama·LM Studio (Qwen 등). 키 자리에 주소를 저장 */
+    LOCAL("내 PC (Ollama·LM Studio)", "PC 에 Ollama 를 깔고 `ollama pull qwen2.5vl:7b` → 같은 와이파이에서 PC 주소(예: 192.168.0.10:11434). LM Studio 는 :1234"),
+}
+
 /** 말풍선 하나: 위치는 그림 크기에 대한 비율(0~1), 원문, 번역 */
 data class Bubble(val top: Float, val left: Float, val bottom: Float, val right: Float, val text: String, val translated: String)
 
@@ -34,6 +43,95 @@ object MangaTranslate {
         If the text is already Korean, copy it to "ko". Order the items in reading order.
         Respond with only a JSON array, no other words. If there is no text, respond with [].
     """.trimIndent()
+
+    /** 바쁠 때(503) 대신 쓸 가벼운 Gemini (무료 한도도 더 넉넉) */
+    const val GEMINI_LITE = "gemini-flash-lite-latest"
+    const val MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
+    const val MISTRAL_MODEL = "mistral-small-latest"
+    const val OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+    const val OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models"
+    const val LOCAL_MODEL = "qwen2.5vl:7b"
+
+    /** "192.168.0.10:11434" 같은 입력 → OpenAI 방식 주소. 포트만 없으면 Ollama 기본 11434 */
+    fun localUrl(input: String): String? {
+        var s = input.trim().trimEnd('/')
+        if (s.isEmpty()) return null
+        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
+        val afterScheme = s.substringAfter("://")
+        val hostPort = afterScheme.substringBefore('/')
+        if (hostPort.isEmpty()) return null
+        val path = afterScheme.removePrefix(hostPort)
+        val scheme = s.substringBefore("://")
+        val hp = if (':' in hostPort) hostPort else "$hostPort:11434"
+        val p = when {
+            path.endsWith("/chat/completions") -> path
+            path.endsWith("/v1") -> "$path/chat/completions"
+            path.isEmpty() -> "/v1/chat/completions"
+            else -> "$path/v1/chat/completions"
+        }
+        return "$scheme://$hp$p"
+    }
+
+    /** OpenAI 방식 API(Mistral·OpenRouter)용: JSON 객체만 받게 되어 있어서 {"items":[...]} 로 */
+    val PROMPT_OBJECT = PROMPT.replace(
+        "Respond with only a JSON array, no other words. If there is no text, respond with [].",
+        "Respond with only a JSON object {\"items\": [...]}, no other words. If there is no text, respond with {\"items\": []}.",
+    )
+
+    fun openAiBody(model: String, imageBase64: String, mime: String, jsonMode: Boolean = true): String = buildJsonObject {
+        put("model", model)
+        put("temperature", 0.2)
+        if (jsonMode) put("response_format", buildJsonObject { put("type", "json_object") })
+        put("messages", buildJsonArray {
+            add(buildJsonObject {
+                put("role", "user")
+                put("content", buildJsonArray {
+                    add(buildJsonObject { put("type", "text"); put("text", PROMPT_OBJECT) })
+                    add(buildJsonObject { put("type", "image_url"); put("image_url", buildJsonObject { put("url", "data:$mime;base64,$imageBase64") }) })
+                })
+            })
+        })
+    }.toString()
+
+    /** OpenAI 방식 응답 → 말풍선들 */
+    fun parseOpenAi(body: String): List<Bubble> {
+        val root = json.parseToJsonElement(body).jsonObject
+        val text = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+            ?: return emptyList()
+        return parseItems(text)
+    }
+
+    /** OpenAI 방식 오류 응답 → 사람이 볼 말 */
+    fun openAiError(provider: String, code: Int, body: String?): String {
+        val msg = runCatching {
+            val e = json.parseToJsonElement(body.orEmpty()).jsonObject["error"]
+            (e as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull ?: e?.jsonPrimitive?.contentOrNull
+        }.getOrNull()
+        return when (code) {
+            401, 403 -> "$provider 키가 올바르지 않아요"
+            402 -> "$provider 크레딧이 필요해요"
+            404 -> "$provider 모델을 찾을 수 없어요"
+            429 -> "$provider 무료 사용량을 넘었어요"
+            in 500..599 -> "$provider 서버가 바빠요"
+            else -> "$provider 오류 $code" + (msg?.let { ": ${it.take(80)}" } ?: "")
+        }
+    }
+
+    /** OpenRouter 모델 목록에서 그림을 읽을 수 있는 무료 모델 고르기 (잘 아는 계열 먼저) */
+    fun pickOpenRouterModel(listBody: String): String? {
+        val data = runCatching { json.parseToJsonElement(listBody).jsonObject["data"]?.jsonArray }.getOrNull() ?: return null
+        val free = data.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val pricing = o["pricing"] as? JsonObject
+            val isFree = id.endsWith(":free") || (pricing?.get("prompt")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() == 0.0 &&
+                pricing["completion"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() == 0.0)
+            val inputs = ((o["architecture"] as? JsonObject)?.get("input_modalities") as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+            id.takeIf { isFree && "image" in inputs && !id.startsWith("openrouter/") }
+        }
+        val prefer = listOf("gemini", "qwen", "llama-4", "mistral", "gemma")
+        return free.sortedBy { id -> prefer.indexOfFirst { it in id }.let { if (it < 0) prefer.size else it } }.firstOrNull()
+    }
 
     fun url(model: String) = "https://generativelanguage.googleapis.com/v1beta/models/${model.trim().ifEmpty { DEFAULT_MODEL }}:generateContent"
 

@@ -73,4 +73,37 @@ class MangaTranslateTest {
         assertEquals(null, MangaTranslate.pickModel("""{"models":[]}"""))
         assertEquals(null, MangaTranslate.pickModel("oops"))
     }
+
+    @Test
+    fun openAiStyle() {
+        val body = MangaTranslate.openAiBody("m", "QUJD", "image/jpeg")
+        assertTrue(body.contains("data:image/jpeg;base64,QUJD"))
+        assertTrue(body.contains("json_object"))
+        assertTrue(MangaTranslate.PROMPT_OBJECT.contains("items"))
+        val res = """{"choices":[{"message":{"content":"{\"items\":[{\"box_2d\":[100,200,300,400],\"text\":\"a\",\"ko\":\"가\"}]}"}}]}"""
+        assertEquals(listOf(Bubble(0.1f, 0.2f, 0.3f, 0.4f, "a", "가")), MangaTranslate.parseOpenAi(res))
+        assertEquals(emptyList<Bubble>(), MangaTranslate.parseOpenAi("""{"choices":[{"message":{"content":"{\"items\":[]}"}}]}"""))
+        assertTrue(MangaTranslate.openAiError("Mistral", 429, null).contains("사용량"))
+    }
+
+    @Test
+    fun picksOpenRouterFreeVision() {
+        val list = """{"data":[
+          {"id":"some/text-only:free","pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text"]}},
+          {"id":"meta-llama/llama-4-scout:free","pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["text","image"]}},
+          {"id":"google/gemini-x-flash:free","pricing":{"prompt":"0","completion":"0"},"architecture":{"input_modalities":["image","text"]}},
+          {"id":"openai/paid","pricing":{"prompt":"0.001","completion":"0.002"},"architecture":{"input_modalities":["image","text"]}}
+        ]}"""
+        assertEquals("google/gemini-x-flash:free", MangaTranslate.pickOpenRouterModel(list))
+        assertEquals(null, MangaTranslate.pickOpenRouterModel("""{"data":[]}"""))
+    }
+
+    @Test
+    fun localUrls() {
+        assertEquals("http://192.168.0.10:11434/v1/chat/completions", MangaTranslate.localUrl("192.168.0.10"))
+        assertEquals("http://192.168.0.10:1234/v1/chat/completions", MangaTranslate.localUrl("192.168.0.10:1234/"))
+        assertEquals("http://pc.local:11434/v1/chat/completions", MangaTranslate.localUrl("http://pc.local:11434/v1"))
+        assertEquals("https://x.ts.net:443/v1/chat/completions", MangaTranslate.localUrl("https://x.ts.net:443/v1/chat/completions"))
+        assertEquals(null, MangaTranslate.localUrl("  "))
+    }
 }

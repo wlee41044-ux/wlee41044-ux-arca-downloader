@@ -254,6 +254,15 @@
 - **번역본 / 원본 전환**: 책 읽기 화면 위에 역식 결과가 있으면 **[번역본]/[원본]** 버튼(기본 번역본). 번역본이면 그림이 그려진 자리(Fit)에 맞춰 말풍선 자리에 흰 상자 + 번역 글씨(상자 크기·글자 수로 6~18sp)를 덮어 씀. 맡긴 번역이 진행 중이면 4초마다 새로 된 쪽을 불러옴. 읽는 중에는 API 를 부르지 않음.
 - 키: 처음 맡길 때 넣기 창(aistudio.google.com → Get API key 안내), 설정 → **만화 역식** 에서 넣기/바꾸기/지우기, 모델 이름. DataStore `gemini_api_key`(Settings 데이터 클래스에는 안 넣음 → 로그·toString 에 안 찍힘), 요청 헤더 `x-goog-api-key` 로만. 보내는 것: 그 쪽 그림만, 긴 변 1280px JPEG.
 - 결과: `filesDir/translations/a<글>/<쪽ID>.json`(원본 크기 + 말풍선). 보관함에서 글을 지우면 번역도 멈추고 지움.
+- **다른 역식 AI** (추가 요청: Gemini 무료 서버가 503 "바빠요"·429 한도로 자꾸 멈춤): 설정 → 만화 역식에 AI 4개, 각각 키(주소) 넣기/바꾸기/지우기 + [먼저 쓰기].
+  - **구글 Gemini**: 위와 같음. 503·429 면 먼저 가벼운 `gemini-flash-lite-latest` 로 한 번(한도가 따로).
+  - **Mistral**: `api.mistral.ai/v1/chat/completions`, `mistral-small-latest`(그림 읽음), 무료 Experiment 요금제 키. 헤더 `Authorization: Bearer`.
+  - **OpenRouter**: `openrouter.ai/api/v1/chat/completions`. 모델은 처음 쓸 때 `GET /api/v1/models` 에서 **값이 0원이고 그림 입력이 되는** 모델을 골라 저장(gemini → qwen → llama-4 → mistral → gemma 계열 순, `MangaTranslate.pickOpenRouterModel`). 그 모델이 없어지면(404) 다시 고름.
+  - **내 PC (Ollama·LM Studio)** (추가 요청: 로컬 모델·Qwen): 폰에서 직접 돌리기엔 그림 읽는 모델이 2~4GB·한 쪽에 몇 분이라, 같은 와이파이의 PC 에서 돌리는 서버로 보냄. 키 자리에 PC 주소(예 `192.168.0.10:11434` → `http://…:11434/v1/chat/completions`, 포트 없으면 Ollama 기본 11434, `MangaTranslate.localUrl`), 모델 기본 `qwen2.5vl:7b`(바꾸기 가능). 키 없음, 응답 대기 600초. 무료·한도 없음.
+  - 둘째부터는 OpenAI 방식 요청(글 + `data:image/jpeg;base64` 그림, JSON 객체 모드 `{"items":[…]}` — 모르는 곳이면 빼고 다시, 내 PC 는 처음부터 뺌). 응답에서 `[`~`]` 를 꺼내 Gemini 와 같은 말풍선으로.
+  - **자동 넘기기**: 쓸 순서 = [먼저 쓰기]로 고른 AI → 키가 있는 나머지. 한도(429·402)·바쁨(5xx)·응답 늦음·닿지 않음·키/모델 오류면 다음 AI 로. 모두 안 되면: 모두 키 오류 → 멈춤, 하나라도 바쁨/한도 → 1분 쉬고 다시(5번까지).
+  - **기록 보기** (추가 요청: "로그도 안 뜸"): 칸마다 [기록 보기] → 최근 60줄(시각 + "9쪽: Gemini 서버가 바빠요 → Mistral(으)로 넘겨요", "9쪽 완료 · 말풍선 7개 (Mistral)", 시작/멈춤/실패 이유). `filesDir/translations/a<글>/log.txt`, 돌아가는 중엔 2초마다 새로. 키·주소 같은 값은 적지 않음. [번역 지우기]면 같이 지움. 기다리는 중 문구도 "n쪽 역식 중… Mistral 응답 기다리는 중 n초".
+  - 키: DataStore `mistral_api_key`, `openrouter_api_key`, `openrouter_model`, `local_ai_url`, `local_ai_model`, `tr_provider`(먼저 쓸 AI). Gemini 키와 마찬가지로 Settings 데이터 클래스에 안 넣고 헤더로만.
 
 ### 4.5.7 짤 수집 스티커북 (추가 요청)
 - **따로 설치하는 앱 "짤 스티커북"** (재요청: 같은 APK 안의 두 번째 앱이면 앱 정보에서 아카 다운로더 아래로 묶여 보임 → 완전히 따로 관리되게): Gradle 모듈 `:stickers`, applicationId `io.github.arcadownloader.stickers`(아카 다운로더와 같은 키로 서명), 자기 아이콘(주황 바탕 스티커). CI 가 `zzal-stickerbook-<버전>-b<번호>.apk` 를 따로 만들고 릴리스에도 함께 붙임(앱 안 업데이트 확인은 `arca-downloader` APK 만 봄, 스티커북은 직접 받아 설치). 0.0.63~0.0.65 에서 아카 다운로더 안에 붙였던 짤은 설정 → [짤 스티커북 옮기기]로 새 앱에 보내고(순서 유지) [이 앱에서 지우기]. 공유 메뉴에서 [짤 스티커북]을 누르면 그 사진(여러 장 가능)이 스티커북에 붙음. 사진 주소(글자)를 공유하면 받아서 붙임(사진이 아니면 안내). (재요청) 앱 안 [+] 버튼은 없음 — **공유(업로드)로만** 붙임.
@@ -398,3 +407,7 @@
   - 텔레그램 + 메가 저장이 끝나면 같은 주소의 드라이브 기록을 찾아 제목·분류·만든 날짜를 새 기록으로 옮기고 드라이브 기록(과 그 썸네일)을 지운 뒤 주소를 집합에서 뺌.
     **드라이브 파일은 지우지 않음.** 저장이 실패하면(확인 대기) 주소는 남아서, 나중에 텔레그램 + 메가로 다시 저장하면 그때 바꿈.
   - 원본 글이 지워졌거나 받기에 실패하면 드라이브 기록은 그대로 남음.
+- 역식 AI 여러 개 (0.0.75):
+  - Gemini 만 쓰면 무료 서버가 바쁠 때(503) 계속 멈춰서, OpenAI 방식 API 를 함께 받는 무료 후보(Mistral, OpenRouter 무료 모델, 내 PC Ollama/LM Studio)를 넣고 자동으로 넘김. 폰 안에서 Qwen 같은 그림 모델을 돌리는 건 용량·속도 때문에 안 함.
+  - 내 PC 서버는 같은 와이파이의 `http://` 주소라서 `network_security_config` 로 http(평문) 연결을 허용함 (사설 IP 를 미리 알 수 없어 주소별로 못 정함). 앱의 다른 통신은 코드에서 모두 https.
+  - 기록은 WorkManager 진행 데이터(끝나면 사라짐) 대신 파일로 남겨서, 멈춘 뒤·앱을 다시 켠 뒤에도 볼 수 있게 함.
