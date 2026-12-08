@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -57,6 +58,15 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
     }
 
     override suspend fun doWork(): Result {
+        // 여러 권을 한꺼번에 맡겨도 한 권씩 차례로 (AI 무료 한도를 나눠 쓰지 않게)
+        if (oneAtATime.isLocked) {
+            setProgress(workDataOf(KEY_MESSAGE to "앞 책이 끝나길 기다리는 중"))
+            runCatching { setForeground(foreground("번역 차례 기다리는 중", 0, 0)) }
+        }
+        return oneAtATime.withLock { work() }
+    }
+
+    private suspend fun work(): Result {
         val dao = app.database.archiveDao()
         val post = dao.get(archiveId) ?: return Result.success()
         if (!app.settings.trReady.first()) return fail("설정 → 만화 역식에서 AI 키를 넣어 주세요")
@@ -71,7 +81,7 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
         var failed = 0
         log("시작: ${pages.size}쪽 (이미 한 쪽은 건너뜀)")
         try {
-            val fetch = Fetch(app, post)
+            val fetch = PageFetch(app, post)
             for ((pi, img) in pages.withIndex()) {
                 if (PageTranslator.cached(app, archiveId, img.id) != null) { done++; continue }
                 report(done, total, failed, "${img.idx}쪽 원본 받는 중")
@@ -144,68 +154,10 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
     private fun log(line: String) = runCatching { TranslateLog.add(app, archiveId, line) }
 
-    /** 원본 한 장 받기 (드라이브 / 드라이브 ZIP / 텔레그램 / 메가) — 뷰어와 같은 방식 */
-    private class Fetch(private val app: ArcaApp, private val post: ArchivePost) {
-        private var cloud: io.github.arcadownloader.data.CloudConfig? = null
-        private val api = post.accountEmail?.let { DriveApi(app, app.http, it) }
-        private var zipDone = false
-
-        suspend fun get(img: ArchiveImage, dir: File): File {
-            val target = File(dir, img.fileName)
-            if (post.storage == ArchiveStorage.DRIVE_ZIP) {
-                if (!zipDone) { unzipAll(dir); zipDone = true }
-                return target.takeIf { it.isFile } ?: throw IOException("ZIP 안에 없음")
-            }
-            val ref = img.driveFileId ?: throw IOException("업로드 안 됨")
-            val part = File(dir, img.fileName + ".part")
-            withContext(Dispatchers.IO) {
-                part.outputStream().use { out ->
-                    if (post.storage == ArchiveStorage.CLOUD) {
-                        val c = cloud ?: app.settings.cloudConfig().also { cloud = it }
-                        val tg = Telegram.parseRef(ref)
-                        if (tg != null) {
-                            val fileId = tg.second ?: throw IOException("텔레그램에서 열어야 하는 파일")
-                            if (!c.telegramReady) throw IOException("텔레그램 연결 필요")
-                            io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(fileId, out) { _, _ -> }
-                        } else {
-                            val parts = ref.split(':', limit = 4)
-                            if (parts.size < 3) throw IOException("메가에서 열어야 하는 파일")
-                            val email = parts.getOrNull(3) ?: post.accountEmail
-                            val acc = c.megaAccounts.firstOrNull { it.email == email } ?: c.megaAccounts.firstOrNull() ?: throw IOException("메가 로그인 필요")
-                            io.github.arcadownloader.cloud.MegaClient(app.http, acc.sid, MegaCrypto.b64decode(acc.masterKey))
-                                .download(parts[1], MegaCrypto.b64decode(parts[2]), out) { _, _ -> }
-                        }
-                    } else {
-                        (api ?: throw IOException("계정 정보 없음")).download(ref, out) { _, _ -> }
-                    }
-                }
-                if (!part.renameTo(target)) throw IOException("파일 저장 실패")
-            }
-            return target
-        }
-
-        private suspend fun unzipAll(dir: File) = withContext(Dispatchers.IO) {
-            val api = api ?: throw IOException("계정 정보 없음")
-            val id = post.driveZipFileId ?: throw IOException("드라이브에 없음")
-            val zip = File(dir, "_post.zip")
-            try {
-                zip.outputStream().use { out -> api.download(id, out) { _, _ -> } }
-                ZipInputStream(zip.inputStream().buffered()).use { zin ->
-                    while (true) {
-                        val e = zin.nextEntry ?: break
-                        if (e.isDirectory) continue
-                        File(dir, File(e.name).name).outputStream().use { zin.copyTo(it) }
-                    }
-                }
-            } finally {
-                zip.delete()
-            }
-        }
-    }
-
     companion object {
         private const val TAG = "TranslateWorker"
         private const val ID_BASE = 40000
+        private val oneAtATime = kotlinx.coroutines.sync.Mutex()
         const val TAG_ALL = "translate"
         const val KEY_ARCHIVE = "archive"
         const val KEY_DONE = "done"

@@ -1,0 +1,73 @@
+package io.github.arcadownloader.viewer
+
+import io.github.arcadownloader.ArcaApp
+import io.github.arcadownloader.core.MegaCrypto
+import io.github.arcadownloader.core.Telegram
+import io.github.arcadownloader.data.ArchiveImage
+import io.github.arcadownloader.data.ArchivePost
+import io.github.arcadownloader.data.ArchiveStorage
+import io.github.arcadownloader.drive.DriveApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipInputStream
+
+/** 원본 한 장 받기 (드라이브 / 드라이브 ZIP / 텔레그램 / 메가) — 뷰어와 같은 방식 */
+class PageFetch(private val app: ArcaApp, private val post: ArchivePost) {
+    private var cloud: io.github.arcadownloader.data.CloudConfig? = null
+    private val api = post.accountEmail?.let { DriveApi(app, app.http, it) }
+    private var zipDone = false
+
+    suspend fun get(img: ArchiveImage, dir: File): File {
+        val target = File(dir, img.fileName)
+        if (post.storage == ArchiveStorage.DRIVE_ZIP) {
+            if (!zipDone) { unzipAll(dir); zipDone = true }
+            return target.takeIf { it.isFile } ?: throw IOException("ZIP 안에 없음")
+        }
+        val ref = img.driveFileId ?: throw IOException("업로드 안 됨")
+        val part = File(dir, img.fileName + ".part")
+        withContext(Dispatchers.IO) {
+            part.outputStream().use { out ->
+                if (post.storage == ArchiveStorage.CLOUD) {
+                    val c = cloud ?: app.settings.cloudConfig().also { cloud = it }
+                    val tg = Telegram.parseRef(ref)
+                    if (tg != null) {
+                        val fileId = tg.second ?: throw IOException("텔레그램에서 열어야 하는 파일")
+                        if (!c.telegramReady) throw IOException("텔레그램 연결 필요")
+                        io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(fileId, out) { _, _ -> }
+                    } else {
+                        val parts = ref.split(':', limit = 4)
+                        if (parts.size < 3) throw IOException("메가에서 열어야 하는 파일")
+                        val email = parts.getOrNull(3) ?: post.accountEmail
+                        val acc = c.megaAccounts.firstOrNull { it.email == email } ?: c.megaAccounts.firstOrNull() ?: throw IOException("메가 로그인 필요")
+                        io.github.arcadownloader.cloud.MegaClient(app.http, acc.sid, MegaCrypto.b64decode(acc.masterKey))
+                            .download(parts[1], MegaCrypto.b64decode(parts[2]), out) { _, _ -> }
+                    }
+                } else {
+                    (api ?: throw IOException("계정 정보 없음")).download(ref, out) { _, _ -> }
+                }
+            }
+            if (!part.renameTo(target)) throw IOException("파일 저장 실패")
+        }
+        return target
+    }
+
+    private suspend fun unzipAll(dir: File) = withContext(Dispatchers.IO) {
+        val api = api ?: throw IOException("계정 정보 없음")
+        val id = post.driveZipFileId ?: throw IOException("드라이브에 없음")
+        val zip = File(dir, "_post.zip")
+        try {
+            zip.outputStream().use { out -> api.download(id, out) { _, _ -> } }
+            ZipInputStream(zip.inputStream().buffered()).use { zin ->
+                while (true) {
+                    val e = zin.nextEntry ?: break
+                    if (e.isDirectory) continue
+                    File(dir, File(e.name).name).outputStream().use { zin.copyTo(it) }
+                }
+            }
+        } finally {
+            zip.delete()
+        }
+    }
+}

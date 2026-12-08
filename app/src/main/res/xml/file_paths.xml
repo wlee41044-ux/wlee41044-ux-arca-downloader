@@ -4,4 +4,6 @@
     <cache-path name="updates" path="updates/" />
     <!-- 짤 스티커북 공유 -->
     <files-path name="stickers" path="stickers/" />
+    <!-- 다른 AI 앱으로 보낼 번역용 ZIP -->
+    <cache-path name="ai_zip" path="ai-zip/" />
 </paths>

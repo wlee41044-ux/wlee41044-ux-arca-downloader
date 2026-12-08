@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -40,6 +41,9 @@ import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.viewer.PageTranslator
 import io.github.arcadownloader.viewer.TranslateWorker
+import io.github.arcadownloader.viewer.AiZipExchange
+import io.github.arcadownloader.viewer.LangScan
+import androidx.compose.material3.HorizontalDivider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,6 +71,42 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
         }
     }
     var picking by remember { mutableStateOf(false) }
+    /** 책 고르기 창의 용도: 번역 맡기기 / ZIP 만들기 / 가져온 ZIP 의 책 정하기 */
+    var pickMode by remember { mutableStateOf(PickMode.TRANSLATE) }
+    var chunkFor by remember { mutableStateOf<Long?>(null) }
+    val exportState by AiZipExchange.export.collectAsState()
+    var importState by remember { mutableStateOf<AiZipExchange.Import?>(null) }
+    var importBusy by remember { mutableStateOf(false) }
+    val scanState by LangScan.state.collectAsState()
+    var savingZip by remember { mutableStateOf<File?>(null) }
+    val saveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val f = savingZip
+        savingZip = null
+        if (uri != null && f != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } } != null }.getOrDefault(false)
+            }
+            android.widget.Toast.makeText(context, if (ok) "저장했어요" else "저장하지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) scope.launch {
+            importBusy = true
+            try {
+                val imp = AiZipExchange.readZip(app, uri)
+                importState = imp
+                if (imp.archiveId == null) { pickMode = PickMode.IMPORT; picking = true }
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, e.message ?: "ZIP 을 읽지 못했어요", android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                importBusy = false
+            }
+        }
+    }
     var askingKey by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Long?>(null) }
     /** 기록을 펼친 책 */
@@ -89,8 +129,58 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { if (ready) picking = true else askingKey = true }) { Text("+ 책 맡기기") }
+                    Button(onClick = { if (ready) { pickMode = PickMode.TRANSLATE; picking = true } else askingKey = true }) { Text("+ 책 맡기기") }
                     if (!ready) OutlinedButton(onClick = { askingKey = true }) { Text("AI 키 넣기") }
+                }
+                OutlinedButton(onClick = { LangScan.start(app, books) }, enabled = scanState?.finished != false) { Text("한국어 없는 만화 찾기") }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                Text("다른 AI 앱으로 번역", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "ChatGPT·Gemini·Claude 같은 AI 앱에 책을 ZIP 으로 보내면, 안에 든 지시서대로 글자를 지운 자리를 다시 그리고 효과음까지 한국어로 그려 넣어 ZIP 으로 돌려줘요. " +
+                        "돌려받은 ZIP 을 [번역 ZIP 가져오기] 로 넣으면 원본과 비교해 보고 적용할 쪽을 고를 수 있어요.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pickMode = PickMode.ZIP; picking = true }, enabled = exportState?.finished != false) { Text("ZIP 만들기") }
+                    OutlinedButton(
+                        onClick = { importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                        enabled = !importBusy,
+                    ) { Text(if (importBusy) "읽는 중…" else "번역 ZIP 가져오기") }
+                }
+            }
+        }
+        scanState?.let { st -> item { LangScanCard(st, books, doneCounts, latest.filterValues { !it.state.isFinished }.keys) } }
+        exportState?.let { ex ->
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("ZIP 만들기 · ${ex.title}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        when {
+                            ex.error != null -> Text("못 만들었어요: ${ex.error}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            !ex.finished -> {
+                                Text("${ex.message} (${ex.done}/${ex.total})", style = MaterialTheme.typography.bodySmall)
+                                LinearProgressIndicator(progress = { if (ex.total > 0) ex.done.toFloat() / ex.total else 0f }, modifier = Modifier.fillMaxWidth())
+                            }
+                            else -> {
+                                Text("AI 앱에 ZIP 을 보내고 \"안에 든 지시서대로 해 줘\" 라고 하세요. 묶음이 여럿이면 하나씩.", style = MaterialTheme.typography.bodySmall)
+                                for (z in ex.zips) Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${z.name} · ${io.github.arcadownloader.core.DriveQuota.formatBytes(z.length())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", z)
+                                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/zip")
+                                            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        context.startActivity(android.content.Intent.createChooser(send, "번역할 AI 앱 고르기"))
+                                    }) { Text("보내기") }
+                                    TextButton(onClick = { savingZip = z; saveLauncher.launch(z.name) }) { Text("저장") }
+                                }
+                            }
+                        }
+                        Row {
+                            if (!ex.finished) TextButton(onClick = { AiZipExchange.cancelExport(app) }) { Text("멈추기") }
+                            else TextButton(onClick = { AiZipExchange.cancelExport(app) }) { Text("닫기") }
+                        }
+                    }
                 }
             }
         }
@@ -140,8 +230,8 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
 
     if (picking) {
         AlertDialog(
-            onDismissRequest = { picking = false },
-            title = { Text("맡길 책 고르기") },
+            onDismissRequest = { picking = false; if (pickMode == PickMode.IMPORT && importState?.archiveId == null) { importState = null; AiZipExchange.discardImport(app) } },
+            title = { Text(when (pickMode) { PickMode.TRANSLATE -> "맡길 책 고르기"; PickMode.ZIP -> "ZIP 으로 보낼 책 고르기"; PickMode.IMPORT -> "이 번역 ZIP 은 어느 책인가요?" }) },
             text = {
                 if (books.isEmpty()) Text("드라이브·텔레그램/메가에 올린 책이 없어요. (폰에 저장한 책은 아직 안 돼요)")
                 else LazyColumn(Modifier.heightIn(max = 420.dp)) {
@@ -152,7 +242,11 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth().clickable {
                                 picking = false
-                                TranslateWorker.enqueue(context, b.id)
+                                when (pickMode) {
+                                    PickMode.TRANSLATE -> TranslateWorker.enqueue(context, b.id)
+                                    PickMode.ZIP -> chunkFor = b.id
+                                    PickMode.IMPORT -> importState?.let { imp -> scope.launch { importState = AiZipExchange.match(app, imp, b.id) } }
+                                }
                             }.padding(vertical = 10.dp),
                         )
                     }
@@ -160,6 +254,36 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
             },
             confirmButton = { TextButton(onClick = { picking = false }) { Text("닫기") } },
         )
+    }
+    chunkFor?.let { id ->
+        val b = books.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { chunkFor = null },
+            title = { Text("몇 쪽씩 나눌까요?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("AI 앱은 한 번에 그릴 수 있는 그림 수가 적어요. 나누면 ZIP 이 여러 개 생기고, 하나씩 보내면 돼요. (${b?.imageCount ?: 0}쪽)", style = MaterialTheme.typography.bodySmall)
+                    for ((label, n) in listOf("5쪽씩 (추천)" to 5, "10쪽씩" to 10, "3쪽씩" to 3, "나누지 않음" to 0)) {
+                        Text(label, modifier = Modifier.fillMaxWidth().clickable {
+                            chunkFor = null
+                            AiZipExchange.startExport(app, id, n)
+                        }.padding(vertical = 10.dp))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chunkFor = null }) { Text("취소") } },
+        )
+    }
+    importState?.takeIf { it.archiveId != null }?.let { imp ->
+        AiImportPreview(imp, onClose = { importState = null; AiZipExchange.discardImport(app) }, onApply = { chosen ->
+            scope.launch {
+                val n = AiZipExchange.apply(app, imp.archiveId!!, chosen)
+                importState = null
+                AiZipExchange.discardImport(app)
+                android.widget.Toast.makeText(context, "번역본 ${n}쪽을 적용했어요", android.widget.Toast.LENGTH_SHORT).show()
+                doneCounts = doneCounts + (imp.archiveId to ((doneCounts[imp.archiveId] ?: 0).coerceAtLeast(n)))
+            }
+        })
     }
     if (askingKey) {
         TextInputDialog(
@@ -215,5 +339,116 @@ private fun TranslateLogView(archiveId: Long, running: Boolean) {
             if (lines.isEmpty()) "아직 기록이 없어요" else lines.asReversed().joinToString("\n"),
             style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
         )
+    }
+}
+
+private enum class PickMode { TRANSLATE, ZIP, IMPORT }
+
+/** 한국어 없는 만화 찾기: 검사 진행 → 다 되면 한국어 없는 책들을 골라 한꺼번에 번역 맡기기 */
+@Composable
+private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloader.data.ArchivePost>, doneCounts: Map<Long, Int>, running: Set<Long>) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    // 한국어 없음 + 아직 다 번역하지 않음 + 지금 번역 중 아님
+    val found = books.filter { b ->
+        val n = st.hangul[b.id]
+        n != null && n in 0 until LangScan.HANGUL_MIN && (doneCounts[b.id] ?: 0) < b.imageCount && b.id !in running
+    }
+    var chosen by remember(found.map { it.id }) { mutableStateOf(found.map { it.id }.toSet()) }
+    val failed = st.hangul.count { it.value < 0 }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("한국어 없는 만화 찾기", style = MaterialTheme.typography.titleSmall)
+            if (!st.finished) {
+                Text("책마다 가운데쯤 3쪽의 글자를 폰에서 읽어 보는 중 (${st.done}/${st.total}) ${st.current}", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                LinearProgressIndicator(progress = { if (st.total > 0) st.done.toFloat() / st.total else 0f }, modifier = Modifier.fillMaxWidth())
+            }
+            if (st.finished || found.isNotEmpty()) {
+                Text(
+                    if (found.isEmpty()) "한국어가 없는 (번역 안 한) 책이 없어요" else "한국어가 안 보이는 책 ${found.size}권" + if (failed > 0) " · 검사 못 한 책 ${failed}권" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    for (b in found) Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { chosen = if (b.id in chosen) chosen - b.id else chosen + b.id },
+                    ) {
+                        androidx.compose.material3.Checkbox(checked = b.id in chosen, onCheckedChange = { chosen = if (it) chosen + b.id else chosen - b.id })
+                        Text("${b.title} (${b.imageCount}쪽)", maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (st.finished && chosen.isNotEmpty()) Button(onClick = {
+                    for (id in found.map { it.id }.filter { it in chosen }) TranslateWorker.enqueue(context, id)
+                    android.widget.Toast.makeText(context, "${chosen.size}권을 맡겼어요. 한 권씩 차례로 해요", android.widget.Toast.LENGTH_LONG).show()
+                    LangScan.close()
+                }) { Text("${chosen.size}권 한꺼번에 번역 맡기기") }
+                if (!st.finished) TextButton(onClick = { LangScan.cancel() }) { Text("멈추기") }
+                else {
+                    TextButton(onClick = { LangScan.start(app, books, again = true) }) { Text("다시 검사") }
+                    TextButton(onClick = { LangScan.close() }) { Text("닫기") }
+                }
+            }
+        }
+    }
+}
+
+/** 돌려받은 번역 ZIP 미리 보기: 원본 ↔ 번역본을 나란히, 적용할 쪽 고르기 */
+@Composable
+private fun AiImportPreview(imp: AiZipExchange.Import, onClose: () -> Unit, onApply: (List<AiZipExchange.Match>) -> Unit) {
+    var chosen by remember(imp) { mutableStateOf(imp.matches.map { it.pageNo }.toSet()) }
+    var zoom by remember { mutableStateOf<File?>(null) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("번역 ZIP 확인", style = MaterialTheme.typography.titleLarge)
+                Text(imp.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "맞춘 쪽 ${imp.matches.size}쪽" +
+                        (if (imp.unmatched > 0) " · 책에 없는 쪽 번호 ${imp.unmatched}개(빼고 적용)" else "") +
+                        (if (imp.missingPages > 0) " · 번역본이 없는 쪽 ${imp.missingPages}쪽" else "") +
+                        ". 왼쪽 원본, 오른쪽 번역본. 누르면 크게 보여요. 적용하면 그 쪽의 번역본이 이것으로 바뀌어요.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(imp.matches, key = { it.pageNo }) { m ->
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(checked = m.pageNo in chosen, onCheckedChange = { chosen = if (it) chosen + m.pageNo else chosen - m.pageNo })
+                                Text("${m.pageNo}쪽", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val ctx = LocalContext.current
+                                val orig = remember(m) { File(io.github.arcadownloader.viewer.ViewCache.dir(ctx, m.image.archiveId), m.image.fileName).takeIf { it.isFile } ?: m.image.thumbFile() }
+                                coil.compose.AsyncImage(
+                                    model = orig, contentDescription = "원본", contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    modifier = Modifier.weight(1f).heightIn(max = 360.dp).clickable { orig?.let { zoom = it } },
+                                )
+                                coil.compose.AsyncImage(
+                                    model = m.file, contentDescription = "번역본", contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    modifier = Modifier.weight(1f).heightIn(max = 360.dp).clickable { zoom = m.file },
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { chosen = if (chosen.size == imp.matches.size) emptySet() else imp.matches.map { it.pageNo }.toSet() }) {
+                        Text(if (chosen.size == imp.matches.size) "모두 풀기" else "모두 고르기")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onClose) { Text("적용 안 함") }
+                    Button(onClick = { onApply(imp.matches.filter { it.pageNo in chosen }) }, enabled = chosen.isNotEmpty()) { Text("${chosen.size}쪽 적용") }
+                }
+            }
+        }
+    }
+    zoom?.let { f ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { zoom = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clickable { zoom = null }) {
+                coil.compose.AsyncImage(model = f, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            }
+        }
     }
 }

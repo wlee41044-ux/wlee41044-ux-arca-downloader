@@ -1,0 +1,148 @@
+package io.github.arcadownloader.viewer
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import android.os.Build
+import android.util.Log
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import io.github.arcadownloader.ArcaApp
+import io.github.arcadownloader.core.FileNames
+import io.github.arcadownloader.data.ArchivePost
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+
+/**
+ * 한국어 없는 만화 찾기: 책마다 가운데쯤 쪽 3장을 폰 안 글자 인식(ML Kit, 무료·인터넷 없이)으로 읽어
+ * 한글이 몇 글자 나오는지 셈. 한글이 거의 없으면 "한국어 없음" → 한꺼번에 번역 맡기기.
+ * 결과는 filesDir/lang-scan.json 에 남겨 다음엔 새 책만 검사.
+ */
+object LangScan {
+    private const val TAG = "LangScan"
+    /** 이 글자 수 미만이면 한국어 없음 */
+    const val HANGUL_MIN = 4
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    data class State(
+        val done: Int = 0,
+        val total: Int = 0,
+        val current: String = "",
+        val finished: Boolean = false,
+        /** 책 ID → 한글 글자 수 (-1 = 검사 못 함) */
+        val hangul: Map<Long, Int> = emptyMap(),
+    )
+
+    val state = MutableStateFlow<State?>(null)
+    private var job: Job? = null
+
+    private fun store(app: ArcaApp) = File(app.filesDir, "lang-scan.json")
+
+    fun saved(app: ArcaApp): Map<Long, Int> = runCatching {
+        (Json.parseToJsonElement(store(app).readText()) as JsonObject).mapNotNull { (k, v) ->
+            k.toLongOrNull()?.let { id -> v.jsonPrimitive.intOrNull?.let { id to it } }
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun save(app: ArcaApp, m: Map<Long, Int>) {
+        store(app).writeText(JsonObject(m.filterValues { it >= 0 }.mapKeys { it.key.toString() }.mapValues { JsonPrimitive(it.value) }).toString())
+    }
+
+    /** [again] = 이미 검사한 책도 다시 */
+    fun start(app: ArcaApp, books: List<ArchivePost>, again: Boolean = false) {
+        job?.cancel()
+        job = scope.launch {
+            val result = (if (again) emptyMap() else saved(app)).toMutableMap()
+            val todo = books.filter { it.id !in result }
+            var st = State(total = todo.size, hangul = result.toMap())
+            state.value = st
+            val recognizer = TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+            val work = File(app.cacheDir, "lang-scan").apply { mkdirs() }
+            try {
+                for ((i, post) in todo.withIndex()) {
+                    st = st.copy(done = i, current = post.title); state.value = st
+                    val n = try { scanBook(app, post, recognizer, work) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        Log.w(TAG, "검사 실패 ${post.id}", e); -1
+                    }
+                    result[post.id] = n
+                    if (n >= 0) save(app, result)
+                    st = st.copy(done = i + 1, hangul = result.toMap()); state.value = st
+                }
+                state.value = st.copy(finished = true, current = "")
+            } finally {
+                recognizer.close()
+                work.deleteRecursively()
+            }
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        state.value = state.value?.copy(finished = true, current = "")
+    }
+
+    fun close() { if (state.value?.finished != false) state.value = null }
+
+    private suspend fun scanBook(app: ArcaApp, post: ArchivePost, recognizer: com.google.mlkit.vision.text.TextRecognizer, work: File): Int {
+        val pages = app.database.archiveDao().images(post.id).filter { !FileNames.isVideo(it.fileName) }.sortedBy { it.idx }
+        if (pages.isEmpty()) return 0
+        // 표지·끝(번역 정보·광고)은 피하고 가운데쯤 3장
+        val picks = listOf(0.3, 0.5, 0.7).map { (pages.size * it).toInt().coerceIn(0, pages.lastIndex) }.distinct()
+        val fetch = PageFetch(app, post)
+        val viewDir = ViewCache.dir(app, post.id)
+        var hangul = 0
+        for (i in picks) {
+            val img = pages[i]
+            val own = File(viewDir, img.fileName).takeIf { it.isFile }
+            val file = own ?: File(work, img.fileName).takeIf { it.isFile } ?: fetch.get(img, work)
+            try {
+                val bmp = load(file) ?: continue
+                try {
+                    val text = recognizer.process(InputImage.fromBitmap(bmp, 0)).await().text
+                    hangul += text.count { it in '가'..'힣' }
+                } finally { bmp.recycle() }
+            } finally {
+                if (own == null) file.delete()
+            }
+            if (hangul >= HANGUL_MIN * 3) break // 확실히 한국어
+        }
+        work.listFiles()?.forEach { it.deleteRecursively() }
+        return hangul
+    }
+
+    /** 글자 인식용: 너비 1400px 이하, 긴 웹툰은 가운데 부분만 */
+    private fun load(file: File): Bitmap? {
+        val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, b)
+        val w = b.outWidth
+        val h = b.outHeight
+        if (w <= 0 || h <= 0) return null
+        var sample = 1
+        while (w / (sample * 2) >= 1400) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val maxH = w * 3
+        if (h > maxH) {
+            @Suppress("DEPRECATION")
+            val dec = runCatching { if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(file.path) else BitmapRegionDecoder.newInstance(file.path, false) }.getOrNull()
+            if (dec != null) try {
+                val top = (h - maxH) / 2
+                return dec.decodeRegion(Rect(0, top, w, top + maxH), opts)
+            } finally { dec.recycle() }
+        }
+        return BitmapFactory.decodeFile(file.path, opts)
+    }
+}
