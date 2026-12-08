@@ -51,18 +51,22 @@ object PageTranslator {
         var model = app.settings.geminiModel.first()
         withContext(Dispatchers.IO) {
             val (w, h, jpeg) = shrink(file)
-            val body = MangaTranslate.requestBody(android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP), "image/jpeg")
-            val client = app.http.newBuilder().readTimeout(240, TimeUnit.SECONDS).build()
+            val b64 = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP)
+            var thinking = true
+            val client = app.http.newBuilder().readTimeout(180, TimeUnit.SECONDS).build()
             var text: String? = null
-            for (attempt in 0..1) {
+            for (attempt in 0..2) {
+                val body = MangaTranslate.requestBody(b64, "image/jpeg", thinking)
                 val req = Request.Builder().url(MangaTranslate.url(model))
                     .header("x-goog-api-key", key)
                     .post(body.toRequestBody("application/json".toMediaType()))
                     .build()
                 val (code, t) = client.newCall(req).await().use { r -> r.code to r.body?.string() }
                 if (code in 200..299) { text = t.orEmpty(); break }
+                // 생각 설정을 모르는 모델(예전 모델)이면 빼고 다시
+                if (code == 400 && thinking && t?.contains("thinking", ignoreCase = true) == true) { thinking = false; continue }
                 // 모델이 없어졌으면(구글이 옛 모델을 내림) 지금 쓸 수 있는 Flash 를 찾아 저장하고 한 번 더
-                if (code == 404 && attempt == 0) {
+                if (code == 404 && attempt < 2) {
                     val found = findModel(client, key)
                     if (found != null && found != model) {
                         model = found
@@ -105,10 +109,10 @@ object PageTranslator {
         val h = bounds.outHeight
         if (w <= 0 || h <= 0) throw IOException("그림을 읽을 수 없어요")
         var sample = 1
-        while (maxOf(w, h) / (sample * 2) >= 1600) sample *= 2
+        while (maxOf(w, h) / (sample * 2) >= 1280) sample *= 2
         val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: throw IOException("그림을 읽을 수 없어요")
-        val scale = 1600f / maxOf(bmp.width, bmp.height)
+        val scale = 1280f / maxOf(bmp.width, bmp.height)
         val sized = if (scale < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
         val out = ByteArrayOutputStream()
         sized.compress(Bitmap.CompressFormat.JPEG, 85, out)

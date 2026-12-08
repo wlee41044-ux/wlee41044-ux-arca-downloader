@@ -23,6 +23,7 @@ import io.github.arcadownloader.drive.DriveApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -87,7 +88,14 @@ class TranslateWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 while (true) {
                     report(done, total, failed, "${img.idx}쪽 역식 중")
                     try {
-                        PageTranslator.translate(app, archiveId, img.id, file)
+                        // 기다리는 동안 몇 초째인지 보여 줌 (멈춘 건지 알 수 있게)
+                        kotlinx.coroutines.coroutineScope {
+                            val ticker = launch {
+                                var sec = 0
+                                while (true) { delay(5000); sec += 5; report(done, total, failed, "${img.idx}쪽 역식 중… Gemini 응답 기다리는 중 ${sec}초") }
+                            }
+                            try { PageTranslator.translate(app, archiveId, img.id, file) } finally { ticker.cancel() }
+                        }
                         done++
                         break
                     } catch (e: CancellationException) {

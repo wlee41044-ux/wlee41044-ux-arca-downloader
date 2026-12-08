@@ -42,6 +42,8 @@ class MangaTranslateTest {
         assertTrue(body.contains("\"inline_data\""))
         assertTrue(body.contains("\"QUJD\""))
         assertTrue(body.contains("application/json"))
+        assertTrue(body.contains("\"thinkingLevel\":\"low\""))
+        assertTrue(!MangaTranslate.requestBody("QUJD", "image/jpeg", thinking = false).contains("thinking"))
         assertTrue(MangaTranslate.url(" ").endsWith("/gemini-flash-latest:generateContent"))
     }
 

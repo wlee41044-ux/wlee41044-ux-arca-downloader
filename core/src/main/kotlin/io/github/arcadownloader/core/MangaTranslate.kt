@@ -37,7 +37,8 @@ object MangaTranslate {
 
     fun url(model: String) = "https://generativelanguage.googleapis.com/v1beta/models/${model.trim().ifEmpty { DEFAULT_MODEL }}:generateContent"
 
-    fun requestBody(imageBase64: String, mime: String): String = buildJsonObject {
+    /** [thinking] = 생각을 짧게(thinkingLevel low). 그 설정을 모르는 모델이면 false 로 다시 */
+    fun requestBody(imageBase64: String, mime: String, thinking: Boolean = true): String = buildJsonObject {
         put("contents", buildJsonArray {
             add(buildJsonObject {
                 put("parts", buildJsonArray {
@@ -49,6 +50,8 @@ object MangaTranslate {
         put("generationConfig", buildJsonObject {
             put("responseMimeType", "application/json")
             put("temperature", 0.2)
+            // 생각하는 모델(Gemini 3 등)이 한 쪽에 몇 분씩 붙잡지 않게
+            if (thinking) put("thinkingConfig", buildJsonObject { put("thinkingLevel", "low") })
         })
     }.toString()
 
