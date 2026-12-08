@@ -21,6 +21,23 @@ class StickerActivity : ComponentActivity() {
     private val fresh = MutableStateFlow<Set<String>>(emptySet())
     /** 공유받은 웹 페이지의 사진들 (골라서 붙이기) */
     private val pagePick = MutableStateFlow<StickerStore.UrlResult.Page?>(null)
+    /** 다운로드 버튼 찾아 누르기 화면 (웹 페이지 주소를 공유받았을 때) */
+    private val grab = MutableStateFlow<SiteGrab?>(null)
+
+    private fun openGrab(url: String) {
+        grab.value?.close()
+        grab.value = SiteGrab(application as StickerApp, url) { files -> fresh.value = files.map { it.name }.toSet() }
+    }
+
+    private fun closeGrab() {
+        grab.value?.close()
+        grab.value = null
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) closeGrab()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +46,7 @@ class StickerActivity : ComponentActivity() {
         setContent { StickerTheme { StickerBookScreen(
             fresh, onClose = { finish() }, onDownloads = { pasteDownloads(it) },
             pagePick = pagePick, onPagePaste = { urls, referer -> pastePage(urls, referer) },
+            grab = grab, onGrabClose = { closeGrab() },
         ) } }
     }
 
@@ -67,14 +85,11 @@ class StickerActivity : ComponentActivity() {
                     .onSuccess { r ->
                         when (r) {
                             is StickerStore.UrlResult.Image -> added(listOf(r.file))
-                            is StickerStore.UrlResult.Page -> when (r.urls.size) {
-                                0 -> toast("이 페이지에서 사진을 못 찾았어요. 사진을 꾹 눌러 [이미지 공유]로 보내 주세요")
-                                1 -> pastePage(r.urls, r.referer)
-                                else -> pagePick.value = r
-                            }
+                            // 웹 페이지 → 다운로드 버튼 찾아 누르기 화면 (페이지 사진 고르기도 거기서)
+                            is StickerStore.UrlResult.Page -> openGrab(url)
                         }
                     }
-                    .onFailure { toast("붙이지 못했어요: ${it.message}") }
+                    .onFailure { openGrab(url) }
             }
             return
         }

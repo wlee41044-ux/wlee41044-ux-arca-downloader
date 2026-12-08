@@ -95,6 +95,8 @@ fun StickerBookScreen(
     onDownloads: (DownloadImport.Found) -> Unit,
     pagePick: MutableStateFlow<StickerStore.UrlResult.Page?>,
     onPagePaste: (List<String>, String) -> Unit,
+    grab: MutableStateFlow<SiteGrab?>,
+    onGrabClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -254,6 +256,8 @@ fun StickerBookScreen(
             },
         )
     }
+    val g by grab.collectAsState()
+    g?.let { SiteGrabScreen(it, onClose = onGrabClose, onPick = { urls -> pagePick.value = StickerStore.UrlResult.Page(urls, it.pageUrl) }) }
     val pick by pagePick.collectAsState()
     pick?.let { p -> PagePicker(p, onCancel = { pagePick.value = null }, onPaste = { onPagePaste(it, p.referer) }) }
     firstFound?.let { f ->

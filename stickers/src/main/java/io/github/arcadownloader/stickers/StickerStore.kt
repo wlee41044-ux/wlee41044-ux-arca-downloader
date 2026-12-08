@@ -87,11 +87,32 @@ object StickerStore {
         for ((i, u) in urls.withIndex()) {
             progress(i)
             runCatching {
-                val req = okhttp3.Request.Builder().url(u).header("User-Agent", UA).header("Referer", referer).build()
+                val cookie = runCatching { android.webkit.CookieManager.getInstance().getCookie(u) }.getOrNull()
+                val req = okhttp3.Request.Builder().url(u).header("User-Agent", UA).header("Referer", referer)
+                    .apply { if (!cookie.isNullOrBlank()) header("Cookie", cookie) }.build()
                 http.newCall(req).execute().use { res ->
                     if (res.isSuccessful && res.body?.contentType()?.type == "image") out += save(context, res, i)
                 }
             }
+        }
+        refresh(context)
+        out
+    }
+
+    /** 앱 안 파일들(받은 사진·ZIP 에서 꺼낸 사진)을 한 장씩 붙임. 사진이 아닌 것은 건너뜀 */
+    suspend fun addLocal(context: Context, files: List<File>): List<File> = withContext(Dispatchers.IO) {
+        val d = dir(context).apply { mkdirs() }
+        val now = System.currentTimeMillis()
+        val out = mutableListOf<File>()
+        for (f in files) {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f.path, o)
+            val mime = o.outMimeType ?: continue
+            val ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: f.extension.ifBlank { null }
+            val i = out.size
+            val dst = File(d, StickerBook.fileName(now + i / 1000, i, ext))
+            f.copyTo(dst, overwrite = true)
+            out += dst
         }
         refresh(context)
         out
