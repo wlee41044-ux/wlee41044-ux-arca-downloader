@@ -144,8 +144,8 @@ object LangScan {
         }
         work.listFiles()?.forEach { it.deleteRecursively() }
         // 한글 비율 = 믿을 만한 한글 / (한글 + 가나·한자 + 영어 글자). 글자가 거의 없으면 0
-        val all = hangul + foreign + latin
-        return if (all < 10) 0 else hangul * 100 / all
+        val chars = hangul + foreign + latin
+        return if (chars < 10) 0 else hangul * 100 / chars
     }
 
     /** 영어 등 로마자 (영어 만화). 확신도 0.7 이상 줄에서 2글자 이상 낱말만 */
