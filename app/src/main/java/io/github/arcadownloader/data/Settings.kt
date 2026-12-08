@@ -153,6 +153,9 @@ class SettingsRepository(private val context: Context) {
     private val keyDriveMargin = intPreferencesKey("drive_margin_mb")
     private val keyViewCache = intPreferencesKey("view_cache_mb")
     private val keyArchiveShelf = booleanPreferencesKey("archive_shelf")
+    // 만화 역식 (Gemini): 키는 Settings 데이터(로그·toString 에 찍힐 수 있음)에 넣지 않고 따로 읽음
+    private val keyGeminiKey = stringPreferencesKey("gemini_api_key")
+    private val keyGeminiModel = stringPreferencesKey("gemini_model")
     private val keyLoupe = intPreferencesKey("reader_loupe_dp")
     private val keyTgToken = stringPreferencesKey("telegram_token")
     private val keyTgChat = longPreferencesKey("telegram_chat_id")
@@ -271,6 +274,19 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDriveMarginMb(mb: Int) {
         context.dataStore.edit { it[keyDriveMargin] = mb.coerceIn(0, 100_000) }
+    }
+
+    /** 역식 키가 있는지 (값은 안 내보냄) */
+    val geminiReady: Flow<Boolean> = context.dataStore.data.map { !it[keyGeminiKey].isNullOrBlank() }
+    val geminiModel: Flow<String> = context.dataStore.data.map { it[keyGeminiModel]?.takeIf { m -> m.isNotBlank() } ?: io.github.arcadownloader.core.MangaTranslate.DEFAULT_MODEL }
+
+    suspend fun geminiKey(): String? = context.dataStore.data.first()[keyGeminiKey]?.takeIf { it.isNotBlank() }
+
+    suspend fun setGemini(key: String?, model: String?) {
+        context.dataStore.edit { p ->
+            if (key != null) { if (key.isBlank()) p.remove(keyGeminiKey) else p[keyGeminiKey] = key.trim() }
+            if (model != null) { if (model.isBlank()) p.remove(keyGeminiModel) else p[keyGeminiModel] = model.trim() }
+        }
     }
 
     suspend fun setLoupeDp(dp: Int) {

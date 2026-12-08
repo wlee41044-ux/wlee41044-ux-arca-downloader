@@ -33,6 +33,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.material3.TextButton
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -169,6 +172,37 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                         }) { Text("로그아웃") }
                     }
                 }
+            }
+
+            SettingsSection("만화 역식 (안경 모드)") {
+                val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
+                val ready by app.settings.geminiReady.collectAsState(initial = false)
+                val model by app.settings.geminiModel.collectAsState(initial = io.github.arcadownloader.core.MangaTranslate.DEFAULT_MODEL)
+                val sc = androidx.compose.runtime.rememberCoroutineScope()
+                var editingKey by remember { mutableStateOf(false) }
+                var editingModel by remember { mutableStateOf(false) }
+                Text(if (ready) "Gemini API 키: 넣어 둠" else "Gemini API 키: 없음")
+                Hint("책 읽기 [⋮] → [안경 모드(역식) 켜기] 를 누르면 보이는 쪽의 말풍선을 찾아 한국어로 바꿔 덮어 써요. 구글 Gemini 무료 키를 써요 (aistudio.google.com → Get API key). 한 번 역식한 쪽은 저장돼서 다시 안 보내요. 무료 사용량은 1분에 몇 쪽 정도예요.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { editingKey = true }) { Text(if (ready) "키 바꾸기" else "키 넣기") }
+                    if (ready) OutlinedButton(onClick = { sc.launch { app.settings.setGemini("", null) } }) { Text("키 지우기") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("모델: $model", modifier = Modifier.weight(1f))
+                    TextButton(onClick = { editingModel = true }) { Text("바꾸기") }
+                }
+                if (editingKey) TextInputDialog(
+                    title = "Gemini API 키", initial = "", label = "API 키",
+                    hint = "aistudio.google.com 에 구글 로그인 → [Get API key] → [Create API key] → 복사해서 붙여넣기. 이 폰에만 저장돼요.",
+                    confirm = "저장", onDismiss = { editingKey = false },
+                    onConfirm = { v -> editingKey = false; if (v.isNotBlank()) sc.launch { app.settings.setGemini(v, null) } },
+                )
+                if (editingModel) TextInputDialog(
+                    title = "역식 모델", initial = model, label = "모델 이름",
+                    hint = "보통은 그대로 두세요. 구글이 모델을 바꾸면(404 오류) 새 이름을 넣어요. 비우면 기본값(${io.github.arcadownloader.core.MangaTranslate.DEFAULT_MODEL}).",
+                    confirm = "저장", onDismiss = { editingModel = false },
+                    onConfirm = { v -> editingModel = false; sc.launch { app.settings.setGemini(null, v) } },
+                )
             }
 
             SettingsSection("보관함 뷰어") {
