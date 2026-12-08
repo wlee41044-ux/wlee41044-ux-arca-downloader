@@ -85,6 +85,8 @@ fun ArchiveScreen(
     onPlay: (Long) -> Unit,
     /** 서재 모드에서 뒤로 가기 / [다운로드] → 다운로드 탭 */
     onExit: () -> Unit,
+    /** 고른 책 번역하기 (다른 AI 앱용 ZIP 만들기 → [번역] 탭) */
+    onTranslate: (List<Long>) -> Unit = {},
 ) {
     val context = LocalContext.current
     val rows by vm.rows.collectAsStateWithLifecycle()
@@ -230,6 +232,12 @@ fun ArchiveScreen(
                         if (selectedPosts.any { ArchiveStorage.isDrive(it.storage) }) {
                             TextButton(onClick = { migrating = selectedPosts.filter { ArchiveStorage.isDrive(it.storage) } }) { Text("옮기기") }
                         }
+                        // 번역하기: 드라이브·텔레그램/메가에 올린 책만 (폰 저장 책은 원본을 못 꺼냄)
+                        val translatable = selectedPosts.filter { ArchiveStorage.isDrive(it.storage) || it.storage == ArchiveStorage.CLOUD }
+                        if (translatable.isNotEmpty()) TextButton(onClick = {
+                            onTranslate(translatable.map { it.id })
+                            selected = emptySet()
+                        }) { Text("번역하기") }
                         TextButton(onClick = { moving = selectedPosts }) { Text("분류 이동") }
                         if (selectedPosts.size == 1) IconButton(onClick = { renaming = selectedPosts[0] }) { Icon(Icons.Default.Edit, "이름 바꾸기") }
                         IconButton(onClick = { deleting = selectedPosts }) { Icon(Icons.Default.Delete, "삭제") }

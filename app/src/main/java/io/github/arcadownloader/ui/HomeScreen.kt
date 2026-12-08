@@ -15,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -32,6 +34,8 @@ fun HomeScreen(
     onOpenSite: (String) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    /** 보관함에서 고른 책 번역하기 → [번역] 탭에서 ZIP 만들기 */
+    var toTranslate by remember { mutableStateOf<List<Long>?>(null) }
     val shelf by archiveVm.shelf.collectAsStateWithLifecycle()
     // 서재 모드는 강제 전체화면: 아래 탭도 숨김 (뒤로 가기 / [← 다운로드] 로 나감)
     val roomMode = tab == 1 && shelf
@@ -62,8 +66,11 @@ fun HomeScreen(
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
                 0 -> MainScreen(vm, onOpenSettings = onOpenSettings, onOpenReview = onOpenReview, onOpenSite = onOpenSite)
-                2 -> TranslateScreen(archiveVm, onRead = onReadArchive)
-                else -> ArchiveScreen(archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 })
+                2 -> TranslateScreen(archiveVm, onRead = onReadArchive, request = toTranslate, onRequestTaken = { toTranslate = null })
+                else -> ArchiveScreen(
+                    archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 },
+                    onTranslate = { ids -> toTranslate = ids; tab = 2 },
+                )
             }
         }
     }

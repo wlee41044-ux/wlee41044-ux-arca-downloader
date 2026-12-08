@@ -51,7 +51,13 @@ import java.io.File
  * [한국어 없는 만화 찾기]로 번역할 책을 골라 한꺼번에 ZIP 으로. 적용한 번역본은 책 읽기 위 [번역본]/[원본] 으로 전환.
  */
 @Composable
-fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
+fun TranslateScreen(
+    archiveVm: ArchiveViewModel,
+    onRead: (Long) -> Unit,
+    /** 보관함에서 고른 책 (번역하기) */
+    request: List<Long>? = null,
+    onRequestTaken: () -> Unit = {},
+) {
     val context = LocalContext.current
     val app = ArcaApp.from(context)
     val scope = rememberCoroutineScope()
@@ -68,6 +74,12 @@ fun TranslateScreen(archiveVm: ArchiveViewModel, onRead: (Long) -> Unit) {
     /** 몇 쪽씩 나눌지 물어볼 책들 */
     var chunkFor by remember { mutableStateOf<List<Long>?>(null) }
     var removing by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(request) {
+        if (!request.isNullOrEmpty()) {
+            chunkFor = request
+            onRequestTaken()
+        }
+    }
     var savingZip by remember { mutableStateOf<File?>(null) }
     val saveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
