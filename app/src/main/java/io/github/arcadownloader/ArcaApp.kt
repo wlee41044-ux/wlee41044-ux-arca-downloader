@@ -26,6 +26,19 @@ class ArcaApp : Application(), coil.ImageLoaderFactory {
             java.io.File(filesDir, "translations").listFiles()?.forEach { d ->
                 d.listFiles()?.filter { it.name.endsWith(".json") || it.name == "log.txt" }?.forEach { it.delete() }
             }
+            // 0.0.90 전에 적용한 번역본은 썸네일이 없음 → 만들어 둠
+            var made = 0
+            java.io.File(filesDir, "translations").listFiles()?.forEach { d ->
+                val id = d.name.removePrefix("a").toLongOrNull() ?: return@forEach
+                d.listFiles()?.filter { it.name.endsWith(".jpg") && it.name.removeSuffix(".jpg").all(Char::isDigit) }?.forEach { f ->
+                    val imageId = f.name.removeSuffix(".jpg").toLong()
+                    if (!java.io.File(d, "$imageId.t.jpg").isFile) {
+                        runCatching { io.github.arcadownloader.viewer.Translations.makeThumb(this@ArcaApp, id, imageId) }
+                        made++
+                    }
+                }
+            }
+            if (made > 0) io.github.arcadownloader.viewer.Translations.version.value++
         }
     }
 
