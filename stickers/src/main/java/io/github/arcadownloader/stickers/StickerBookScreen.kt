@@ -89,9 +89,36 @@ private val FAINT = Color(0xFF9A948B)
 
 /** 한 권뿐인 짤 스티커북: 붙인 순서대로 3×4 격자에 한 장씩, 다 차면 다음 장 */
 @Composable
-fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit) {
+fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit, onDownloads: (DownloadImport.Found) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // ---- 웹에서 받은 짤: 다운로드 폴더에 새로 생긴 사진을 열 때마다(앱으로 돌아올 때 포함) 자동으로 붙임 ----
+    var access by remember { mutableStateOf(DownloadImport.hasAccess(context)) }
+    var auto by remember { mutableStateOf(DownloadImport.isAuto(context)) }
+    var dlMenu by remember { mutableStateOf(false) }
+    /** 처음 한 번: 이미 있던 다운로드 사진을 다 붙일지 */
+    var firstFound by remember { mutableStateOf<DownloadImport.Found?>(null) }
+    var resumeTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumeTick++ }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    val askPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { resumeTick++ }
+    LaunchedEffect(resumeTick, auto) {
+        access = DownloadImport.hasAccess(context)
+        if (!access || !auto || firstFound != null) return@LaunchedEffect
+        if (DownloadImport.isFirstTime(context)) {
+            val f = DownloadImport.find(context, -1L)
+            if (f.uris.isEmpty()) DownloadImport.markSeen(context, f.maxId) else firstFound = f
+        } else {
+            val f = DownloadImport.find(context)
+            if (f.uris.isNotEmpty()) onDownloads(f)
+        }
+    }
     val items by StickerStore.items.collectAsState()
     val freshNames by fresh.collectAsState()
     val pageCount = StickerBook.pages(items.size)
@@ -139,7 +166,10 @@ fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit)
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "닫기", tint = INK) }
                 Text("짤 스티커북", color = INK, fontFamily = FontFamily.Serif, fontSize = 19.sp)
                 Spacer(Modifier.weight(1f))
-                Text("${items.size}장", color = FAINT, fontSize = 13.sp, modifier = Modifier.padding(end = 14.dp))
+                Text("${items.size}장", color = FAINT, fontSize = 13.sp, modifier = Modifier.padding(end = 4.dp))
+                TextButton(onClick = { dlMenu = true }) {
+                    Text(if (access && auto) "다운로드 ✓" else "다운로드 가져오기", color = INK, fontSize = 13.sp)
+                }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
                 val ratio = 0.74f
@@ -181,6 +211,52 @@ fun StickerBookScreen(fresh: MutableStateFlow<Set<String>>, onClose: () -> Unit)
         }
     }
 
+    if (dlMenu) {
+        AlertDialog(
+            onDismissRequest = { dlMenu = false },
+            title = { Text("웹에서 받은 짤") },
+            text = {
+                Text(
+                    if (!access) "브라우저 등으로 다운로드 폴더에 받은 사진을 스티커북에 자동으로 붙여요. 사진 읽기 권한을 허용해 주세요."
+                    else if (auto) "스티커북을 열 때마다 다운로드 폴더에 새로 받은 사진을 자동으로 붙여요."
+                    else "자동 붙이기가 꺼져 있어요. [지금 가져오기]로 그동안 새로 받은 사진을 붙일 수 있어요.",
+                )
+            },
+            confirmButton = {
+                if (!access) TextButton(onClick = {
+                    dlMenu = false
+                    val perms = if (android.os.Build.VERSION.SDK_INT >= 34)
+                        arrayOf(DownloadImport.permission, android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else arrayOf(DownloadImport.permission)
+                    askPermission.launch(perms)
+                }) { Text("허용하기") }
+                else TextButton(onClick = {
+                    dlMenu = false
+                    scope.launch {
+                        if (DownloadImport.isFirstTime(context)) firstFound = DownloadImport.find(context, -1L).takeIf { it.uris.isNotEmpty() }
+                        else {
+                            val f = DownloadImport.find(context)
+                            if (f.uris.isEmpty()) android.widget.Toast.makeText(context, "새로 받은 사진이 없어요", android.widget.Toast.LENGTH_SHORT).show()
+                            else onDownloads(f)
+                        }
+                    }
+                }) { Text("지금 가져오기") }
+            },
+            dismissButton = {
+                if (access) TextButton(onClick = { auto = !auto; DownloadImport.setAuto(context, auto); dlMenu = false }) {
+                    Text(if (auto) "자동 끄기" else "자동 켜기")
+                } else TextButton(onClick = { dlMenu = false }) { Text("닫기") }
+            },
+        )
+    }
+    firstFound?.let { f ->
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("다운로드 폴더에 사진이 ${f.uris.size}장 있어요") },
+            text = { Text("이미 받아 둔 사진도 모두 붙일까요? 앞으로 새로 받는 사진은 자동으로 붙여요.") },
+            confirmButton = { TextButton(onClick = { firstFound = null; onDownloads(f) }) { Text("모두 붙이기") } },
+            dismissButton = { TextButton(onClick = { firstFound = null; DownloadImport.markSeen(context, f.maxId) }) { Text("새로 받는 것만") } },
+        )
+    }
     opened?.let { f ->
         Dialog(onDismissRequest = { opened = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f)).clickable { opened = null }, horizontalAlignment = Alignment.CenterHorizontally) {

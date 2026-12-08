@@ -24,7 +24,20 @@ class StickerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch { StickerStore.refresh(this@StickerActivity) }
         if (savedInstanceState == null) handle(intent)
-        setContent { StickerTheme { StickerBookScreen(fresh, onClose = { finish() }) } }
+        setContent { StickerTheme { StickerBookScreen(fresh, onClose = { finish() }, onDownloads = { pasteDownloads(it) }) } }
+    }
+
+    /** 다운로드 폴더에서 찾은 짤 붙이기 */
+    private fun pasteDownloads(found: DownloadImport.Found) {
+        lifecycleScope.launch {
+            DownloadImport.markSeen(this@StickerActivity, found.maxId)
+            if (found.uris.isEmpty()) return@launch
+            val files = StickerStore.addUris(this@StickerActivity, found.uris)
+            if (files.isNotEmpty()) {
+                fresh.value = files.map { it.name }.toSet()
+                toast("다운로드 폴더에서 짤 ${files.size}장 붙였어요")
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
