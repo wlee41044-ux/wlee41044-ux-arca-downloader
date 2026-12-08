@@ -49,6 +49,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import io.github.arcadownloader.ui.thumbFile
 import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.data.ArchiveImage
 import io.github.arcadownloader.data.ArchivePost
@@ -87,7 +88,7 @@ fun ViewerDialog(
                         file != null -> ZoomableImage(file)
                         else -> {
                             // 받는 동안은 썸네일을 흐리게 보여줌
-                            img.thumbPath?.let { AsyncImage(model = File(it), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.4f }) }
+                            img.thumbFile()?.let { AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 0.4f }) }
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 val err = load?.error
                                 if (err != null) {

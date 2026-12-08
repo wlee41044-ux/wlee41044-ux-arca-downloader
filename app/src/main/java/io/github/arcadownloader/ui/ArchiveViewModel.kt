@@ -67,11 +67,14 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     val accounts: StateFlow<List<DriveAccount>> =
         accountDao.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val all: Flow<List<ArchiveRow>> = combine(dao.observeDone(), dao.observeFirstImages(), accountDao.observeAll()) { posts, firsts, accs ->
+    private val all: Flow<List<ArchiveRow>> = combine(
+        dao.observeDone(), dao.observeFirstImages(), accountDao.observeAll(), io.github.arcadownloader.viewer.Translations.version,
+    ) { posts, firsts, accs, _ ->
         val byPost = firsts.associateBy { it.archiveId }
         posts.map { p ->
             val first = byPost[p.id]
-            ArchiveRow(p, first?.thumbPath, needsReauth(p, accs), video = first != null && io.github.arcadownloader.core.FileNames.isVideo(first.fileName))
+            // 표지 = 첫 쪽 썸네일 (번역본이 있으면 번역본)
+            ArchiveRow(p, first?.thumbFile()?.path ?: first?.thumbPath, needsReauth(p, accs), video = first != null && io.github.arcadownloader.core.FileNames.isVideo(first.fileName))
         }
     }
 
@@ -386,5 +389,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 }
 
 /** 이미지 목록에서 화면에 쓸 정보 */
-fun ArchiveImage.thumbFile(): File? = thumbPath?.let(::File)?.takeIf { it.isFile }
+/** 썸네일 (번역본을 적용한 쪽이면 번역본 썸네일) */
+fun ArchiveImage.thumbFile(): File? =
+    io.github.arcadownloader.viewer.Translations.thumb(archiveId, id) ?: thumbPath?.let(::File)?.takeIf { it.isFile }
 

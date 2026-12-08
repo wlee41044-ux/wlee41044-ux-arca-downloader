@@ -214,8 +214,10 @@ object AiZipExchange {
             if (bounds.outWidth <= 0) continue
             val dir = File(app.filesDir, "translations/a$archiveId").apply { mkdirs() }
             m.file.copyTo(File(dir, "${m.image.id}.jpg"), overwrite = true)
+            runCatching { Translations.makeThumb(app, archiveId, m.image.id) }
             n++
         }
+        Translations.version.value++
         n
     }
 

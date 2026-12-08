@@ -364,7 +364,7 @@ private fun AiImportPreview(imp: AiZipExchange.Import, onClose: () -> Unit, onAp
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val ctx = LocalContext.current
-                                val orig = remember(m) { File(io.github.arcadownloader.viewer.ViewCache.dir(ctx, m.image.archiveId), m.image.fileName).takeIf { it.isFile } ?: m.image.thumbFile() }
+                                val orig = remember(m) { File(io.github.arcadownloader.viewer.ViewCache.dir(ctx, m.image.archiveId), m.image.fileName).takeIf { it.isFile } ?: m.image.thumbPath?.let(::File)?.takeIf { it.isFile } } // 원본 쪽 (번역본 썸네일 말고)
                                 coil.compose.AsyncImage(
                                     model = orig, contentDescription = "원본", contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                     modifier = Modifier.weight(1f).heightIn(max = 360.dp).clickable { orig?.let { zoom = it } },

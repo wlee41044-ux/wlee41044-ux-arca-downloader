@@ -18,6 +18,7 @@ class ArcaApp : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Notifications.createChannels(this)
+        io.github.arcadownloader.viewer.Translations.init(this)
         // API 역식을 없앰(0.0.80): 남은 번역 작업·저장된 API 키·역식 기록을 정리 (번역본 그림은 남김)
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             runCatching { androidx.work.WorkManager.getInstance(this@ArcaApp).cancelAllWorkByTag("translate") }
