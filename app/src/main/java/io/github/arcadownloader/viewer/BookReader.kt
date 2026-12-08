@@ -141,13 +141,13 @@ fun BookReader(
     var editingMark by remember { mutableStateOf<Bookmark?>(null) }
     var sizing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
-    // 안경 모드 = 만화 역식 (Gemini). 쪽마다 결과, 키 넣기 창
+    // 번역본: [번역 맡기기]로 미리 역식해 둔 쪽을 원본 위에 덮어 보여 줌. 위 [번역본]/[원본] 으로 전환
     val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
     val geminiReady by app.settings.geminiReady.collectAsState(initial = false)
-    var glasses by rememberSaveable { mutableStateOf(false) }
+    var showTr by rememberSaveable { mutableStateOf(true) }
     var askingKey by remember { mutableStateOf(false) }
-    val trs = remember { androidx.compose.runtime.mutableStateMapOf<Long, TrState>() }
-    var trRetry by remember { mutableIntStateOf(0) }
+    val trs = remember { androidx.compose.runtime.mutableStateMapOf<Long, PageTranslation>() }
+    var hasTr by remember { mutableStateOf(false) }
 
     BackHandler { if (fullscreen) fullscreen = false else onClose() }
     FullscreenEffect(fullscreen)
@@ -180,25 +180,15 @@ fun BookReader(
 
     val visiblePages = listOf(leftOf(spread), rightOf(spread)).filter { it in 0 until count }
 
-    // 안경 모드: 보이는 쪽(원본을 다 받은 것)을 차례로 역식. 한 번 한 건 저장돼서 다시 안 보냄
-    val visibleFiles = visiblePages.map { i -> images[i].let { it.id to loads[it.idx]?.file } }
-    LaunchedEffect(glasses, visibleFiles, trRetry) {
-        if (!glasses) return@LaunchedEffect
-        for (i in visiblePages) {
-            val img = images.getOrNull(i) ?: continue
-            if (FileNames.isVideo(img.fileName) || trs[img.id] is TrState.Done) continue
-            val file = loads[img.idx]?.file ?: continue
-            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PageTranslator.cached(app, archiveId, img.id) }
-            if (saved != null) { trs[img.id] = TrState.Done(saved); continue }
-            if (trs[img.id] is TrState.Failed) continue
-            trs[img.id] = TrState.Loading
-            trs[img.id] = try {
-                TrState.Done(PageTranslator.translate(app, archiveId, img.id, file))
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                trs.remove(img.id); throw e
-            } catch (e: Exception) {
-                TrState.Failed(e.message ?: "역식 실패")
+    // 번역본 읽기: 보이는 쪽의 저장된 역식 결과를 불러옴 (번역 맡긴 게 진행 중이면 몇 초마다 다시 봄)
+    LaunchedEffect(visiblePages, images) {
+        while (true) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val found = java.io.File(app.filesDir, "translations/a$archiveId").list()?.isNotEmpty() == true
+                val got = visiblePages.mapNotNull { i -> images.getOrNull(i)?.let { img -> if (trs[img.id] == null) PageTranslator.cached(app, archiveId, img.id)?.let { img.id to it } else null } }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { hasTr = found; got.forEach { (k, v) -> trs[k] = v } }
             }
+            kotlinx.coroutines.delay(4000)
         }
     }
     fun jumpTo(page: Int) {
@@ -215,7 +205,7 @@ fun BookReader(
         else -> {
             val img = images[i]
             val load = loads[img.idx]
-            PageContent.Photo(i, load?.file ?: img.thumbFile(), load, FileNames.isVideo(img.fileName), img.thumbFile(), tr = if (glasses) trs[img.id] else null)
+            PageContent.Photo(i, load?.file ?: img.thumbFile(), load, FileNames.isVideo(img.fileName), img.thumbFile(), tr = if (showTr) trs[img.id] else null)
         }
     }
 
@@ -457,26 +447,17 @@ fun BookReader(
                         )
                         DropdownMenuItem(text = { Text("돋보기 크기") }, onClick = { menu = false; sizing = true })
                         DropdownMenuItem(
-                            text = { Text(if (glasses) "안경 모드(역식) 끄기" else "안경 모드(역식) 켜기") },
+                            text = { Text("번역 맡기기 (책 전체)") },
                             onClick = {
                                 menu = false
-                                if (glasses) glasses = false
-                                else if (!geminiReady) askingKey = true
-                                else { glasses = true; trs.keys.filter { trs[it] is TrState.Failed }.forEach { trs.remove(it) } }
-                            },
-                        )
-                        if (glasses) DropdownMenuItem(
-                            text = { Text("보이는 쪽 다시 역식") },
-                            onClick = {
-                                menu = false
-                                for (i in visiblePages) images.getOrNull(i)?.let { img ->
-                                    trs.remove(img.id)
-                                    java.io.File(app.filesDir, "translations/a$archiveId/${img.id}.json").delete()
-                                }
-                                trRetry++
+                                if (!geminiReady) askingKey = true
+                                else { TranslateWorker.enqueue(app, archiveId); android.widget.Toast.makeText(app, "번역을 맡겼어요. 홈의 [번역] 탭에서 진행을 볼 수 있어요", android.widget.Toast.LENGTH_LONG).show() }
                             },
                         )
                     }
+                }
+                if (hasTr) TextButton(onClick = { showTr = !showTr }) {
+                    Text(if (showTr) "번역본" else "원본", color = if (showTr) Color(0xFF9FC3FF) else Color.White)
                 }
                 TextButton(onClick = { fullscreen = !fullscreen; if (fullscreen) bars = false }) {
                     Text(if (fullscreen) "전체화면 끝" else "전체화면", color = Color.White)
@@ -558,16 +539,20 @@ fun BookReader(
     }
     if (askingKey) {
         io.github.arcadownloader.ui.TextInputDialog(
-            title = "역식용 Gemini API 키",
+            title = "번역용 Gemini API 키",
             initial = "",
             label = "API 키",
             hint = "무료예요: 크롬에서 aistudio.google.com 에 구글 로그인 → [Get API key] → [Create API key] → 복사해서 붙여넣기. " +
                 "키는 이 폰에만 저장되고, 역식할 쪽 그림만 Google 로 보내져요. 무료 사용량은 1분에 몇 쪽 정도예요. 설정에서 바꾸거나 지울 수 있어요.",
-            confirm = "저장하고 켜기",
+            confirm = "저장하고 맡기기",
             onDismiss = { askingKey = false },
             onConfirm = { v ->
                 askingKey = false
-                if (v.isNotBlank()) scope.launch { app.settings.setGemini(v, null); glasses = true }
+                if (v.isNotBlank()) scope.launch {
+                    app.settings.setGemini(v, null)
+                    TranslateWorker.enqueue(app, archiveId)
+                    android.widget.Toast.makeText(app, "번역을 맡겼어요. 홈의 [번역] 탭에서 진행을 볼 수 있어요", android.widget.Toast.LENGTH_LONG).show()
+                }
             },
         )
     }
@@ -668,31 +653,15 @@ private sealed interface PageContent {
     /** 표지: 첫 장 썸네일을 꽉 채우고 제목 */
     data class Cover(val title: String, val thumb: File?) : PageContent
     data class Title(val title: String) : PageContent
-    data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean, val thumb: File? = null, val tr: TrState? = null) : PageContent
-}
-
-/** 안경 모드(역식) 한 쪽의 상태 */
-private sealed interface TrState {
-    data object Loading : TrState
-    data class Done(val t: PageTranslation) : TrState
-    data class Failed(val message: String) : TrState
+    data class Photo(val index: Int, val file: File?, val load: ImageLoad?, val video: Boolean, val thumb: File? = null, val tr: PageTranslation? = null) : PageContent
 }
 
 /** 그림 위에 번역한 말풍선을 덮어 씀 (ContentScale.Fit 로 그려진 그림 자리에 맞춰서) */
 @Composable
-private fun TranslationOverlay(tr: TrState) {
+private fun TranslationOverlay(t: PageTranslation) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        when (tr) {
-            TrState.Loading -> Text(
-                "역식 중…", color = Color.White, fontSize = 11.sp,
-                modifier = Modifier.align(Alignment.TopCenter).padding(4.dp).background(Color(0xCC2D5BD7), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-            is TrState.Failed -> Text(
-                tr.message, color = Color.White, fontSize = 11.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.TopCenter).padding(4.dp).background(Color(0xCCC62828), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-            is TrState.Done -> {
-                val t = tr.t
+        run {
+            run {
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val bw = constraints.maxWidth.toFloat()
                 val bh = constraints.maxHeight.toFloat()

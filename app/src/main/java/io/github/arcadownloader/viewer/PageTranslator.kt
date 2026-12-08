@@ -20,6 +20,12 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** 무료 사용량 초과 (잠시 뒤 다시) */
+class TranslateRateLimit(message: String) : IOException(message)
+
+/** 키·모델 문제 (다시 해도 안 됨) */
+class TranslateKeyError(message: String) : IOException(message)
+
 /** 역식 결과: 원본 그림 크기(비율 계산용) + 말풍선 */
 data class PageTranslation(val width: Int, val height: Int, val bubbles: List<Bubble>)
 
@@ -41,7 +47,7 @@ object PageTranslator {
 
     suspend fun translate(app: ArcaApp, archiveId: Long, imageId: Long, file: File): PageTranslation = lock.withLock {
         withContext(Dispatchers.IO) { cached(app, archiveId, imageId) }?.let { return@withLock it }
-        val key = app.settings.geminiKey() ?: throw IOException("설정에서 Gemini API 키를 넣어 주세요")
+        val key = app.settings.geminiKey() ?: throw TranslateKeyError("설정에서 Gemini API 키를 넣어 주세요")
         val model = app.settings.geminiModel.first()
         withContext(Dispatchers.IO) {
             val (w, h, jpeg) = shrink(file)
@@ -53,7 +59,14 @@ object PageTranslator {
             val client = app.http.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
             val text = client.newCall(req).await().use { r ->
                 val t = r.body?.string()
-                if (!r.isSuccessful) throw IOException(MangaTranslate.errorMessage(r.code, t))
+                if (!r.isSuccessful) {
+                    val msg = MangaTranslate.errorMessage(r.code, t)
+                    throw when {
+                        r.code == 429 -> TranslateRateLimit(msg)
+                        r.code == 401 || r.code == 403 || (r.code == 400 && msg.contains("키")) || r.code == 404 -> TranslateKeyError(msg)
+                        else -> IOException(msg)
+                    }
+                }
                 t.orEmpty()
             }
             val bubbles = MangaTranslate.parse(text)

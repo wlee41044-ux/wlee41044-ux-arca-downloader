@@ -19,7 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 
-/** 하단 탭: 다운로드 / 보관함 */
+/** 하단 탭: 다운로드 / 보관함 / 번역 */
 @Composable
 fun HomeScreen(
     vm: MainViewModel,
@@ -50,12 +50,19 @@ fun HomeScreen(
                     icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                     label = { Text("보관함") },
                 )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Text("译", style = androidx.compose.material3.MaterialTheme.typography.titleMedium) },
+                    label = { Text("번역") },
+                )
             }
         },
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
                 0 -> MainScreen(vm, onOpenSettings = onOpenSettings, onOpenReview = onOpenReview, onOpenSite = onOpenSite)
+                2 -> TranslateScreen(archiveVm, onRead = onReadArchive)
                 else -> ArchiveScreen(archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 })
             }
         }

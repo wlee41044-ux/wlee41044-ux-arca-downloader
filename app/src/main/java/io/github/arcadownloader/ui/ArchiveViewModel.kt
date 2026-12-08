@@ -165,6 +165,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** 번역 맡길 수 있는 책 (드라이브·텔레그램/메가에 올린 것) */
+    val translatable: StateFlow<List<ArchivePost>> = dao.observeDone().map { list ->
+        list.filter { ArchiveStorage.isDrive(it.storage) || it.storage == ArchiveStorage.CLOUD }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     fun observe(id: Long) = dao.observe(id)
     fun observeImages(id: Long) = dao.observeImages(id)
 
@@ -178,6 +183,9 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
 
     /** 보관함 기록 삭제 (옵션: 드라이브 파일도 같이) */
     fun delete(post: ArchivePost, alsoDrive: Boolean) = viewModelScope.launch {
+        // 맡긴 번역도 멈추고 결과 지움
+        io.github.arcadownloader.viewer.TranslateWorker.cancel(app, post.id)
+        withContext(Dispatchers.IO) { io.github.arcadownloader.viewer.PageTranslator.clear(app, post.id) }
         if (alsoDrive && ArchiveStorage.isDrive(post.storage) && post.driveFolderId != null && post.accountEmail != null) {
             try {
                 DriveApi(app, app.http, post.accountEmail).delete(post.driveFolderId)
