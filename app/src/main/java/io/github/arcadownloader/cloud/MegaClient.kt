@@ -206,10 +206,14 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
     // ---------------- API 호출 ----------------
 
     /** 요청 하나 보내기 → 응답 전체(배열 또는 오류 숫자). 바쁨(-3 등)·빈 응답은 기다렸다 다시 */
+    @Volatile private var cashChallenge: String? = null
+
     private suspend fun request(cmd: JsonObject): JsonElement {
         val body = buildJsonArray { add(cmd) }.toString()
         var wait = 1_000L
         var last = ""
+        /** 메가가 402 로 작업 증명(hashcash)을 요구하면 풀어서 다음 요청에 붙임 */
+        var cash: String? = null
         repeat(6) { attempt ->
             val url = Mega.API + "?id=" + seq.incrementAndGet() + (sid?.let { "&sid=$it" } ?: "")
             val (code, text) = withContext(Dispatchers.IO) {
@@ -218,11 +222,26 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
                     val req = Request.Builder().url(url)
                         .header("User-Agent", io.github.arcadownloader.download.Http.USER_AGENT)
                         .header("Accept", "*/*")
+                        .apply { cash?.let { header("X-Hashcash", it) } }
                         .post(body.toByteArray(Charsets.UTF_8).toRequestBody(null))
                         .build()
-                    http.newCall(req).execute().use { r -> r.code to r.body?.string().orEmpty() }
+                    http.newCall(req).execute().use { r ->
+                        if (r.code == 402) cashChallenge = r.header("X-Hashcash")
+                        r.code to r.body?.string().orEmpty()
+                    }
                 } catch (e: IOException) {
                     throw IOException("MEGA 연결 실패: ${e.javaClass.simpleName}")
+                }
+            }
+            if (code == 402) {
+                val c = io.github.arcadownloader.core.MegaHashcash.parse(cashChallenge)
+                if (c != null) {
+                    cash = withContext(Dispatchers.Default) {
+                        val job = coroutineContext[kotlinx.coroutines.Job]
+                        io.github.arcadownloader.core.MegaHashcash.solve(c) { job?.isActive == false }
+                    }
+                    last = "HTTP 402 (메가 확인 계산 후 다시 시도)"
+                    return@repeat
                 }
             }
             val parsed = if (code == 500 || code == 503) JsonPrimitive(-3)
