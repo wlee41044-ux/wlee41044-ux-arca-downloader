@@ -38,6 +38,8 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
 
     suspend fun login(emailRaw: String, password: String): MegaSession {
         val email = emailRaw.trim().lowercase()
+        if (!Regex("""^[^@\s]+@[^@\s]+\.[^@\s]+$""").matches(email))
+            throw IOException("메가 이메일 주소를 전부 넣어 주세요 (예: 이름@gmail.com) — 아이디만 넣으면 메가가 -2 로 거절해요")
         val pre = Mega.first(request(buildJsonObject { put("a", "us0"); put("user", email) })) as JsonObject
         val version = (pre["v"] as? JsonPrimitive)?.intOrNull ?: 1
         val (passwordKey, uh) = if (version == 2) {
