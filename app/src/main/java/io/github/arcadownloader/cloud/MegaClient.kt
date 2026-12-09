@@ -215,8 +215,10 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
         /** 메가가 402 로 작업 증명(hashcash)을 요구하면 풀어서 다음 요청에 붙임 */
         var cash: String? = null
         var solveInfo: String? = null
+        // 다시 보낼 때는 같은 요청 번호로 (메가 SDK 처럼 — 확인 답(hashcash)이 그 요청 번호에 묶임)
+        val reqId = seq.incrementAndGet()
         repeat(6) { attempt ->
-            val url = Mega.API + "?id=" + seq.incrementAndGet() + (sid?.let { "&sid=$it" } ?: "")
+            val url = Mega.API + "?id=" + reqId + (sid?.let { "&sid=$it" } ?: "")
             val (code, text) = withContext(Dispatchers.IO) {
                 try {
                     // mega.py 처럼 Content-Type 없이 JSON 텍스트만 보냄
