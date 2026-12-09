@@ -214,6 +214,7 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
         var last = ""
         /** 메가가 402 로 작업 증명(hashcash)을 요구하면 풀어서 다음 요청에 붙임 */
         var cash: String? = null
+        var solveInfo: String? = null
         repeat(6) { attempt ->
             val url = Mega.API + "?id=" + seq.incrementAndGet() + (sid?.let { "&sid=$it" } ?: "")
             val (code, text) = withContext(Dispatchers.IO) {
@@ -234,15 +235,26 @@ class MegaClient(private val http: OkHttpClient, private var sid: String? = null
                 }
             }
             if (code == 402) {
+                val stage = (cmd["a"] as? JsonPrimitive)?.contentOrNull ?: "?"
                 val c = io.github.arcadownloader.core.MegaHashcash.parse(cashChallenge)
-                if (c != null) {
-                    cash = withContext(Dispatchers.Default) {
-                        val job = coroutineContext[kotlinx.coroutines.Job]
-                        io.github.arcadownloader.core.MegaHashcash.solve(c) { job?.isActive == false }
-                    }
-                    last = "HTTP 402 (메가 확인 계산 후 다시 시도)"
-                    return@repeat
+                if (c == null) {
+                    // 확인 문제(X-Hashcash) 없이 402 = 메가가 이 연결(IP)·계정을 잠시 막음. 다시 두드리면 더 길어지니 바로 멈춤
+                    val raw = cashChallenge?.let { "헤더 형식이 달라요: ${it.take(12)}…" } ?: "확인 문제 헤더 없음"
+                    throw IOException(
+                        (if (cash != null) "메가가 확인 답을 받지 않았어요 " else "메가가 지금 이 연결을 막고 있어요 ") +
+                            "(HTTP 402, $raw, 단계 $stage${solveInfo?.let { ", $it" } ?: ""}). " +
+                            "잠시(몇십 분~몇 시간) 뒤 다시 하거나 와이파이 ↔ 모바일 데이터를 바꿔 해 보세요",
+                    )
                 }
+                val t0 = System.currentTimeMillis()
+                cash = withContext(Dispatchers.Default) {
+                    val job = coroutineContext[kotlinx.coroutines.Job]
+                    io.github.arcadownloader.core.MegaHashcash.solve(c) { job?.isActive == false }
+                }
+                solveInfo = "확인 계산 쉬움 ${c.easiness} · ${(System.currentTimeMillis() - t0) / 1000}초"
+                android.util.Log.i("MegaClient", "hashcash 단계 $stage: $solveInfo")
+                last = "HTTP 402 (확인 계산은 했는데 계속 402, 단계 $stage, $solveInfo)"
+                return@repeat
             }
             val parsed = if (code == 500 || code == 503) JsonPrimitive(-3)
             else runCatching { json.parseToJsonElement(text.trim()) }.getOrNull()
