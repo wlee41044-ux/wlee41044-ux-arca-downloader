@@ -29,7 +29,7 @@ class PageFetch(private val app: ArcaApp, private val post: ArchivePost) {
         val part = File(dir, img.fileName + ".part")
         withContext(Dispatchers.IO) {
             part.outputStream().use { out ->
-                if (post.storage == ArchiveStorage.CLOUD) {
+                if (post.storage == ArchiveStorage.CLOUD || Telegram.parseRef(ref) != null) {
                     val c = cloud ?: app.settings.cloudConfig().also { cloud = it }
                     val tg = Telegram.parseRef(ref)
                     if (tg != null) {

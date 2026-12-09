@@ -73,8 +73,9 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
             post = p
             val cloud = p.storage == ArchiveStorage.CLOUD
             if (!ArchiveStorage.isDrive(p.storage) && !cloud) return@launch
-            if (cloud) cloudConfig = app.settings.cloudConfig()
             val list = dao.images(archiveId)
+            // 번역본으로 바꾼 쪽은 드라이브 책이어도 텔레그램에 있음
+            if (cloud || list.any { Telegram.parseRef(it.driveFileId) != null }) cloudConfig = app.settings.cloudConfig()
             images = list.associateBy { it.idx }
             withContext(Dispatchers.IO) { ViewCache.touch(app, archiveId) }
             api = p.accountEmail?.let { DriveApi(app, app.http, it) }
@@ -203,16 +204,17 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
     private suspend fun fetch(img: ArchiveImage, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit) {
         val ref = img.driveFileId ?: throw java.io.IOException("파일 없음")
         val c = cloudConfig
-        if (c != null) {
-            val tg = Telegram.parseRef(ref)
-            if (tg != null) {
-                io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(tg.second!!, out, onProgress)
-            } else {
-                val parts = ref.split(':', limit = 4)
-                val acc = megaAccountFor(ref, c) ?: throw java.io.IOException("메가 로그인 필요 (설정)")
-                io.github.arcadownloader.cloud.MegaClient(app.http, acc.sid, MegaCrypto.b64decode(acc.masterKey))
-                    .download(parts[1], MegaCrypto.b64decode(parts[2]), out, onProgress)
-            }
+        val tg = Telegram.parseRef(ref)
+        if (tg != null) {
+            if (c == null || !c.telegramReady || tg.second == null) throw java.io.IOException("텔레그램 연결 필요 (설정)")
+            io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(tg.second!!, out, onProgress)
+            return
+        }
+        if (ref.startsWith("mega:") && c != null) {
+            val parts = ref.split(':', limit = 4)
+            val acc = megaAccountFor(ref, c) ?: throw java.io.IOException("메가 로그인 필요 (설정)")
+            io.github.arcadownloader.cloud.MegaClient(app.http, acc.sid, MegaCrypto.b64decode(acc.masterKey))
+                .download(parts[1], MegaCrypto.b64decode(parts[2]), out, onProgress)
             return
         }
         val api = api ?: throw java.io.IOException("계정 정보 없음")

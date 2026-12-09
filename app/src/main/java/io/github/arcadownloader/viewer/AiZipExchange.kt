@@ -356,6 +356,8 @@ object AiZipExchange {
             }
         }
         Translations.version.value++
+        // 텔레그램이 연결돼 있으면 번역본을 올려 원본 대신 쓰게 (폰에는 썸네일만)
+        if (n > 0) TranslationUpload.start(app, listOf(archiveId))
         n
     }
 

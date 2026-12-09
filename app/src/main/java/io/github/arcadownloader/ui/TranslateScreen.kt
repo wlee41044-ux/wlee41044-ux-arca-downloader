@@ -69,7 +69,11 @@ fun TranslateScreen(
     /** 책 → 번역본이 있는 쪽 수 */
     var doneCounts by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var refresh by remember { mutableStateOf(0) }
-    LaunchedEffect(refresh, importState) { doneCounts = withContext(Dispatchers.IO) { Translations.counts(app) } }
+    val trVersion by Translations.version.collectAsState()
+    LaunchedEffect(refresh, importState, trVersion) { doneCounts = withContext(Dispatchers.IO) { Translations.counts(app) } }
+    // 폰에만 있는 번역본은 텔레그램에 올려 원본 대신 쓰게 (텔레그램이 연결돼 있을 때만, 이 화면을 열 때)
+    val uploadStatus by io.github.arcadownloader.viewer.TranslationUpload.status.collectAsState()
+    LaunchedEffect(Unit) { io.github.arcadownloader.viewer.TranslationUpload.startAll(app) }
     var picking by remember { mutableStateOf<PickMode?>(null) }
     /** 몇 쪽씩 나눌지 물어볼 책들 */
     var chunkFor by remember { mutableStateOf<List<Long>?>(null) }
@@ -150,6 +154,7 @@ fun TranslateScreen(
                         enabled = !importBusy,
                     ) { Text(if (importBusy) "읽는 중…" else "번역 ZIP 가져오기") }
                 }
+                uploadStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("돌려받은 ZIP 자동 적용", style = MaterialTheme.typography.titleSmall)
@@ -314,12 +319,12 @@ fun TranslateScreen(
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("번역본을 지울까요?") },
-            text = { Text("적용한 번역본 그림을 지워요 (원본 책은 그대로).") },
+            text = { Text("적용한 번역본을 지우고 원본으로 되돌려요. 텔레그램에 올린 번역본은 원본 대신 쓰던 걸 원래대로 바꿔요 (텔레그램 메시지는 남아요).") },
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
                     scope.launch {
-                        withContext(Dispatchers.IO) { Translations.clear(app, id) }
+                        withContext(Dispatchers.IO) { io.github.arcadownloader.viewer.TranslationUpload.restore(app, id) }
                         refresh++
                     }
                 }) { Text("지우기") }

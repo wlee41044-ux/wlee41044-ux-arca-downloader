@@ -179,13 +179,18 @@ fun BookReader(
 
     val visiblePages = listOf(leftOf(spread), rightOf(spread)).filter { it in 0 until count }
 
-    // 번역본 읽기: 보이는 쪽의 저장된 역식 결과를 불러옴 (번역 맡긴 게 진행 중이면 몇 초마다 다시 봄)
-    LaunchedEffect(visiblePages, images) {
+    // 번역본 읽기: 폰에 있는(아직 텔레그램에 안 올린) 번역본을 처음에 한꺼번에 찾아 둠 → 원본이 먼저 떴다가 바뀌지 않게.
+    // 텔레그램에 올린 번역본은 그 쪽의 파일 자체라 따로 할 일 없음. 올리는 중이면 몇 초마다 다시 봄
+    LaunchedEffect(images) {
         while (true) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val found = java.io.File(app.filesDir, "translations/a$archiveId").list()?.any { it.endsWith(".jpg") } == true
-                val got = visiblePages.mapNotNull { i -> images.getOrNull(i)?.let { img -> if (trs[img.id] == null) Translations.rendered(app, archiveId, img.id)?.let { img.id to it } else null } }
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { hasTr = found; got.forEach { (k, v) -> trs[k] = v } }
+                val local = Translations.localIds(app, archiveId).toSet()
+                val got = local.associateWith { java.io.File(Translations.dir(app, archiveId), "$it.jpg") }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    hasTr = local.isNotEmpty()
+                    trs.keys.retainAll { k -> k in local || trs[k]?.isFile == true }
+                    trs.putAll(got)
+                }
             }
             kotlinx.coroutines.delay(4000)
         }

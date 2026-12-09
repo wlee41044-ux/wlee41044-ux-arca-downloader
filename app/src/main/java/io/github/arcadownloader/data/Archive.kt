@@ -273,6 +273,10 @@ interface ArchiveDao {
     @Query("UPDATE archive_posts SET imageCount = :count, totalBytes = :bytes WHERE id = :id")
     suspend fun setCounts(id: Long, count: Int, bytes: Long)
 
+    /** 쪽 파일을 다른 것으로 바꿈 (번역본을 텔레그램에 올려 원본 대신 쓰기 / 되돌리기) */
+    @Query("UPDATE archive_images SET driveFileId = :ref, size = :size, missing = 0 WHERE id = :id")
+    suspend fun replaceFile(id: Long, ref: String, size: Long)
+
     @Query("UPDATE archive_images SET thumbPath = :path WHERE id = :id")
     suspend fun setThumb(id: Long, path: String)
 

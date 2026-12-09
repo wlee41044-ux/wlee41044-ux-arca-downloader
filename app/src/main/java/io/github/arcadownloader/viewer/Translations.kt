@@ -49,11 +49,31 @@ object Translations {
         version.value++
     }
 
-    /** 책마다 번역본이 있는 쪽 수 */
+    // ---- 텔레그램으로 바꾼 쪽: 원본 대신 번역본을 텔레그램에 올려 그 쪽의 파일로 씀 (폰에는 썸네일만) ----
+    // originals.txt 한 줄 = "<쪽ID>\t<원래 ref>\t<원래 크기>" ([번역 지우기] 때 되돌리기용)
+
+    private fun originalsFile(context: Context, archiveId: Long) = File(dir(context, archiveId), "originals.txt")
+
+    fun originals(context: Context, archiveId: Long): Map<Long, Pair<String, Long>> =
+        originalsFile(context, archiveId).takeIf { it.isFile }?.readLines().orEmpty().mapNotNull { l ->
+            val p = l.split('\t')
+            if (p.size < 3) null else (p[0].toLongOrNull() ?: return@mapNotNull null) to (p[1] to (p[2].toLongOrNull() ?: 0L))
+        }.toMap()
+
+    fun rememberOriginal(context: Context, archiveId: Long, imageId: Long, ref: String, size: Long) {
+        if (imageId in originals(context, archiveId)) return
+        dir(context, archiveId).mkdirs()
+        originalsFile(context, archiveId).appendText("$imageId\t$ref\t$size\n")
+    }
+
+    /** 폰에만 있는(아직 안 올린) 번역본 쪽 ID */
+    fun localIds(context: Context, archiveId: Long): List<Long> =
+        dir(context, archiveId).list()?.filter { it.endsWith(".jpg") && it.removeSuffix(".jpg").all(Char::isDigit) }
+            ?.map { it.removeSuffix(".jpg").toLong() }.orEmpty()
+
+    /** 책마다 번역본이 있는 쪽 수 (폰에 있는 것 + 텔레그램으로 바꾼 것) */
     fun counts(context: Context): Map<Long, Int> =
         File(context.filesDir, "translations").listFiles()?.mapNotNull { d ->
-            d.name.removePrefix("a").toLongOrNull()?.let { id ->
-                id to (d.list()?.count { n -> n.endsWith(".jpg") && n.removeSuffix(".jpg").all(Char::isDigit) } ?: 0)
-            }
+            d.name.removePrefix("a").toLongOrNull()?.let { id -> id to (localIds(context, id) + originals(context, id).keys).toSet().size }
         }?.toMap().orEmpty()
 }
