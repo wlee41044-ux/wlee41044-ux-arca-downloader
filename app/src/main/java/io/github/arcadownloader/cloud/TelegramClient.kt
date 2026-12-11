@@ -84,6 +84,67 @@ class TelegramClient(private val http: OkHttpClient, private val token: String) 
         return Telegram.documents(call("sendMediaGroup", body))
     }
 
+    /** 채널 정보 (고정 메시지 포함) */
+    suspend fun getChat(chatId: Long): JsonElement = call("getChat", form(mapOf("chat_id" to chatId.toString())))
+
+    /** 메시지 고정 (알림 없이). 채널에서는 봇에 '메시지 수정' 권한이 있어야 함 */
+    suspend fun pin(chatId: Long, messageId: Long) {
+        call("pinChatMessage", form(mapOf("chat_id" to chatId.toString(), "message_id" to messageId.toString(), "disable_notification" to "true")))
+    }
+
+    suspend fun deleteMessage(chatId: Long, messageId: Long) {
+        call("deleteMessage", form(mapOf("chat_id" to chatId.toString(), "message_id" to messageId.toString())))
+    }
+
+    /** 이미 보낸 문서 메시지의 파일을 바꿈 (같은 메시지 그대로, 고정도 유지) */
+    suspend fun replaceDocument(chatId: Long, messageId: Long, file: File, caption: String) {
+        val media = buildJsonObject {
+            put("type", "document")
+            put("media", "attach://f0")
+            put("caption", caption)
+            put("disable_content_type_detection", true)
+        }
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("chat_id", chatId.toString())
+            .addFormDataPart("message_id", messageId.toString())
+            .addFormDataPart("media", media.toString())
+            .addFormDataPart("f0", file.name, file.asRequestBody("application/gzip".toMediaType()))
+            .build()
+        call("editMessageMedia", body)
+    }
+
+    /**
+     * 채널 메시지의 파일을 이 봇의 file_id 로 다시 얻기 (file_id 는 봇마다 달라서, 앱을 다시 깔고 봇을 새로 만들면 예전 것이 안 됨).
+     * 같은 채널에 잠깐 전달했다가 바로 지움.
+     */
+    suspend fun freshFileId(chatId: Long, messageId: Long): String? {
+        val r = call("forwardMessage", form(mapOf(
+            "chat_id" to chatId.toString(), "from_chat_id" to chatId.toString(),
+            "message_id" to messageId.toString(), "disable_notification" to "true",
+        )))
+        val (copyId, fileId) = Telegram.documents(r).firstOrNull() ?: return null
+        runCatching { deleteMessage(chatId, copyId) }
+        return fileId
+    }
+
+    /**
+     * 보관함 기록(메시지 번호 + file_id)으로 받기. file_id 가 없거나 이 봇 것이 아니면 새로 얻어서 받음.
+     * 새로 얻었으면 그 file_id 를 돌려줌 (기록 고치기용), 아니면 null.
+     */
+    suspend fun downloadMessage(chatId: Long, messageId: Long, fileId: String?, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit): String? {
+        if (fileId != null) {
+            try {
+                download(fileId, out, onProgress)
+                return null
+            } catch (e: TelegramException) {
+                if (e.code != 400 || e.message.orEmpty().contains("너무 커요")) throw e
+            }
+        }
+        val fresh = freshFileId(chatId, messageId) ?: throw TelegramException("채널에서 이 파일을 찾지 못했어요 (메시지가 지워졌을 수 있어요)")
+        download(fresh, out, onProgress)
+        return fresh
+    }
+
     /** 채널에 올린 파일을 다시 받기 (앱 안 뷰어용, 20MB 까지) */
     suspend fun download(fileId: String, out: java.io.OutputStream, onProgress: (Long, Long) -> Unit) {
         val path = Telegram.filePath(call("getFile", form(mapOf("file_id" to fileId))))

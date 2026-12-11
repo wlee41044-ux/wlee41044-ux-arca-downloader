@@ -227,6 +227,16 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[keyTgToken] = token; it[keyTgChat] = chatId; it[keyTgChatTitle] = title }
     }
 
+    // 텔레그램 백업: 어느 채널의 백업을 확인했는지 + 그 채널의 백업 메시지 번호 (0 = 아직 없음)
+    private val keyTgBackupChat = longPreferencesKey("telegram_backup_chat")
+    private val keyTgBackupMsg = longPreferencesKey("telegram_backup_msg")
+
+    suspend fun tgBackupState(): Pair<Long?, Long> = context.dataStore.data.first().let { it[keyTgBackupChat] to (it[keyTgBackupMsg] ?: 0L) }
+
+    suspend fun setTgBackupState(chatId: Long, messageId: Long) {
+        context.dataStore.edit { it[keyTgBackupChat] = chatId; it[keyTgBackupMsg] = messageId }
+    }
+
     suspend fun clearTelegram() {
         context.dataStore.edit { it.remove(keyTgToken); it.remove(keyTgChat); it.remove(keyTgChatTitle) }
     }

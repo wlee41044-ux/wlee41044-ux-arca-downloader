@@ -33,9 +33,10 @@ class PageFetch(private val app: ArcaApp, private val post: ArchivePost) {
                     val c = cloud ?: app.settings.cloudConfig().also { cloud = it }
                     val tg = Telegram.parseRef(ref)
                     if (tg != null) {
-                        val fileId = tg.second ?: throw IOException("텔레그램에서 열어야 하는 파일")
                         if (!c.telegramReady) throw IOException("텔레그램 연결 필요")
-                        io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(fileId, out) { _, _ -> }
+                        val fresh = io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!)
+                            .downloadMessage(c.telegramChatId!!, tg.first, tg.second, out) { _, _ -> }
+                        if (fresh != null) app.database.archiveDao().replaceFile(img.id, "tg:${tg.first}:$fresh", img.size)
                     } else {
                         val parts = ref.split(':', limit = 4)
                         if (parts.size < 3) throw IOException("메가에서 열어야 하는 파일")

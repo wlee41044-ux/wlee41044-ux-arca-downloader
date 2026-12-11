@@ -66,6 +66,12 @@ object AiZipExchange {
         }
     }
 
+    /** 백업에서 되살린 책에 예전 번호를 다시 붙임 (그 번호를 다른 책이 쓰고 있으면 그냥 둠) */
+    fun restoreCode(app: ArcaApp, archiveId: Long, code: Int) = synchronized(codeLock) {
+        val codes = readCodes(app)
+        if (archiveId !in codes && code !in codes.values) codesFile(app).appendText("$archiveId=$code\n")
+    }
+
     /** 번역 코드 번호 → 책 ID */
     fun bookOfCode(app: ArcaApp, code: Int): Long? = synchronized(codeLock) { readCodes(app).entries.firstOrNull { it.value == code }?.key }
 

@@ -104,6 +104,9 @@ interface BookmarkDao {
 
     @Query("DELETE FROM bookmarks WHERE archiveId = :archiveId")
     suspend fun deleteFor(archiveId: Long)
+
+    @Query("SELECT * FROM bookmarks WHERE archiveId = :archiveId ORDER BY page, id")
+    suspend fun list(archiveId: Long): List<Bookmark>
 }
 
 @Entity(tableName = "categories", indices = [Index(value = ["name"], unique = true)])
@@ -124,6 +127,9 @@ interface CategoryDao {
 
     @Query("SELECT * FROM categories WHERE name = :name")
     suspend fun byName(name: String): Category?
+
+    @Query("SELECT * FROM categories ORDER BY sortOrder, id")
+    suspend fun all(): List<Category>
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM categories")
     suspend fun maxSort(): Int
@@ -214,6 +220,10 @@ interface ArchiveDao {
     /** 같은 원본 주소의 드라이브 기록 (옮기기 끝나면 지움) */
     @Query("SELECT * FROM archive_posts WHERE postUrl = :url AND storage IN ('DRIVE_FILES', 'DRIVE_ZIP') ORDER BY createdAt")
     suspend fun driveByUrl(url: String): List<ArchivePost>
+
+    /** 텔레그램(+메가)에 다 올린 책들 (텔레그램 백업용) */
+    @Query("SELECT * FROM archive_posts WHERE storage = 'CLOUD' AND state = 'DONE' ORDER BY createdAt")
+    suspend fun cloudPosts(): List<ArchivePost>
 
     @Insert
     suspend fun insert(post: ArchivePost): Long

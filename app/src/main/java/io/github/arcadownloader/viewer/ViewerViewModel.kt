@@ -206,8 +206,11 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         val c = cloudConfig
         val tg = Telegram.parseRef(ref)
         if (tg != null) {
-            if (c == null || !c.telegramReady || tg.second == null) throw java.io.IOException("텔레그램 연결 필요 (설정)")
-            io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!).download(tg.second!!, out, onProgress)
+            if (c == null || !c.telegramReady) throw java.io.IOException("텔레그램 연결 필요 (설정)")
+            val fresh = io.github.arcadownloader.cloud.TelegramClient(app.http, c.telegramToken!!)
+                .downloadMessage(c.telegramChatId!!, tg.first, tg.second, out, onProgress)
+            // 앱을 다시 깔고 봇을 새로 만든 경우: 이 봇의 file_id 로 기록을 고쳐 둠
+            if (fresh != null) app.database.archiveDao().replaceFile(img.id, "tg:${tg.first}:$fresh", img.size)
             return
         }
         if (ref.startsWith("mega:") && c != null) {

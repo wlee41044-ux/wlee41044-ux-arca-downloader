@@ -228,6 +228,7 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
         if (config.telegramReady) {
             Text("연결됨: ${config.telegramChatTitle ?: config.telegramChatId}")
             OutlinedButton(onClick = vm::disconnectTelegram) { Text("연결 끊기") }
+            TelegramBackupCard()
         } else {
             TelegramWizard(vm, tgBusy)
             var manual by remember { mutableStateOf(false) }
@@ -342,6 +343,7 @@ private fun TelegramWizard(vm: CloudViewModel, busy: Boolean) {
             val step1Done = bot != null
             Text((if (step1Done) "✓ " else "① ") + "봇 만들기" + (bot?.let { " — @$it" } ?: ""), fontWeight = FontWeight.Medium)
             if (!step1Done) {
+                Hint("앱을 다시 깔았다면: BotFather 에서 /mybots → 예전 봇 → API Token 을 복사해 같은 봇을 쓰고, ② 에서 예전 채널을 고르면 고정해 둔 백업으로 책 목록을 되살려요")
                 Hint("[BotFather 열기] → /newbot 보내기 → 봇 이름 → 끝이 bot 인 아이디(예: my_arca_bot) → 받은 토큰(123456789:AA…)을 꾹 눌러 복사 → 이 앱으로 돌아오면 알아서 넣어요 (연결이 끝나면 클립보드에서 지워요)")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = { open("https://t.me/BotFather") }) { Text("BotFather 열기") }
@@ -358,6 +360,40 @@ private fun TelegramWizard(vm: CloudViewModel, busy: Boolean) {
                 }
                 if (waiting) Hint("채널에 봇이 들어오길 기다리는 중… (최대 3분)")
             }
+        }
+    }
+}
+
+/** 텔레그램 백업: 채널에 고정한 백업 상태 + 다시 깐 뒤 찾은 백업 복원 */
+@Composable
+private fun TelegramBackupCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val app = remember { io.github.arcadownloader.ArcaApp.from(context) }
+    val backup = io.github.arcadownloader.cloud.TelegramBackup
+    val found by backup.found.collectAsStateWithLifecycle()
+    val status by backup.status.collectAsStateWithLifecycle()
+    val busy by backup.busy.collectAsStateWithLifecycle()
+    found?.let { f ->
+        androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+            androidx.compose.foundation.layout.Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.KOREA).format(java.util.Date(f.date))
+                Text("채널에서 백업을 찾았어요", fontWeight = FontWeight.SemiBold)
+                Text("$date 백업 · 책 ${f.backup.books.size}권 (이 폰에 없는 책 ${f.newBooks}권)")
+                Hint("복원하면 텔레그램·메가에 올려 둔 책들이 보관함에 다시 생겨요 (책갈피·분류·번역 정보 포함). 메가 영상은 메가에 다시 로그인해야 열려요")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { backup.restore(app) }, enabled = !busy) { Text("복원하기") }
+                    TextButton(onClick = { backup.skip(app) }, enabled = !busy) { Text("복원 안 함") }
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+    Hint("텔레그램에 올린 책의 기록(쪽 목록·책갈피·분류)을 채널에 백업 파일로 올리고 고정해 둬요. 기록이 바뀌면 알아서 새로 고쳐요")
+    status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+    if (found == null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { backup.backupNow(app) }, enabled = !busy) { Text("지금 백업하기") }
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp))
         }
     }
 }
