@@ -78,6 +78,30 @@ object Telegram {
         return out.values.toList()
     }
 
+    /** getUpdates 결과에서 봇이 "관리자로" 추가된 채널들 (오래된 것부터, 나중에 빠진 채널은 뺌) */
+    fun adminChannels(updates: kotlinx.serialization.json.JsonElement): List<TgChat> {
+        val arr = updates as? JsonArray ?: return emptyList()
+        val out = linkedMapOf<Long, TgChat>()
+        for (u in arr.filterIsInstance<JsonObject>()) {
+            val m = u["my_chat_member"] as? JsonObject ?: continue
+            val chat = m["chat"] as? JsonObject ?: continue
+            if ((chat["type"] as? JsonPrimitive)?.contentOrNull != "channel") continue
+            val id = (chat["id"] as? JsonPrimitive)?.longOrNull ?: continue
+            val status = ((m["new_chat_member"] as? JsonObject)?.get("status") as? JsonPrimitive)?.contentOrNull
+            out.remove(id)
+            if (status == "administrator") out[id] = TgChat(id, (chat["title"] as? JsonPrimitive)?.contentOrNull ?: id.toString())
+        }
+        return out.values.toList()
+    }
+
+    /** 봇 토큰 모양 (BotFather 가 주는 "123456789:AA…") — 복사한 글에서 찾기 */
+    private val TOKEN = Regex("""\b(\d{6,12}:[A-Za-z0-9_-]{30,50})\b""")
+    fun findToken(text: String?): String? = text?.let { TOKEN.find(it)?.groupValues?.get(1) }
+
+    /** 봇을 채널 관리자로 넣는 텔레그램 링크 (채널 고르기 → 권한 확인 화면이 열림) */
+    fun addToChannelLink(botUsername: String) =
+        "https://t.me/$botUsername?startchannel&admin=post_messages+edit_messages+delete_messages"
+
     /** 보낸 메시지들의 번호 (sendMediaGroup 은 배열, sendDocument 는 하나) */
     fun messageIds(result: kotlinx.serialization.json.JsonElement): List<Long> = when (result) {
         is JsonArray -> result.filterIsInstance<JsonObject>().mapNotNull { (it["message_id"] as? JsonPrimitive)?.longOrNull }

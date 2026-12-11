@@ -42,6 +42,12 @@ class TelegramClient(private val http: OkHttpClient, private val token: String) 
         return Telegram.channels(r)
     }
 
+    /** 봇이 관리자로 추가된 채널들 (오래된 것부터) */
+    suspend fun adminChannels(): List<io.github.arcadownloader.core.TgChat> {
+        val r = call("getUpdates", form(mapOf("allowed_updates" to "[\"my_chat_member\"]")))
+        return Telegram.adminChannels(r)
+    }
+
     suspend fun sendText(chatId: Long, text: String): Long {
         val r = call("sendMessage", form(mapOf("chat_id" to chatId.toString(), "text" to text, "disable_web_page_preview" to "true")))
         return Telegram.messageIds(r).firstOrNull() ?: 0L

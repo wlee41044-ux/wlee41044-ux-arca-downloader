@@ -10,6 +10,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +84,76 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // ---- 쉬운 연결 (마법사): ① BotFather 에서 봇 만들고 토큰 복사 → 앱으로 오면 복사한 토큰을 알아서 넣음
+    //      ② [채널에 봇 넣기] → 텔레그램에서 채널 고르기·관리자 확인 → 앱으로 오면 그 채널을 알아서 찾아 연결 ----
+    /** 확인한 토큰과 봇 이름 (아직 채널 전) — 화면에만, 저장은 연결이 끝날 때 */
+    val wizToken = MutableStateFlow<String?>(null)
+    val wizBot = MutableStateFlow<String?>(null)
+    val wizWaiting = MutableStateFlow(false)
+    private var baseline: Set<Long> = emptySet()
+    private var waitJob: kotlinx.coroutines.Job? = null
+
+    /** 복사한 글(클립보드)에 봇 토큰이 있으면 확인해서 넣음. 찾았으면 true */
+    fun useToken(text: String?, fromClipboard: Boolean, onUsed: () -> Unit = {}): Boolean {
+        val token = io.github.arcadownloader.core.Telegram.findToken(text) ?: run {
+            if (!fromClipboard) tgMessage.value = "복사한 글에 봇 토큰이 없어요. BotFather 가 준 \"123456789:AA…\" 를 복사해 주세요"
+            return false
+        }
+        if (token == wizToken.value) return true
+        viewModelScope.launch {
+            tgBusy.value = true
+            try {
+                val bot = TelegramClient(app.http, token).botName()
+                baseline = runCatching { TelegramClient(app.http, token).adminChannels().map { it.id }.toSet() }.getOrDefault(emptySet())
+                wizToken.value = token
+                wizBot.value = bot
+                tgMessage.value = "봇 @$bot 을 찾았어요. 이제 ② 채널에 봇 넣기"
+                onUsed()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                tgMessage.value = "토큰을 확인하지 못했어요: ${e.message}"
+            } finally {
+                tgBusy.value = false
+            }
+        }
+        return true
+    }
+
+    /** 채널에 봇을 넣고 돌아올 때까지 2초마다 확인 (최대 3분). 새로 관리자로 들어간 채널을 찾으면 바로 연결 */
+    fun waitForChannel() {
+        val token = wizToken.value ?: return
+        waitJob?.cancel()
+        waitJob = viewModelScope.launch {
+            wizWaiting.value = true
+            try {
+                val tg = TelegramClient(app.http, token)
+                repeat(90) { attempt ->
+                    val list = runCatching { tg.adminChannels() }.getOrDefault(emptyList())
+                    // 새로 관리자로 들어간 채널. 예전부터 관리자인 채널을 다시 고른 경우는 20초 뒤 가장 최근 것
+                    val c = list.lastOrNull { it.id !in baseline } ?: if (attempt >= 10) list.lastOrNull() else null
+                    if (c != null) {
+                        tg.sendText(c.id, "✅ 아카 다운로더가 연결됐어요. 앞으로 사진이 이 채널에 저장돼요.")
+                        app.settings.setTelegram(token, c.id, c.title)
+                        tgMessage.value = "연결됐어요 (@${wizBot.value} → ${c.title}). 채널에 확인 메시지를 보냈어요"
+                        wizToken.value = null; wizBot.value = null
+                        return@launch
+                    }
+                    kotlinx.coroutines.delay(2000)
+                }
+                tgMessage.value = "채널을 아직 못 찾았어요. 텔레그램에서 봇을 채널 관리자로 넣었는지 확인하고 [채널에 봇 넣기]를 다시 눌러 주세요"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                tgMessage.value = "연결하지 못했어요: ${e.message}"
+            } finally {
+                wizWaiting.value = false
+            }
+        }
+    }
+
+    fun resetWizard() { waitJob?.cancel(); wizToken.value = null; wizBot.value = null; tgMessage.value = null }
 
     fun disconnectTelegram() {
         viewModelScope.launch { app.settings.clearTelegram(); tgMessage.value = "텔레그램 연결을 끊었어요" }
@@ -156,6 +229,10 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
             Text("연결됨: ${config.telegramChatTitle ?: config.telegramChatId}")
             OutlinedButton(onClick = vm::disconnectTelegram) { Text("연결 끊기") }
         } else {
+            TelegramWizard(vm, tgBusy)
+            var manual by remember { mutableStateOf(false) }
+            TextButton(onClick = { manual = !manual }) { Text(if (manual) "직접 넣기 접기" else "토큰·채널 ID 직접 넣기") }
+            if (manual) {
             var token by remember { mutableStateOf("") }
             var chat by remember { mutableStateOf("") }
             OutlinedTextField(
@@ -174,6 +251,7 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
                 if (tgBusy) CircularProgressIndicator(Modifier)
             }
             Hint("BotFather 에서 받은 토큰. 봇을 채널 관리자로 넣고 '메시지 보내기' 권한을 켜 주세요")
+            }
         }
         tgMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
@@ -221,5 +299,65 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
         megaMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
         wifiOnly()
+    }
+}
+
+/**
+ * 텔레그램 쉬운 연결: ① BotFather 열기 → 봇 만들고 토큰 복사 → 앱으로 오면 클립보드에서 토큰을 알아서 넣음(쓴 뒤 클립보드 비움)
+ * ② [채널에 봇 넣기] → 텔레그램이 채널 고르기·관리자 권한 화면을 엶 → 앱으로 오면 그 채널을 찾아 연결.
+ */
+@Composable
+private fun TelegramWizard(vm: CloudViewModel, busy: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bot by vm.wizBot.collectAsStateWithLifecycle()
+    val waiting by vm.wizWaiting.collectAsStateWithLifecycle()
+    val clipboard = remember { context.getSystemService(android.content.ClipboardManager::class.java) }
+    fun readClip(): String? = runCatching { clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+    fun clearClip() { runCatching { if (android.os.Build.VERSION.SDK_INT >= 28) clipboard?.clearPrimaryClip() } }
+    fun open(url: String) = runCatching {
+        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { android.widget.Toast.makeText(context, "텔레그램 앱을 열지 못했어요. 텔레그램을 설치해 주세요", android.widget.Toast.LENGTH_LONG).show() }
+
+    // 앱으로 돌아올 때(창에 포커스가 와야 클립보드를 읽을 수 있음) 복사한 토큰 찾기
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner, bot) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && bot == null) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    vm.useToken(readClip(), fromClipboard = true)
+                }, 400)
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+
+    // 연결이 끝나면(이 칸이 사라질 때) 클립보드에 남은 토큰을 지움 — 앱이 중간에 꺼져도 다시 읽을 수 있게 그때까지는 둠
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { if (vm.config.value.telegramReady && io.github.arcadownloader.core.Telegram.findToken(readClip()) != null) clearClip() }
+    }
+    androidx.compose.material3.Card(Modifier.fillMaxWidth()) {
+        androidx.compose.foundation.layout.Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("쉬운 연결 (2단계)", fontWeight = FontWeight.SemiBold)
+            val step1Done = bot != null
+            Text((if (step1Done) "✓ " else "① ") + "봇 만들기" + (bot?.let { " — @$it" } ?: ""), fontWeight = FontWeight.Medium)
+            if (!step1Done) {
+                Hint("[BotFather 열기] → /newbot 보내기 → 봇 이름 → 끝이 bot 인 아이디(예: my_arca_bot) → 받은 토큰(123456789:AA…)을 꾹 눌러 복사 → 이 앱으로 돌아오면 알아서 넣어요 (연결이 끝나면 클립보드에서 지워요)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { open("https://t.me/BotFather") }) { Text("BotFather 열기") }
+                    OutlinedButton(onClick = { vm.useToken(readClip(), fromClipboard = false) }, enabled = !busy) { Text("복사한 토큰 넣기") }
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+                }
+            } else {
+                Text("② 채널에 봇 넣기", fontWeight = FontWeight.Medium)
+                Hint("[채널에 봇 넣기] → 텔레그램에서 사진을 저장할 채널 고르기(없으면 텔레그램에서 비공개 채널을 먼저 만들어요) → 관리자 권한 확인 → 이 앱으로 돌아오면 알아서 연결해요")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = { open(io.github.arcadownloader.core.Telegram.addToChannelLink(bot!!)); vm.waitForChannel() }) { Text("채널에 봇 넣기") }
+                    TextButton(onClick = vm::resetWizard) { Text("처음부터") }
+                    if (waiting) CircularProgressIndicator(Modifier.size(20.dp))
+                }
+                if (waiting) Hint("채널에 봇이 들어오길 기다리는 중… (최대 3분)")
+            }
+        }
     }
 }
