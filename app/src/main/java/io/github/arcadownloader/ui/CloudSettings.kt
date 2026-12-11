@@ -343,13 +343,33 @@ private fun TelegramWizard(vm: CloudViewModel, busy: Boolean) {
             val step1Done = bot != null
             Text((if (step1Done) "✓ " else "① ") + "봇 만들기" + (bot?.let { " — @$it" } ?: ""), fontWeight = FontWeight.Medium)
             if (!step1Done) {
-                Hint("앱을 다시 깔았다면: BotFather 에서 /mybots → 예전 봇 → API Token 을 복사해 같은 봇을 쓰고, ② 에서 예전 채널을 고르면 고정해 둔 백업으로 책 목록을 되살려요")
-                Hint("[BotFather 열기] → /newbot 보내기 → 봇 이름 → 끝이 bot 인 아이디(예: my_arca_bot) → 받은 토큰(123456789:AA…)을 꾹 눌러 복사 → 이 앱으로 돌아오면 알아서 넣어요 (연결이 끝나면 클립보드에서 지워요)")
+                // BotFather 에 보낼 글을 입력칸에 미리 넣어 엶 → 사용자는 [보내기]만 누르고 앱으로 돌아옴 (3번)
+                var sent by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+                var botId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(io.github.arcadownloader.core.Telegram.suggestBotUsername()) }
+                val steps = listOf(
+                    Triple("/newbot", "봇 만들기 시작", "/newbot"),
+                    Triple("아카 저장소", "봇 이름 보내기", "아카 저장소"),
+                    Triple(botId, "봇 아이디 보내기", botId),
+                )
+                Hint("버튼을 누르면 텔레그램 BotFather 가 글이 써진 채로 열려요 → 보내기(▶)만 누르고 이 앱으로 돌아와 다음 버튼을 누르세요. BotFather 를 처음 열면 아래 [시작]을 먼저 누르고 1번을 다시 눌러요")
+                steps.forEachIndexed { i, (text, label, _) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val btn: @Composable () -> Unit = { Text("${i + 1}. $label") }
+                        if (i == sent) Button(onClick = { open(io.github.arcadownloader.core.Telegram.botFatherLink(text)); sent = i + 1 }) { btn() }
+                        else OutlinedButton(onClick = { open(io.github.arcadownloader.core.Telegram.botFatherLink(text)); sent = maxOf(sent, i + 1) }) { btn() }
+                        Text((if (i < sent) "✓ " else "") + text, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (sent >= 3) {
+                    Hint("BotFather 가 토큰(123456789:AA… 빨간 글씨)을 주면 한 번 눌러 복사 → 이 앱으로 돌아오면 알아서 넣어요 (연결이 끝나면 클립보드에서 지워요)")
+                    Hint("\"이미 있는 아이디\" 라고 하면 [다른 아이디] → 3번 다시")
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { open("https://t.me/BotFather") }) { Text("BotFather 열기") }
-                    OutlinedButton(onClick = { vm.useToken(readClip(), fromClipboard = false) }, enabled = !busy) { Text("복사한 토큰 넣기") }
+                    TextButton(onClick = { botId = io.github.arcadownloader.core.Telegram.suggestBotUsername(); if (sent > 2) sent = 2 }) { Text("다른 아이디") }
+                    TextButton(onClick = { vm.useToken(readClip(), fromClipboard = false) }, enabled = !busy) { Text("복사한 토큰 넣기") }
                     if (busy) CircularProgressIndicator(Modifier.size(20.dp))
                 }
+                Hint("앱을 다시 깔았다면 새로 만들지 말고: BotFather 에서 /mybots → 예전 봇 → API Token 을 복사해 돌아오고, ② 에서 예전 채널을 고르면 고정해 둔 백업으로 책 목록을 되살려요")
             } else {
                 Text("② 채널에 봇 넣기", fontWeight = FontWeight.Medium)
                 Hint("[채널에 봇 넣기] → 텔레그램에서 사진을 저장할 채널 고르기(없으면 텔레그램에서 비공개 채널을 먼저 만들어요) → 관리자 권한 확인 → 이 앱으로 돌아오면 알아서 연결해요")

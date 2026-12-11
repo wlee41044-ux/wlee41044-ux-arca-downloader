@@ -102,6 +102,16 @@ object Telegram {
     fun addToChannelLink(botUsername: String) =
         "https://t.me/$botUsername?startchannel&admin=post_messages+edit_messages+delete_messages"
 
+    /** BotFather 대화를 열고 입력칸에 [text] 를 미리 넣는 링크 (사용자는 보내기만 누름) */
+    fun botFatherLink(text: String) =
+        "https://t.me/BotFather?text=" + java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+    /** 새 봇 아이디 제안: arca_ + 영문·숫자 6자 + _bot (겹치기 어렵게) */
+    fun suggestBotUsername(random: java.util.Random = java.util.Random()): String {
+        val chars = "abcdefghijkmnpqrstuvwxyz23456789"
+        return "arca_" + (1..6).map { chars[random.nextInt(chars.length)] }.joinToString("") + "_bot"
+    }
+
     /** 보낸 메시지들의 번호 (sendMediaGroup 은 배열, sendDocument 는 하나) */
     fun messageIds(result: kotlinx.serialization.json.JsonElement): List<Long> = when (result) {
         is JsonArray -> result.filterIsInstance<JsonObject>().mapNotNull { (it["message_id"] as? JsonPrimitive)?.longOrNull }

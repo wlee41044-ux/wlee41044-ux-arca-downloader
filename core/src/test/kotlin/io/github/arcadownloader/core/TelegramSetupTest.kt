@@ -26,5 +26,9 @@ class TelegramSetupTest {
         assertEquals(t, Telegram.findToken("Use this token to access the HTTP API:\n$t\nKeep it secure"))
         assertNull(Telegram.findToken("12345:short"))
         assertEquals("https://t.me/my_bot?startchannel&admin=post_messages+edit_messages+delete_messages", Telegram.addToChannelLink("my_bot"))
+        assertEquals("https://t.me/BotFather?text=%2Fnewbot", Telegram.botFatherLink("/newbot"))
+        assertEquals("https://t.me/BotFather?text=%EC%95%84%EC%B9%B4%20%EC%A0%80%EC%9E%A5%EC%86%8C", Telegram.botFatherLink("아카 저장소"))
+        val id = Telegram.suggestBotUsername()
+        org.junit.Assert.assertTrue(id, Regex("arca_[a-z0-9]{6}_bot").matches(id) && id.length in 5..32)
     }
 }
