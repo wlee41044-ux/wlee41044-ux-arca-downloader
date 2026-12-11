@@ -52,7 +52,7 @@ jobs:
       - name: 테스트 + APK 빌드
         run: |
           chmod +x gradlew
-          ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease :stickers:assembleRelease --stacktrace
+          ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease :app:assembleBeta :stickers:assembleRelease --stacktrace
 
       # DB 스키마가 바뀌었는데 schemas/ JSON 을 커밋 안 했으면 실패 (업데이트 시 기록 보존을 위해)
       - name: DB 스키마 커밋 확인
@@ -70,15 +70,23 @@ jobs:
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/arca-downloader-${VERSION_NAME}-b${VERSION_CODE}.apk"
+          # 시험판 (기존 앱과 따로 설치)
+          mkdir -p dist-test
+          cp app/build/outputs/apk/beta/app-beta.apk "dist-test/arca-test-${VERSION_NAME}-b${VERSION_CODE}.apk"
           # 짤 스티커북은 따로 설치하는 앱
           mkdir -p dist-stickers
           cp stickers/build/outputs/apk/release/stickers-release.apk "dist-stickers/zzal-stickerbook-${VERSION_NAME}-b${VERSION_CODE}.apk"
-          ls -l dist dist-stickers
+          ls -l dist dist-test dist-stickers
 
       - uses: actions/upload-artifact@v4
         with:
           name: arca-downloader-${{ env.VERSION_NAME }}-b${{ env.VERSION_CODE }}
           path: dist/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arca-test-${{ env.VERSION_NAME }}-b${{ env.VERSION_CODE }}
+          path: dist-test/*.apk
 
       - uses: actions/upload-artifact@v4
         with:

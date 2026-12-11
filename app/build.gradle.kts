@@ -24,6 +24,7 @@ android {
         versionCode = ciVersionCode
         versionName = ciVersionName
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
+        buildConfigField("Boolean", "IS_TEST", "false")
     }
 
     signingConfigs {
@@ -44,6 +45,14 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("shared")
+        }
+        // 시험판: 기존 앱과 따로 설치 (applicationId 뒤에 .test, 이름 "아카 다운로더 테스트", 데이터도 따로)
+        create("beta") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            buildConfigField("Boolean", "IS_TEST", "true")
+            matchingFallbacks += listOf("release")
         }
     }
 

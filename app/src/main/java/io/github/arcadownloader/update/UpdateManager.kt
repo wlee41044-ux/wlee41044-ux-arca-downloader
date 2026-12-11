@@ -50,6 +50,8 @@ object UpdateManager {
 
     suspend fun check(context: Context, manual: Boolean) {
         val app = ArcaApp.from(context)
+        // 시험판은 정식판 업데이트를 받지 않음 (받으면 정식판이 따로 깔림)
+        if (BuildConfig.IS_TEST) { if (manual) _status.value = UpdateStatus.Error("시험판은 앱 안 업데이트가 없어요. 새 시험판 APK 를 받아 설치해 주세요"); return }
         if (_status.value is UpdateStatus.Downloading) return
         _status.value = UpdateStatus.Checking
         val result = try {

@@ -226,10 +226,12 @@ object TelegramBackup {
             val mark = "$chatId:$msgId:$hash"
             if (!force && hashFile.isFile && hashFile.readText() == mark) return@withLock
 
-            val file = File(app.cacheDir, TgBackup.FILE_NAME)
+            // 시험판: 다른 이름으로 올리고 고정하지 않음 → 정식판이 고정한 진짜 백업을 건드리지 않음 (복원은 진짜 백업에서 시험 가능)
+            val test = io.github.arcadownloader.BuildConfig.IS_TEST
+            val file = File(app.cacheDir, if (test) "arca-backup-test.json.gz" else TgBackup.FILE_NAME)
             GZIPOutputStream(file.outputStream()).bufferedWriter().use { it.write(TgBackup.encode(b)) }
             val now = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date())
-            val caption = "📦 아카 다운로더 백업 · 책 ${b.books.size}권 · $now\n" +
+            val caption = (if (test) "[시험판] " else "") + "📦 아카 다운로더 백업 · 책 ${b.books.size}권 · $now\n" +
                 "앱을 다시 깔고 이 채널을 연결하면 이 파일로 복원해요. 고정을 풀거나 지우지 마세요."
             val tg = client(app, c.telegramToken!!)
             var id = msgId
@@ -244,7 +246,7 @@ object TelegramBackup {
             var pinFailed = false
             if (id == 0L) {
                 id = tg.sendDocuments(chatId, listOf(file), caption).first().first
-                pinFailed = runCatching { tg.pin(chatId, id) }.isFailure
+                if (!test) pinFailed = runCatching { tg.pin(chatId, id) }.isFailure
                 app.settings.setTgBackupState(chatId, id)
             }
             file.delete()

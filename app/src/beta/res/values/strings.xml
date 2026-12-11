@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 시험판 이름 (기존 앱과 구별) -->
+    <string name="app_name">아카 다운로더 테스트</string>
+</resources>
