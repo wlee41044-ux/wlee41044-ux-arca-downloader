@@ -23,6 +23,11 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
 
+    <!-- 피클(AI 비서)로 텔레그램 등록 맡기기: 설치돼 있는지 보고 열기 -->
+    <queries>
+        <package android:name="com.pickle.client" />
+    </queries>
+
     <application
         android:name=".ArcaApp"
         android:requestLegacyExternalStorage="true"
