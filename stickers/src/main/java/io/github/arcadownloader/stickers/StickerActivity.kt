@@ -45,7 +45,7 @@ class StickerActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         setContent { StickerTheme { StickerBookScreen(
             fresh, onClose = { finish() }, onDownloads = { pasteDownloads(it) },
-            pagePick = pagePick, onPagePaste = { urls, referer -> pastePage(urls, referer) },
+            pagePick = pagePick, onPagePaste = { urls, page -> pastePage(urls, page) },
             grab = grab, onGrabClose = { closeGrab() },
         ) } }
     }
@@ -79,6 +79,16 @@ class StickerActivity : ComponentActivity() {
         if (intent.action == Intent.ACTION_SEND && uris.isEmpty() && text != null) {
             val url = Regex("https?://\\S+").find(text)?.value
             if (url == null) { toast("붙일 사진이 없어요"); return }
+            // 아카라이브 글: 웹 화면 대신 아카 앱 API 로 사진 목록을 받아 고르기 화면 (모두 골라진 채로)
+            if (io.github.arcadownloader.core.ArcaApi.parsePostUrl(url) != null && Regex("""^https?://([^/]+\.)?arca\.live/""").containsMatchIn(url)) {
+                lifecycleScope.launch {
+                    toast("아카라이브 글 읽는 중…")
+                    runCatching { StickerStore.fromArca(this@StickerActivity, url) }
+                        .onSuccess { p -> if (p.urls.isEmpty()) toast("이 글에는 사진이 없어요") else pagePick.value = p }
+                        .onFailure { toast(it.message ?: "아카라이브 글을 못 읽었어요") }
+                }
+                return
+            }
             lifecycleScope.launch {
                 toast("짤 받는 중…")
                 runCatching { StickerStore.fromUrl(this@StickerActivity, url) }
@@ -100,12 +110,12 @@ class StickerActivity : ComponentActivity() {
         }
     }
 
-    private fun pastePage(urls: List<String>, referer: String) {
+    private fun pastePage(urls: List<String>, page: StickerStore.UrlResult.Page) {
         pagePick.value = null
         if (urls.isEmpty()) return
         lifecycleScope.launch {
             toast("짤 ${urls.size}장 받는 중…")
-            val files = StickerStore.addUrls(this@StickerActivity, urls, referer)
+            val files = StickerStore.addUrls(this@StickerActivity, urls, page.referer, page.ua)
             if (files.isEmpty()) toast("붙이지 못했어요 (사진을 받을 수 없어요)") else added(files)
         }
     }

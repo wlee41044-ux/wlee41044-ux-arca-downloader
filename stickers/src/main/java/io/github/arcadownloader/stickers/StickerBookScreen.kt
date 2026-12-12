@@ -94,7 +94,7 @@ fun StickerBookScreen(
     onClose: () -> Unit,
     onDownloads: (DownloadImport.Found) -> Unit,
     pagePick: MutableStateFlow<StickerStore.UrlResult.Page?>,
-    onPagePaste: (List<String>, String) -> Unit,
+    onPagePaste: (List<String>, StickerStore.UrlResult.Page) -> Unit,
     grab: MutableStateFlow<SiteGrab?>,
     onGrabClose: () -> Unit,
 ) {
@@ -259,7 +259,7 @@ fun StickerBookScreen(
     val g by grab.collectAsState()
     g?.let { SiteGrabScreen(it, onClose = onGrabClose, onPick = { urls -> pagePick.value = StickerStore.UrlResult.Page(urls, it.pageUrl) }) }
     val pick by pagePick.collectAsState()
-    pick?.let { p -> PagePicker(p, onCancel = { pagePick.value = null }, onPaste = { onPagePaste(it, p.referer) }) }
+    pick?.let { p -> PagePicker(p, onCancel = { pagePick.value = null }, onPaste = { onPagePaste(it, p) }) }
     firstFound?.let { f ->
         AlertDialog(
             onDismissRequest = { },
@@ -444,7 +444,7 @@ private fun PagePicker(page: StickerStore.UrlResult.Page, onCancel: () -> Unit, 
                     ) {
                         AsyncImage(
                             model = coil.request.ImageRequest.Builder(context).data(u)
-                                .addHeader("User-Agent", StickerStore.UA).addHeader("Referer", page.referer).build(),
+                                .addHeader("User-Agent", page.ua).addHeader("Referer", page.referer).build(),
                             contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (on) 1f else 0.45f },
                         )

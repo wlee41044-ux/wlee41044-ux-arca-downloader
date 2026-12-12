@@ -84,13 +84,13 @@ object ArcaApi {
     }.getOrNull()
 
     /** content HTML 에서 받을 파일 목록 (게시글 순서, 경로 기준 중복 제거) */
-    fun extractFiles(content: String): List<MediaCandidate> {
+    fun extractFiles(content: String, includeEmoticons: Boolean = false): List<MediaCandidate> {
         val files = mutableListOf<MediaCandidate>()
         val seen = HashSet<String>()
         for (m in MEDIA_TAG.findAll(content)) {
             val isVideo = m.groupValues[1].isNotEmpty()
             val media = m.groupValues[2]
-            if (media.contains("class=\"arca-emoticon\"")) continue
+            if (!includeEmoticons && media.contains("class=\"arca-emoticon\"")) continue
 
             val raw = attr(media, "data-originalurl") ?: attr(media, "src") ?: continue
             val unescaped = Parser.unescapeEntities(raw, true)
