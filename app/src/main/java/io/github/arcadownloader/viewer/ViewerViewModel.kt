@@ -334,7 +334,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         val id = archiveId
         Thread {
             val limit = runCatching { runBlocking { app.settings.current().viewCacheMb } }.getOrDefault(0)
-            if (limit == 0) ViewCache.delete(app, id) else ViewCache.trim(app, limit)
+            if (limit == 0) ViewCache.delete(app, id, keepOffline = true) else ViewCache.trim(app, limit)
         }.start()
     }
 

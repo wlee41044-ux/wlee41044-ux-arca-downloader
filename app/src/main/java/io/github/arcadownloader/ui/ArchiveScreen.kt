@@ -238,6 +238,17 @@ fun ArchiveScreen(
                             onTranslate(translatable.map { it.id })
                             selected = emptySet()
                         }) { Text("번역하기") }
+                        // 폰에 받아 두기: 인터넷 없이 고화질로 (드라이브·텔레그램/메가 책만)
+                        val saveable = selectedPosts.filter { io.github.arcadownloader.viewer.OfflineSaver.canSave(it.storage) }
+                        if (saveable.isNotEmpty()) {
+                            val app = io.github.arcadownloader.ArcaApp.from(LocalContext.current)
+                            val allPinned = saveable.all { io.github.arcadownloader.viewer.ViewCache.isOffline(app, it.id) }
+                            TextButton(onClick = {
+                                if (allPinned) io.github.arcadownloader.viewer.OfflineSaver.unpin(app, saveable.map { it.id })
+                                else io.github.arcadownloader.viewer.OfflineSaver.pin(app, saveable.map { it.id })
+                                selected = emptySet()
+                            }) { Text(if (allPinned) "받은 것 지우기" else "폰에 받기") }
+                        }
                         TextButton(onClick = { moving = selectedPosts }) { Text("분류 이동") }
                         if (selectedPosts.size == 1) IconButton(onClick = { renaming = selectedPosts[0] }) { Icon(Icons.Default.Edit, "이름 바꾸기") }
                         IconButton(onClick = { deleting = selectedPosts }) { Icon(Icons.Default.Delete, "삭제") }

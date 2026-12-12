@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -36,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -148,6 +150,7 @@ fun ArchiveDetailScreen(
                     Text(storageLabel(p), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     val catName = p.categoryId?.let { id -> categories.firstOrNull { it.id == id }?.name }
                     Text("분류: ${catName ?: "미분류"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
+                    if (io.github.arcadownloader.viewer.OfflineSaver.canSave(p.storage)) OfflineRow(p.id)
                     if (drive && (viewerReauth || vm.needsReauth(p, accounts))) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -293,4 +296,31 @@ private fun openDeviceLocation(context: Context, p: ArchivePost) {
     } catch (e: Exception) {
         Toast.makeText(context, "열 수 없어요: ${p.location ?: ""}", Toast.LENGTH_SHORT).show()
     }
+}
+
+/** 폰에 받아 두기 (인터넷 없이 고화질로 보기) */
+@Composable
+private fun OfflineRow(archiveId: Long) {
+    val context = LocalContext.current
+    val app = remember { io.github.arcadownloader.ArcaApp.from(context) }
+    val saver = io.github.arcadownloader.viewer.OfflineSaver
+    val ver by saver.version.collectAsState()
+    val status by saver.status.collectAsState()
+    val on = remember(ver) { io.github.arcadownloader.viewer.ViewCache.isOffline(app, archiveId) }
+    var missing by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(ver, on) { missing = if (on) saver.missing(app, archiveId) else null }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (on) {
+            Text(
+                if (missing == 0) "✓ 폰에 받아 둠 (인터넷 없이 고화질)" else "폰에 받는 중… 남은 ${missing ?: "?"}쪽",
+                style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
+            )
+            if (missing != 0) TextButton(onClick = { saver.start(app) }) { Text("이어 받기") }
+            TextButton(onClick = { saver.unpin(app, listOf(archiveId)) }) { Text("받은 것 지우기") }
+        } else {
+            Text("인터넷 없이도 고화질로 보려면", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { saver.pin(app, listOf(archiveId)) }) { Text("폰에 받기") }
+        }
+    }
+    if (on && status != null && missing != 0) Text(status!!, style = MaterialTheme.typography.bodySmall)
 }
