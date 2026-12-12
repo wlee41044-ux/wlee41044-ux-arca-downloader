@@ -429,7 +429,11 @@ private fun PagePicker(page: StickerStore.UrlResult.Page, onCancel: () -> Unit, 
         Column(Modifier.fillMaxSize().background(PAPER)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCancel) { Icon(Icons.Default.Close, "취소", tint = INK) }
-                Text("이 페이지의 사진 ${page.urls.size}장 · ${chosen.size}장 고름", color = INK, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("사진 ${page.urls.size}장 · ${chosen.size}장 고름", color = INK, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                // 붙이기 버튼은 위에도 (아래 막대가 손에 안 닿는 폰이 있어서)
+                androidx.compose.material3.Button(onClick = { onPaste(page.urls.filter { it in chosen }) }, enabled = chosen.isNotEmpty()) {
+                    Text("${chosen.size}장 붙이기", fontWeight = FontWeight.Bold)
+                }
             }
             androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
                 // 세로는 3열, 가로는 넓이에 맞춰 더 많이
