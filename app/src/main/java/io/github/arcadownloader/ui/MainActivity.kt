@@ -6,6 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import io.github.arcadownloader.download.Notifications
 
 class MainActivity : ComponentActivity() {
@@ -17,7 +24,14 @@ class MainActivity : ComponentActivity() {
         vm.onAppStart()
         handleIntent(intent)
         setContent {
-            AppTheme { AppNav(vm) }
+            AppTheme {
+                // 가로 모드에서 카메라 구멍 쪽으로 화면이 들어가 버튼이 가려지지 않게 (재요청: 버튼을 못 누름)
+                androidx.compose.foundation.layout.Box(
+                    androidx.compose.ui.Modifier.fillMaxSize()
+                        .background(androidx.compose.material3.MaterialTheme.colorScheme.background)
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                ) { AppNav(vm) }
+            }
         }
     }
 

@@ -68,9 +68,9 @@ fun PagePicker(
     var asking by remember { mutableStateOf(false) }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = startAt.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
 
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = { if (selected != null) selected = null else onClose() },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    io.github.arcadownloader.ui.FullScreenDialog(
+        onDismiss = { if (selected != null) selected = null else onClose() },
+        background = Color(0xFF121212),
     ) {
     Column(Modifier.fillMaxSize().background(Color(0xFF121212)).safeDrawingPadding()) {
         val sel = selected

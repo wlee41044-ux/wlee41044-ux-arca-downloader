@@ -398,7 +398,7 @@ private fun LangScanCard(st: LangScan.State, books: List<io.github.arcadownloade
 private fun AiImportPreview(imp: AiZipExchange.Import, onClose: () -> Unit, onApply: (List<AiZipExchange.Match>) -> Unit) {
     var chosen by remember(imp) { mutableStateOf(imp.matches.map { it.pageNo }.toSet()) }
     var zoom by remember { mutableStateOf<File?>(null) }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onClose, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    FullScreenDialog(onDismiss = onClose, background = MaterialTheme.colorScheme.surface) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("번역 ZIP 확인", style = MaterialTheme.typography.titleLarge)
@@ -445,7 +445,7 @@ private fun AiImportPreview(imp: AiZipExchange.Import, onClose: () -> Unit, onAp
         }
     }
     zoom?.let { f ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { zoom = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        FullScreenDialog(onDismiss = { zoom = null }, background = androidx.compose.ui.graphics.Color.Black) {
             androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clickable { zoom = null }) {
                 coil.compose.AsyncImage(model = f, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize())
             }

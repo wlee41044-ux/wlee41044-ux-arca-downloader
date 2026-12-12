@@ -265,7 +265,7 @@ fun ReviewScreen(vm: MainViewModel, postId: Long, onBack: () -> Unit) {
 /** 길게 눌러 크게 보기 */
 @Composable
 fun PreviewDialog(file: File, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    FullScreenDialog(onDismiss = onDismiss, background = Color.Black) {
         Box(
             Modifier.fillMaxSize().background(Color.Black).clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,

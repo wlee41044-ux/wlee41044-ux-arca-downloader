@@ -76,7 +76,7 @@ fun ViewerDialog(
             onPageVisible(idx - 1..idx + 1)
         }
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    io.github.arcadownloader.ui.FullScreenDialog(onDismiss = onDismiss, background = Color.Black, padInsets = false) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { images[it].id }) { page ->
                 val img = images[page]

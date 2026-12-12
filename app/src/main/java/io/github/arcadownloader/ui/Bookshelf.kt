@@ -345,7 +345,7 @@ fun PulledBook(
             onRead()
         }
     }
-    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    FullScreenDialog(onDismiss = { close() }, padInsets = false) {
         Box(
             Modifier
                 .fillMaxSize()
