@@ -415,28 +415,31 @@ private fun share(context: android.content.Context, f: File) {
     context.startActivity(Intent.createChooser(send, "짤 보내기"))
 }
 
-/** 공유받은 웹 페이지의 사진들 → 붙일 것 고르기 (기본 모두) */
+/**
+ * 공유받은 웹 페이지의 사진들 → 붙일 것 고르기 (기본 모두).
+ * (재요청: 가로 모드에서 화면 밖으로 밀리고 세로 모드에서도 [모두 풀기]를 못 누름) 창을 화면 끝까지 펴고
+ * 상태 표시줄·내비게이션 막대·카메라 구멍을 피해서 그림. 버튼은 모두 아래 막대(엄지 닿는 곳)에.
+ */
 @Composable
 private fun PagePicker(page: StickerStore.UrlResult.Page, onCancel: () -> Unit, onPaste: (List<String>) -> Unit) {
     val context = LocalContext.current
     var chosen by remember(page) { mutableStateOf(page.urls.toSet()) }
-    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(PAPER).statusBarsPadding().navigationBarsPadding()) {
+    val all = chosen.size == page.urls.size
+    FullScreenDialog(onDismiss = onCancel, background = PAPER) {
+        Column(Modifier.fillMaxSize().background(PAPER)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onCancel) { Icon(Icons.Default.Close, "취소", tint = INK) }
-                Text("이 페이지의 사진 ${page.urls.size}장", color = INK, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { chosen = if (chosen.size == page.urls.size) emptySet() else page.urls.toSet() }) {
-                    Text(if (chosen.size == page.urls.size) "모두 풀기" else "모두", color = INK)
-                }
+                Text("이 페이지의 사진 ${page.urls.size}장 · ${chosen.size}장 고름", color = INK, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             }
             androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
+                // 세로는 3열, 가로는 넓이에 맞춰 더 많이
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(110.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp),
             ) {
                 items(page.urls.size) { i ->
                     val u = page.urls[i]
                     val on = u in chosen
+                    var failed by remember(u) { mutableStateOf(false) }
                     Box(
                         Modifier.padding(3.dp).aspectRatio(1f).clip(RoundedCornerShape(4.dp)).background(SLOT)
                             .border(if (on) 3.dp else 0.dp, if (on) Color(0xFF1E88E5) else Color.Transparent, RoundedCornerShape(4.dp))
@@ -446,15 +449,21 @@ private fun PagePicker(page: StickerStore.UrlResult.Page, onCancel: () -> Unit, 
                             model = coil.request.ImageRequest.Builder(context).data(u)
                                 .addHeader("User-Agent", page.ua).addHeader("Referer", page.referer).build(),
                             contentDescription = null, contentScale = ContentScale.Crop,
+                            onError = { failed = true },
                             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (on) 1f else 0.45f },
                         )
+                        if (failed) Text("미리 보기 없음", color = INK.copy(alpha = 0.5f), fontSize = 11.sp, modifier = Modifier.align(Alignment.Center))
                         if (on) Icon(Icons.Default.CheckCircle, null, tint = Color(0xFF1E88E5), modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp))
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.OutlinedButton(onClick = { chosen = if (all) emptySet() else page.urls.toSet() }) {
+                    Text(if (all) "모두 풀기" else "모두 고르기", color = INK)
+                }
+                Spacer(Modifier.weight(1f))
                 TextButton(onClick = onCancel) { Text("취소", color = INK) }
-                TextButton(onClick = { onPaste(page.urls.filter { it in chosen }) }, enabled = chosen.isNotEmpty()) {
+                androidx.compose.material3.Button(onClick = { onPaste(page.urls.filter { it in chosen }) }, enabled = chosen.isNotEmpty()) {
                     Text("${chosen.size}장 붙이기", fontWeight = FontWeight.Bold)
                 }
             }

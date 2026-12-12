@@ -40,9 +40,9 @@ import kotlinx.coroutines.launch
 fun SiteGrabScreen(grab: SiteGrab, onClose: () -> Unit, onPick: (List<String>) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+    FullScreenDialog(onDismiss = onClose, background = Color(0xFFFDFCF9), dismissOnClickOutside = false) {
         BackHandler { if (grab.web.canGoBack()) grab.web.goBack() else onClose() }
-        Column(Modifier.fillMaxSize().background(Color(0xFFFDFCF9)).statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().background(Color(0xFFFDFCF9))) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, "닫기", tint = Color(0xFF3A3632)) }
                 Column(Modifier.weight(1f)) {
