@@ -63,6 +63,8 @@ fun TranslateScreen(
     val scope = rememberCoroutineScope()
     val books by archiveVm.translatable.collectAsStateWithLifecycle()
     val exportState by AiZipExchange.export.collectAsState()
+    val madeList by AiZipExchange.made.collectAsState()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { AiZipExchange.loadMade(app) } }
     val scanState by LangScan.state.collectAsState()
     var importState by remember { mutableStateOf<AiZipExchange.Import?>(null) }
     var importBusy by remember { mutableStateOf(false) }
@@ -237,53 +239,27 @@ fun TranslateScreen(
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("ZIP 만들기 · ${ex.title}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("만들기 · ${ex.title}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (!ex.finished) {
                             Text("${ex.message} (${ex.done}/${ex.total}쪽)", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             LinearProgressIndicator(progress = { if (ex.total > 0) ex.done.toFloat() / ex.total else 0f }, modifier = Modifier.fillMaxWidth())
-                        } else if (ex.sets.isNotEmpty()) {
-                            Text("묶음마다 [보내기] 로 시트 그림을 AI 앱에 한꺼번에 보내고, 복사된 지시문을 붙여넣어 보내세요. 번역된 시트를 받으면 [번역 이미지(시트) 가져오기] 로 넣거나 다운로드 폴더에 받으면 칸대로 잘라 쪽마다 넣어요.", style = MaterialTheme.typography.bodySmall)
                         } else if (ex.zips.isNotEmpty()) {
-                            Text("AI 앱에 ZIP 을 보내고 \"안에 든 지시서대로 해 줘\" 라고 하세요. 여러 개면 하나씩. 돌려받은 「(한국어 제목) N[MGTL].zip」 을 다운로드 폴더에 받으면 이 화면에서 자동으로 적용해요.", style = MaterialTheme.typography.bodySmall)
+                            Text("다 만들었어요. 아래 「보낼 번역 파일」 에 있어요 (지울 때까지 남아요).", style = MaterialTheme.typography.bodySmall)
                         }
                         for (e in ex.errors) Text("못 만듦 · $e", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        if (ex.sets.isNotEmpty()) Column(Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                            for (set in ex.sets) {
-                                Text(set.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Button(onClick = {
-                                        copyPrompt(context, set.prompt)
-                                        val uris = ArrayList(set.files.map { androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) })
-                                        val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
-                                            .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
-                                            .putExtra(android.content.Intent.EXTRA_TEXT, set.prompt)
-                                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        context.startActivity(android.content.Intent.createChooser(send, "번역할 AI 앱 고르기"))
-                                    }) { Text("보내기 (${set.files.size}장)") }
-                                    TextButton(onClick = { copyPrompt(context, set.prompt) }) { Text("지시문 복사") }
-                                }
-                                for (f in set.files) Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${f.name} · ${io.github.arcadownloader.core.DriveQuota.formatBytes(f.length())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    TextButton(onClick = { savingImage = f; saveImageLauncher.launch(f.name) }) { Text("저장") }
-                                }
-                            }
-                        } else Column(Modifier.heightIn(max = 360.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-                            for (z in ex.zips) Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("${z.name} · ${io.github.arcadownloader.core.DriveQuota.formatBytes(z.length())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                TextButton(onClick = {
-                                    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", z)
-                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/zip")
-                                        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
-                                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    context.startActivity(android.content.Intent.createChooser(send, "번역할 AI 앱 고르기"))
-                                }) { Text("보내기") }
-                                TextButton(onClick = { savingZip = z; saveLauncher.launch(z.name) }) { Text("저장") }
-                            }
-                        }
                         TextButton(onClick = { AiZipExchange.cancelExport(app) }) { Text(if (ex.finished) "닫기" else "멈추기") }
                     }
                 }
             }
+        }
+        if (!madeList.isNullOrEmpty()) item { Text("보낼 번역 파일", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
+        items(madeList.orEmpty(), key = { "made-${it.archiveId}" }) { m ->
+            MadeCard(
+                m, done = doneCounts[m.archiveId] ?: 0,
+                onSaveZip = { z -> savingZip = z; saveLauncher.launch(z.name) },
+                onSaveImage = { f -> savingImage = f; saveImageLauncher.launch(f.name) },
+                onDelete = { AiZipExchange.deleteMade(app, m.archiveId) },
+            )
         }
         if (rows.isNotEmpty()) item { Text("번역본이 있는 책", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
         items(rows, key = { it.id }) { b ->
@@ -409,6 +385,61 @@ fun TranslateScreen(
 }
 
 private enum class PickMode { ZIP, IMPORT }
+
+/** 만든 번역 파일 (책 하나): ZIP 들 또는 이미지 시트 묶음들. 지울 때까지 남음 */
+@Composable
+private fun MadeCard(m: AiZipExchange.Made, done: Int, onSaveZip: (File) -> Unit, onSaveImage: (File) -> Unit, onDelete: () -> Unit) {
+    val context = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
+    fun uri(f: File) = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(m.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val date = java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(m.time))
+            Text(
+                (if (m.sheet) "이미지 시트 ${m.files.size}장" else "ZIP ${m.files.size}개") + " · $date 만듦" + if (done > 0) " · 번역본 ${done}쪽 적용됨" else "",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline,
+            )
+            if (m.sheet) {
+                for (set in m.sets) {
+                    if (m.sets.size > 1) Text(set.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(onClick = {
+                            copyPrompt(context, set.prompt)
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
+                                .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(set.files.map { uri(it) }))
+                                .putExtra(android.content.Intent.EXTRA_TEXT, set.prompt)
+                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            context.startActivity(android.content.Intent.createChooser(send, "번역할 AI 앱 고르기"))
+                        }) { Text("보내기 (${set.files.size}장)") }
+                        TextButton(onClick = { copyPrompt(context, set.prompt) }) { Text("지시문 복사") }
+                    }
+                    for (f in set.files) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${f.name} · ${io.github.arcadownloader.core.DriveQuota.formatBytes(f.length())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { onSaveImage(f) }) { Text("저장") }
+                    }
+                }
+            } else for (z in m.files) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${z.name} · ${io.github.arcadownloader.core.DriveQuota.formatBytes(z.length())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("application/zip")
+                        .putExtra(android.content.Intent.EXTRA_STREAM, uri(z))
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(android.content.Intent.createChooser(send, "번역할 AI 앱 고르기"))
+                }) { Text("보내기") }
+                TextButton(onClick = { onSaveZip(z) }) { Text("저장") }
+            }
+            TextButton(onClick = { confirm = true }) { Text("지우기", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("만든 파일을 지울까요?") },
+        text = { Text("이 책으로 만든 ${if (m.sheet) "시트" else "ZIP"} 파일만 지워요. 적용한 번역본과 시트 칸 기억은 남아요 (돌아온 시트는 계속 받을 수 있어요).") },
+        confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text("지우기") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("취소") } },
+    )
+}
 
 /** 시트와 함께 붙여넣을 지시문을 클립보드에 (많은 AI 앱이 그림과 함께 온 글은 버려서) */
 private fun copyPrompt(context: android.content.Context, text: String) {

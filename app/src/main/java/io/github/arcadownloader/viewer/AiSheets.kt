@@ -53,8 +53,7 @@ object AiSheets {
             val books = posts.map { it to dao.images(it.id).filter { img -> !FileNames.isVideo(img.fileName) }.sortedBy { img -> img.idx } }
             var st = AiZipExchange.Export(if (posts.size == 1) posts[0].title else "${posts.size}권", total = books.sumOf { it.second.size })
             AiZipExchange.export.value = st
-            val out = AiZipExchange.exportDir(app).apply { deleteRecursively(); mkdirs() }
-            val work = File(out, "src")
+            val work = File(AiZipExchange.exportDir(app).apply { deleteRecursively(); mkdirs() }, "src")
             var base = 0
             try {
                 for ((bi, pair) in books.withIndex()) {
@@ -67,6 +66,8 @@ object AiSheets {
                         val code = AiZipExchange.codeFor(app, post.id)
                         val plan = AiSheet.plan(pages.size)
                         val sheets = mutableListOf<AiSheet.Sheet>()
+                        val out = AiZipExchange.tmpDir(app, post.id)
+                        val madeSets = mutableListOf<AiZipExchange.SheetSet>()
                         for ((gi, group) in plan.withIndex()) {
                             val files = mutableListOf<File>()
                             for ((si, range) in group.withIndex()) {
@@ -82,18 +83,23 @@ object AiSheets {
                                 }
                                 st = st.copy(message = "$label${post.title.take(30)} 시트 ${si + 1}/${group.size} 붙이는 중"); AiZipExchange.export.value = st
                                 val name = AiSheet.fileName(post.title, code, gi, plan.size, si, group.size)
-                                val file = File(out, name).let { f -> if (f.exists()) File(out, f.nameWithoutExtension + "_" + post.id + ".jpg") else f }
+                                val file = File(out, name)
                                 sheets += compose(range.map { pages[it] }.zip(src), range.first, gi, si, group.size, file)
                                 files += file
                                 work.deleteRecursively()
                             }
                             val prompt = AiSheet.prompt(post.title, code, group.size, group.sumOf { it.count() }, group.first().first + 1, group.last().last + 1, gi, plan.size)
                             val setLabel = post.title.take(30) + (if (plan.size > 1) " · 묶음 ${gi + 1}/${plan.size}" else "") + " · ${files.size}장"
-                            st = st.copy(sets = st.sets + AiZipExchange.SheetSet(setLabel, files, prompt), zips = st.zips + files)
+                            madeSets += AiZipExchange.SheetSet(setLabel, files, prompt)
+                            st = st.copy(sets = st.sets + madeSets.last(), zips = st.zips + files)
                             AiZipExchange.export.value = st
                         }
                         layoutDir(app).mkdirs()
                         layoutFile(app, post.id).writeText(AiSheet.encode(AiSheet.Layout(post.id, post.title, sheets)))
+                        // 다 만들면 제자리로 (파일 경로가 바뀌므로 묶음도 새 경로로)
+                        val dir = File(out.parentFile, post.id.toString())
+                        AiZipExchange.saveMade(app, post.id, post.title, sheet = true, tmp = out, files = madeSets.flatMap { it.files }.map { File(dir, it.name) },
+                            sets = madeSets.map { s -> s.copy(files = s.files.map { File(dir, it.name) }) })
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {

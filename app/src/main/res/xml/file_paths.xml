@@ -6,4 +6,6 @@
     <files-path name="stickers" path="stickers/" />
     <!-- 다른 AI 앱으로 보낼 번역용 ZIP -->
     <cache-path name="ai_zip" path="ai-zip/" />
+    <!-- 만든 번역 파일 보관 (책마다) -->
+    <files-path name="ai_out" path="ai-out/" />
 </paths>

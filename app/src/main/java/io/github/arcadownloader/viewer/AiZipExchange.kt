@@ -55,6 +55,55 @@ object AiZipExchange {
 
     internal fun exportDir(app: ArcaApp) = File(app.cacheDir, "ai-zip")
 
+    // ---- 만든 번역 파일 보관: 책마다 filesDir/ai-out/<책ID>/ (지울 때까지 남음, 다른 책을 만들어도 그대로) ----
+
+    /** 책 하나로 만든 것: ZIP 들 또는 이미지 시트 묶음들 */
+    data class Made(val archiveId: Long, val title: String, val sheet: Boolean, val time: Long, val files: List<File>, val sets: List<SheetSet>)
+
+    /** 만든 번역 파일 목록 (최근 것부터). null = 아직 안 읽음 */
+    val made = MutableStateFlow<List<Made>?>(null)
+
+    private fun outRoot(app: ArcaApp) = File(app.filesDir, "ai-out")
+    /** 만드는 중인 책의 임시 폴더 (다 만들면 ai-out/<책ID> 로 바꿔 끼움) */
+    internal fun tmpDir(app: ArcaApp, id: Long) = File(outRoot(app), ".tmp-$id").apply { deleteRecursively(); mkdirs() }
+
+    /** 다 만든 책: 임시 폴더를 제자리로 옮기고 정보를 적음 (같은 책의 예전 것은 바꿈) */
+    internal fun saveMade(app: ArcaApp, id: Long, title: String, sheet: Boolean, tmp: File, files: List<File>, sets: List<SheetSet>) {
+        val dir = File(outRoot(app), id.toString())
+        dir.deleteRecursively()
+        if (!tmp.renameTo(dir)) { tmp.copyRecursively(dir, overwrite = true); tmp.deleteRecursively() }
+        val o = org.json.JSONObject()
+            .put("title", title).put("sheet", sheet).put("time", System.currentTimeMillis())
+            .put("files", org.json.JSONArray(files.map { it.name }))
+            .put("sets", org.json.JSONArray(sets.map { s ->
+                org.json.JSONObject().put("label", s.label).put("prompt", s.prompt).put("files", org.json.JSONArray(s.files.map { it.name }))
+            }))
+        File(dir, "info.json").writeText(o.toString())
+        loadMade(app)
+    }
+
+    fun loadMade(app: ArcaApp) {
+        val list = outRoot(app).listFiles()?.mapNotNull { dir ->
+            val id = dir.name.toLongOrNull() ?: return@mapNotNull null
+            runCatching {
+                val o = org.json.JSONObject(File(dir, "info.json").readText())
+                fun names(a: org.json.JSONArray) = (0 until a.length()).map { File(dir, a.getString(it)) }.filter { it.isFile }
+                val sa = o.optJSONArray("sets") ?: org.json.JSONArray()
+                Made(
+                    id, o.optString("title"), o.optBoolean("sheet"), o.optLong("time"),
+                    names(o.optJSONArray("files") ?: org.json.JSONArray()),
+                    (0 until sa.length()).map { i -> sa.getJSONObject(i).let { s -> SheetSet(s.optString("label"), names(s.getJSONArray("files")), s.optString("prompt")) } },
+                )
+            }.getOrNull()
+        }.orEmpty().filter { it.files.isNotEmpty() }.sortedByDescending { it.time }
+        made.value = list
+    }
+
+    fun deleteMade(app: ArcaApp, id: Long) {
+        File(outRoot(app), id.toString()).deleteRecursively()
+        loadMade(app)
+    }
+
     // ---- 번역 코드: 책마다 "몇 번째로 번역 맡긴 책" 번호 (N[MGTL]). filesDir/ai-zip-codes.txt 에 "책ID=번호" ----
     private val codeLock = Any()
     private fun codesFile(app: ArcaApp) = File(app.filesDir, "ai-zip-codes.txt")
@@ -93,8 +142,7 @@ object AiZipExchange {
             val books = posts.map { it to dao.images(it.id).filter { img -> !FileNames.isVideo(img.fileName) }.sortedBy { img -> img.idx } }
             var st = Export(if (posts.size == 1) posts[0].title else "${posts.size}권", total = books.sumOf { it.second.size })
             export.value = st
-            val out = exportDir(app).apply { deleteRecursively(); mkdirs() }
-            val work = File(out, "src")
+            val work = File(exportDir(app).apply { deleteRecursively(); mkdirs() }, "src")
             var base = 0
             try {
                 for ((bi, pair) in books.withIndex()) {
@@ -107,11 +155,11 @@ object AiZipExchange {
                         val viewDir = ViewCache.dir(app, post.id)
                         val ranges = AiZip.chunks(pages.size, chunk)
                         val code = codeFor(app, post.id)
+                        val out = tmpDir(app, post.id)
+                        val made = mutableListOf<File>()
                         for ((pi, range) in ranges.withIndex()) {
-                            val zip = File(out, AiZip.zipName(post.title, pi + 1, ranges.size, code)).let { z ->
-                                // 같은 이름(제목이 같은 책)이면 번호를 붙임
-                                if (z.exists()) File(out, z.nameWithoutExtension + "_" + post.id + ".zip") else z
-                            }
+                            val zip = File(out, AiZip.zipName(post.title, pi + 1, ranges.size, code))
+                            made += zip
                             val names = linkedMapOf<String, Long>()
                             val crcs = linkedMapOf<String, Long>()
                             ZipOutputStream(zip.outputStream().buffered()).use { zo ->
@@ -149,6 +197,7 @@ object AiZipExchange {
                             }
                             st = st.copy(zips = st.zips + zip); export.value = st
                         }
+                        saveMade(app, post.id, post.title, sheet = false, tmp = out, files = made, sets = emptyList())
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -172,6 +221,7 @@ object AiZipExchange {
         exportJob?.cancel()
         export.value = null
         exportDir(app).deleteRecursively()
+        outRoot(app).listFiles()?.filter { it.name.startsWith(".tmp-") }?.forEach { it.deleteRecursively() }
     }
 
     // ---- 가져오기 ----
