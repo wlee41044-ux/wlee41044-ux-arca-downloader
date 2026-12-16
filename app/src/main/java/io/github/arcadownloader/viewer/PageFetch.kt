@@ -26,8 +26,12 @@ class PageFetch(private val app: ArcaApp, private val post: ArchivePost) {
             return target.takeIf { it.isFile } ?: throw IOException("ZIP 안에 없음")
         }
         val ref = img.driveFileId ?: throw IOException("업로드 안 됨")
-        val part = File(dir, img.fileName + ".part")
+        // 뷰어·폰에 받기·번역 ZIP 이 같은 쪽을 동시에 받을 수 있어서: 이미 받았으면 그것을 쓰고, 받는 중 파일 이름은 따로
+        if (target.isFile && target.length() > 0) return target
+        val part = File(dir, ".dl-" + System.nanoTime().toString(36) + ".part")
+        dir.mkdirs()
         withContext(Dispatchers.IO) {
+          try {
             part.outputStream().use { out ->
                 if (post.storage == ArchiveStorage.CLOUD || Telegram.parseRef(ref) != null) {
                     val c = cloud ?: app.settings.cloudConfig().also { cloud = it }
@@ -49,7 +53,15 @@ class PageFetch(private val app: ArcaApp, private val post: ArchivePost) {
                     (api ?: throw IOException("계정 정보 없음")).download(ref, out) { _, _ -> }
                 }
             }
-            if (!part.renameTo(target)) throw IOException("파일 저장 실패")
+            if (!part.renameTo(target)) {
+                // 다른 쪽에서 먼저 받아 둔 경우는 성공, 아니면 복사로 다시
+                if (!(target.isFile && target.length() > 0)) moveByCopy(part, target, img.fileName)
+                part.delete()
+            }
+          } catch (e: Exception) {
+            part.delete()
+            throw e
+          }
         }
         return target
     }
@@ -69,6 +81,15 @@ class PageFetch(private val app: ArcaApp, private val post: ArchivePost) {
             }
         } finally {
             zip.delete()
+        }
+    }
+
+    /** 이름 바꾸기가 안 될 때 복사로. 그래도 안 되면 이유를 담아 실패 */
+    private fun moveByCopy(part: File, target: File, name: String) {
+        try {
+            part.copyTo(target, overwrite = true)
+        } catch (e: Exception) {
+            throw IOException("파일 저장 실패 ($name: ${e.javaClass.simpleName} ${e.message.orEmpty().take(80)})")
         }
     }
 }

@@ -117,7 +117,10 @@ object AiZipExchange {
                                     val img = pages[i]
                                     st = st.copy(done = base + i, message = "$label${post.title.take(30)} ${i + 1}쪽 받는 중"); export.value = st
                                     val file = File(viewDir, img.fileName).takeIf { it.isFile } ?: File(work, img.fileName).takeIf { it.isFile }
-                                        ?: fetch.get(img, work)
+                                        ?: try { fetch.get(img, work) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                                            // 한 번 더 (잠깐 끊긴 경우)
+                                            kotlinx.coroutines.delay(2000); fetch.get(img, work)
+                                        }
                                     val name = AiZip.pageName(i + 1, img.fileName)
                                     names[name] = img.id
                                     zo.putNextEntry(ZipEntry(name))

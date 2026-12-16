@@ -228,7 +228,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         if (cloudConfig == null && api == null) return setError(img.idx, "계정 정보 없음")
         if (img.driveFileId == null) return setError(img.idx, "드라이브에 없음")
         val target = File(dir, img.fileName)
-        val part = File(dir, img.fileName + ".part")
+        val part = File(dir, ".dl-" + System.nanoTime().toString(36) + ".part")
         set(img.idx, ImageLoad(progress = 0f, loading = true))
         try {
             withContext(Dispatchers.IO) {
@@ -244,7 +244,14 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                         }
                     }
                 }
-                if (!part.renameTo(target)) throw java.io.IOException("파일 저장 실패")
+                if (!part.renameTo(target)) {
+                    if (!(target.isFile && target.length() > 0)) {
+                        try { part.copyTo(target, overwrite = true) } catch (e: Exception) {
+                            throw java.io.IOException("파일 저장 실패 (${e.javaClass.simpleName})")
+                        }
+                    }
+                    part.delete()
+                }
             }
             set(img.idx, ImageLoad(progress = 1f, file = target))
             ensureThumb(img, target)
