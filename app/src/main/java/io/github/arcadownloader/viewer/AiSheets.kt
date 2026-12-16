@@ -213,6 +213,8 @@ object AiSheets {
         val unknown: Int,
         /** 원본 시트 그대로(번역 안 됨)라 뺀 그림 수 */
         val unchanged: Int,
+        /** 시트를 덜 받은 책 안내 */
+        val short: List<String> = emptyList(),
     )
 
     /** 고른 그림들을 읽어 시트에 짝짓고 잘라 냄 */
@@ -240,7 +242,7 @@ object AiSheets {
         return Triple(code, group - 1, sheet - 1)
     }
 
-    private suspend fun process(app: ArcaApp, files: List<Pair<File, String>>, threshold: Double, dir: File, ownInputs: Boolean): Result {
+    private suspend fun process(app: ArcaApp, files: List<Pair<File, String>>, threshold: Double, dir: File, ownInputs: Boolean, auto: Boolean = false): Result {
         val all = layouts(app).flatMap { l -> l.sheets.map { l to it } }
         if (all.isEmpty()) throw IOException("이 폰에서 만든 이미지 시트가 없어요 (시트 자리를 모름)")
         val codes = all.map { it.first.archiveId }.distinct().associateWith { AiZipExchange.codeOf(app, it) }
@@ -250,16 +252,25 @@ object AiSheets {
             if (all.any { it.second.crc == c }) { unchanged++; if (ownInputs) f.delete(); return@mapNotNull null }
             fingerprintOf(f)?.let { Triple(f, name, it) }
         }
-        val scores = infos.map { (_, name, fp) ->
+        val raw = infos.map { (_, name, fp) ->
             val h = hint(name)
             DoubleArray(all.size) { j ->
                 val (l, s) = all[j]
                 var v = AiSheet.similarity(fp.first, s.fp, fp.second.toDouble() / fp.third, s.width.toDouble() / s.height)
                 if (h != null && codes[l.archiveId] == h.first && s.group == h.second && s.index == h.third) v += 0.3
-                if (v >= threshold) v else -1.0
+                v
             }
         }
-        val pairs = AiSheet.assign(scores)
+        val pairs = AiSheet.assign(raw.map { row -> DoubleArray(row.size) { if (row[it] >= threshold) row[it] else -1.0 } }).toMutableMap()
+        // 기준을 못 넘은 그림: 같이 고른 그림이 맞춘 책(또는 시트를 만든 책이 하나뿐이면 그 책)의 남은 시트 중 가장 닮은 것에.
+        // AI 가 그림을 많이 고쳐 그리면 지문이 덜 닮아 그 시트의 쪽이 통째로 빠지던 것 (0.0.121)
+        if (!auto) {
+            val books = pairs.values.map { all[it].first.archiveId }.toSet().ifEmpty { all.map { it.first.archiveId }.toSet().takeIf { it.size == 1 }.orEmpty() }
+            val rest = infos.indices.filter { it !in pairs }
+            val cand = rest.flatMap { i -> all.indices.filter { j -> all[j].first.archiveId in books && j !in pairs.values }.map { j -> Triple(i, j, raw[i][j]) } }
+                .filter { it.third > 0.2 }.sortedByDescending { it.third }
+            for ((i, j, _) in cand) if (i !in pairs && j !in pairs.values) pairs[i] = j
+        }
         val byBook = linkedMapOf<Long, MutableList<AiZipExchange.Incoming>>()
         val ids = mutableMapOf<Long, MutableMap<Int, Long>>()
         for ((i, j) in pairs) {
@@ -269,19 +280,28 @@ object AiSheets {
             val idMap = ids.getOrPut(l.archiveId) { mutableMapOf() }
             val decoder = runCatching {
                 if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(f.path) else @Suppress("DEPRECATION") BitmapRegionDecoder.newInstance(f.path, false)
-            }.getOrNull() ?: continue
+            }.getOrNull()
+            // 부분 풀기를 못 하는 형식이면 통째로 풀어 자름
+            val whole = if (decoder == null) runCatching { BitmapFactory.decodeFile(f.path) }.getOrNull() else null
+            if (decoder == null && whole == null) continue
             try {
                 for (c in s.cells) {
                     val r = AiSheet.scaled(c, s.width, s.height, fp.second, fp.third)
-                    val bmp = runCatching { decoder.decodeRegion(Rect(r[0], r[1], r[0] + r[2], r[1] + r[3]), null) }.getOrNull() ?: continue
-                    val outFile = File(dir, "%04d_s.jpg".format(c.pageNo))
+                    val bmp = runCatching {
+                        if (decoder != null) decoder.decodeRegion(Rect(r[0], r[1], r[0] + r[2], r[1] + r[3]), null)
+                        else Bitmap.createBitmap(whole!!, r[0].coerceAtMost(whole.width - 1), r[1].coerceAtMost(whole.height - 1),
+                            r[2].coerceAtMost(whole.width - r[0].coerceAtMost(whole.width - 1)), r[3].coerceAtMost(whole.height - r[1].coerceAtMost(whole.height - 1)))
+                    }.getOrNull() ?: continue
+                    // 책 ID 까지 넣어 이름이 겹치지 않게 (여러 권을 한꺼번에 가져오면 같은 쪽 번호끼리 덮어쓰던 것)
+                    val outFile = File(dir, "${l.archiveId}_%04d_s.jpg".format(c.pageNo))
                     outFile.outputStream().buffered().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
                     bmp.recycle()
                     list += AiZipExchange.Incoming(c.pageNo, outFile)
                     idMap[c.pageNo] = c.imageId
                 }
             } finally {
-                decoder.recycle()
+                decoder?.recycle()
+                whole?.recycle()
             }
             if (ownInputs) f.delete()
         }
@@ -291,7 +311,13 @@ object AiSheets {
             val base = AiZipExchange.Import(bookId, title, incoming.sortedBy { it.pageNo }, ids = ids[bookId].orEmpty())
             if (app.database.archiveDao().get(bookId) == null) null else AiZipExchange.match(app, base, bookId, base.ids)
         }
-        return Result(imports, infos.size - pairs.size, unchanged)
+        // 책마다 시트를 몇 장 맞췄는지 (덜 맞췄으면 알려 줌)
+        val short = pairs.values.groupBy { all[it].first.archiveId }.mapNotNull { (id, js) ->
+            val l = all.first { it.first.archiveId == id }.first
+            if (js.size < l.sheets.size) "「${l.title.take(20)}」 시트 ${l.sheets.size}장 중 ${js.size}장만 받았어요 (빠진 시트: " +
+                l.sheets.indices.filter { k -> js.none { all[it].second === l.sheets[k] } }.joinToString(", ") { "${it + 1}번" } + ")" else null
+        }
+        return Result(imports, infos.size - pairs.size, unchanged, short)
     }
 
     /**
@@ -309,7 +335,7 @@ object AiSheets {
         imgs.forEach { seen += "${it.path}|${it.length()}|${it.lastModified()}" }
         val dir = File(app.cacheDir, "ai-auto-sheets").apply { deleteRecursively(); mkdirs() }
         return try {
-            val r = process(app, imgs.map { it to it.name }, 0.8, dir, ownInputs = false)
+            val r = process(app, imgs.map { it to it.name }, 0.75, dir, ownInputs = false, auto = true)
             r.imports.filter { it.matches.isNotEmpty() }.map { imp ->
                 val n = AiZipExchange.apply(app, imp.archiveId!!, imp.matches)
                 "「${imp.title.take(30)}」 이미지 시트에서 번역본 ${n}쪽 자동 적용"

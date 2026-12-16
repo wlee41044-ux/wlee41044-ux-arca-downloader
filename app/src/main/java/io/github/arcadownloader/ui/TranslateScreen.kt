@@ -132,6 +132,7 @@ fun TranslateScreen(
                 val notes = buildList {
                     if (r.unknown > 0) add("어느 시트인지 모르는 그림 ${r.unknown}장")
                     if (r.unchanged > 0) add("번역 안 된 원본 시트 ${r.unchanged}장은 뺐어요")
+                    addAll(r.short)
                 }
                 if (found.isEmpty()) {
                     android.widget.Toast.makeText(context, (listOf("맞는 시트가 없어요") + notes).joinToString(" · "), android.widget.Toast.LENGTH_LONG).show()
