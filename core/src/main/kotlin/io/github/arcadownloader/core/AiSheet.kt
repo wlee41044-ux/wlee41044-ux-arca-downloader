@@ -19,30 +19,44 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * ZIP 을 못 받는 AI 앱용 "이미지 시트": 책의 쪽들을 격자로 붙인 큰 그림 최대 5장.
- * 한 장에 든 쪽 수 = 쪽 수 ÷ 5 (올림, 최대 25). 125쪽이 넘으면 125쪽씩 묶음을 나눠 묶음마다 최대 5장.
- * 만들 때 칸 위치를 기억해 두었다가, 번역된 시트를 받으면 같은 비율로 잘라 쪽마다 번역본으로 넣음.
+ * ZIP 을 못 받는 AI 앱용 "이미지 시트": 책의 쪽들을 격자로 붙인 큰 그림.
+ * 시트 수: 4쪽 이하 1장, 5~19쪽 2장, 20~48쪽 3장, 49쪽부터 16쪽당 1장 (한 장 최대 16쪽 = 4×4, AI 가 글자를 읽을 수 있는 한계).
+ * 쪽은 시트들에 고르게 나눔. 만들 때 칸 위치를 기억해 두었다가, 번역된 시트를 받으면 같은 비율로 잘라 쪽마다 번역본으로 넣음.
  */
 object AiSheet {
-    const val MAX_PER_SHEET = 25
-    const val MAX_SHEETS = 5
+    /** 한 장 최대 쪽 수 (4×4) */
+    const val MAX_PER_SHEET = 16
     const val MAX_SIDE = 4096
     /** 지문(어느 시트인지 알아보기용) 가로·세로 칸 수 */
     const val FP = 32
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    /** 시트 한 장에 넣을 쪽 수 */
-    fun perSheet(pages: Int): Int = min(MAX_PER_SHEET, max(1, ceil(pages / MAX_SHEETS.toDouble()).toInt()))
+    /** 시트 장 수 */
+    fun sheetCount(pages: Int): Int = when {
+        pages <= 0 -> 0
+        pages < 5 -> 1
+        pages < 20 -> 2
+        pages < 49 -> 3
+        else -> ceil(pages / MAX_PER_SHEET.toDouble()).toInt()
+    }.coerceAtMost(max(1, pages))
 
-    /** 0부터 세는 쪽 범위 → 묶음들 (묶음마다 시트 최대 5장) → 시트마다 쪽 범위 */
+    /** 시트 한 장에 넣을 쪽 수 (가장 많은 장 기준) */
+    fun perSheet(pages: Int): Int = if (pages <= 0) 0 else ceil(pages / sheetCount(pages).toDouble()).toInt()
+
+    /**
+     * 0부터 세는 쪽 범위 → 시트마다 쪽 범위 (묶음은 하나, 예전 형식 유지).
+     * 고르게 나눔: 앞 시트들이 한 쪽씩 더 많을 수 있음.
+     */
     fun plan(pages: Int): List<List<IntRange>> {
         if (pages <= 0) return emptyList()
-        val group = MAX_PER_SHEET * MAX_SHEETS
-        return (0 until pages step group).map { g ->
-            val end = min(g + group, pages)
-            val per = perSheet(end - g)
-            (g until end step per).map { it until min(it + per, end) }
-        }
+        val n = sheetCount(pages)
+        val base = pages / n
+        val extra = pages % n
+        var start = 0
+        return listOf((0 until n).map { i ->
+            val size = base + if (i < extra) 1 else 0
+            (start until start + size).also { start += size }
+        })
     }
 
     data class Grid(val cols: Int, val rows: Int, val cellW: Int, val cellH: Int, val gutter: Int) {

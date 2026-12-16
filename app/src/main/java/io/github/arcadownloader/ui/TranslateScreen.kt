@@ -343,7 +343,11 @@ fun TranslateScreen(
                         }.padding(vertical = 10.dp))
                     }
                     Text(
-                        "이미지 시트로 (ZIP 을 못 받는 AI 앱용)\n쪽들을 격자로 붙인 큰 그림 최대 5장 · 한 장에 ${io.github.arcadownloader.core.AiSheet.perSheet(books.filter { it.id in ids }.maxOfOrNull { it.imageCount } ?: 1)}쪽",
+                        run {
+                            val n = books.filter { it.id in ids }.maxOfOrNull { it.imageCount } ?: 1
+                            val sh = io.github.arcadownloader.core.AiSheet
+                            "이미지 시트로 (ZIP 을 못 받는 AI 앱용)\n쪽들을 격자로 붙인 큰 그림 · ${n}쪽 → ${sh.sheetCount(n)}장, 한 장에 최대 ${sh.perSheet(n)}쪽" + if (ids.size > 1) " (가장 긴 책 기준)" else ""
+                        },
                         modifier = Modifier.fillMaxWidth().clickable {
                             chunkFor = null
                             io.github.arcadownloader.viewer.AiSheets.startExport(app, ids)

@@ -25,7 +25,7 @@ import java.io.IOException
 import java.util.zip.CRC32
 
 /**
- * ZIP 을 못 받는 AI 앱용: 책 쪽들을 격자로 붙인 "이미지 시트"(최대 5장)로 보내고,
+ * ZIP 을 못 받는 AI 앱용: 책 쪽들을 격자로 붙인 "이미지 시트"(한 장 최대 16쪽)로 보내고,
  * 번역돼 돌아온 시트를 만들 때 기억해 둔 칸 자리대로 잘라 쪽마다 번역본으로 넣음.
  * 칸 자리·지문은 filesDir/ai-sheets/<책ID>.json.
  */

@@ -46,7 +46,7 @@ object AiZipExchange {
         val sets: List<SheetSet> = emptyList(),
     )
 
-    /** 한 번에 AI 앱에 보낼 시트 묶음 (최대 5장) */
+    /** 한 번에 AI 앱에 보낼 시트 묶음 */
     data class SheetSet(val label: String, val files: List<File>, val prompt: String)
 
     /** 지금(또는 마지막) 내보내기 */

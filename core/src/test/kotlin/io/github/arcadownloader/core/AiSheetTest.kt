@@ -8,27 +8,32 @@ import org.junit.Test
 class AiSheetTest {
     @Test
     fun plan() {
-        assertEquals(1, AiSheet.perSheet(3))
-        assertEquals(6, AiSheet.perSheet(26))
-        assertEquals(25, AiSheet.perSheet(400))
-        val p = AiSheet.plan(26)
-        assertEquals(1, p.size)
-        assertEquals(5, p[0].size)
-        assertEquals(0 until 6, p[0][0])
-        assertEquals(24 until 26, p[0][4])
-        val big = AiSheet.plan(300)
-        assertEquals(3, big.size)
-        assertTrue(big.all { it.size <= 5 })
-        assertEquals(300, big.flatten().sumOf { it.count() })
-        assertEquals(50, big[2].sumOf { it.count() }); assertEquals(10, big[2][0].count()) // 마지막 묶음 50쪽 → 10쪽씩
-        assertEquals(5, big[2].size)
+        assertEquals(1, AiSheet.sheetCount(4))
+        assertEquals(2, AiSheet.sheetCount(5))
+        assertEquals(2, AiSheet.sheetCount(19))
+        assertEquals(3, AiSheet.sheetCount(20))
+        assertEquals(3, AiSheet.sheetCount(48))
+        assertEquals(4, AiSheet.sheetCount(49))
+        assertEquals(19, AiSheet.sheetCount(300))
+        assertEquals(1, AiSheet.sheetCount(1))
+        assertEquals(16, AiSheet.perSheet(48))
+        assertEquals(13, AiSheet.perSheet(49))
+        val p = AiSheet.plan(7)
+        assertEquals(listOf(listOf(0 until 4, 4 until 7)), p)
+        for (n in listOf(1, 3, 5, 19, 20, 48, 49, 100, 300, 1000)) {
+            val sheets = AiSheet.plan(n).single()
+            assertEquals(AiSheet.sheetCount(n), sheets.size)
+            assertEquals(n, sheets.sumOf { it.count() })
+            assertTrue(sheets.all { it.count() in 1..AiSheet.MAX_PER_SHEET })
+            assertEquals(n - 1, sheets.last().last)
+        }
         assertTrue(AiSheet.plan(0).isEmpty())
     }
 
     @Test
     fun grid() {
-        val g = AiSheet.grid(25, 0.7, 3000)
-        assertTrue(g.cols * g.rows >= 25)
+        val g = AiSheet.grid(16, 0.7, 3000)
+        assertEquals(4, g.cols); assertEquals(4, g.rows)
         assertTrue(g.width <= AiSheet.MAX_SIDE && g.height <= AiSheet.MAX_SIDE)
         assertTrue(g.width.toDouble() / g.height in 0.6..1.6)
         // 원본보다 크게 키우지 않음
