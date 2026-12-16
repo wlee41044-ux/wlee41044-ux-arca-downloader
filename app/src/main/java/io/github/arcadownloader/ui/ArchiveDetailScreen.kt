@@ -151,6 +151,12 @@ fun ArchiveDetailScreen(
                     val catName = p.categoryId?.let { id -> categories.firstOrNull { it.id == id }?.name }
                     Text("분류: ${catName ?: "미분류"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
                     if (io.github.arcadownloader.viewer.OfflineSaver.canSave(p.storage)) OfflineRow(p.id)
+                    if (ArchiveViewModel.canTranslate(p, images.isNotEmpty() && images.all { io.github.arcadownloader.core.FileNames.isVideo(it.fileName) })) {
+                        OutlinedButton(onClick = {
+                            ArchiveViewModel.translateRequest.value = listOf(p.id)
+                            onBack()
+                        }) { Text("번역하기 (ZIP·이미지 시트)") }
+                    }
                     if (drive && (viewerReauth || vm.needsReauth(p, accounts))) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -371,6 +371,7 @@ fun ArchiveScreen(
             onRead = { pulled = null; if (row.video) onPlay(row.post.id) else onRead(row.post.id) },
             onInfo = { pulled = null; onOpen(row.post.id) },
             onPutBack = { pulled = null },
+            onTranslate = if (ArchiveViewModel.canTranslate(row.post, row.video)) ({ pulled = null; onTranslate(listOf(row.post.id)) }) else null,
         )
     }
     migrating?.let { list ->

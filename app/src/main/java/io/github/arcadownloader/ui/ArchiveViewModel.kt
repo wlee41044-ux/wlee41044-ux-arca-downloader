@@ -375,6 +375,13 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     }
 
     companion object {
+        /** 글 정보 화면에서 [번역하기] 한 책 (홈 화면이 받아 [번역] 탭으로) */
+        val translateRequest = kotlinx.coroutines.flow.MutableStateFlow<List<Long>?>(null)
+
+        /** 번역(ZIP·시트 만들기)을 할 수 있는 책: 드라이브·텔레그램/메가에 올린 책 (폰 저장 책은 원본을 못 꺼냄), 영상 글 제외 */
+        fun canTranslate(p: io.github.arcadownloader.data.ArchivePost, video: Boolean = false) =
+            !video && (io.github.arcadownloader.data.ArchiveStorage.isDrive(p.storage) || p.storage == io.github.arcadownloader.data.ArchiveStorage.CLOUD)
+
         const val UNCATEGORIZED = 0L
         const val KIND_DRIVE = "DRIVE"
         const val KIND_DEVICE = "DEVICE"

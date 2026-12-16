@@ -36,6 +36,11 @@ fun HomeScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     /** 보관함에서 고른 책 번역하기 → [번역] 탭에서 ZIP 만들기 */
     var toTranslate by remember { mutableStateOf<List<Long>?>(null) }
+    // 글 정보 화면의 [번역하기] → 이 화면으로 돌아와 [번역] 탭
+    val fromDetail by ArchiveViewModel.translateRequest.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(fromDetail) {
+        fromDetail?.let { toTranslate = it; tab = 2; ArchiveViewModel.translateRequest.value = null }
+    }
     val shelf by archiveVm.shelf.collectAsStateWithLifecycle()
     // 서재 모드는 강제 전체화면: 아래 탭도 숨김 (뒤로 가기 / [← 다운로드] 로 나감)
     val roomMode = tab == 1 && shelf

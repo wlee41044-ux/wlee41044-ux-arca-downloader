@@ -323,6 +323,8 @@ fun PulledBook(
     onRead: () -> Unit,
     onInfo: () -> Unit,
     onPutBack: () -> Unit,
+    /** [번역하기] (번역할 수 있는 책만, 없으면 버튼 안 보임) */
+    onTranslate: (() -> Unit)? = null,
 ) {
     val p = row.post
     val scope = rememberCoroutineScope()
@@ -439,8 +441,9 @@ fun PulledBook(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                         Button(onClick = { read() }) { Text(if (row.video) "열기" else "읽기") }
                         OutlinedButton(onClick = { if (!opening) onInfo() }) { Text("글 정보", color = Color.White) }
-                        TextButton(onClick = { close() }) { Text("다시 꽂기", color = Color.White) }
+                        if (onTranslate != null) OutlinedButton(onClick = { if (!opening) onTranslate() }) { Text("번역하기", color = Color.White) }
                     }
+                    TextButton(onClick = { close() }) { Text("다시 꽂기", color = Color.White) }
                 }
             }
         }
