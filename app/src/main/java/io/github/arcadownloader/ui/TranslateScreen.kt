@@ -66,6 +66,12 @@ fun TranslateScreen(
     val scanState by LangScan.state.collectAsState()
     var importState by remember { mutableStateOf<AiZipExchange.Import?>(null) }
     var importBusy by remember { mutableStateOf(false) }
+    /** 이미지 시트에서 여러 권이 나왔을 때 다음에 볼 것들 */
+    var importQueue by remember { mutableStateOf<List<AiZipExchange.Import>>(emptyList()) }
+    fun nextImport() {
+        if (importQueue.isNotEmpty()) { importState = importQueue.first(); importQueue = importQueue.drop(1) }
+        else { importState = null; AiZipExchange.discardImport(app) }
+    }
     /** 책 → 번역본이 있는 쪽 수 */
     var doneCounts by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var refresh by remember { mutableStateOf(0) }
@@ -113,6 +119,44 @@ fun TranslateScreen(
             }
         }
     }
+    val sheetLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            importBusy = true
+            try {
+                val r = io.github.arcadownloader.viewer.AiSheets.readImages(app, uris)
+                val found = r.imports.filter { it.matches.isNotEmpty() }
+                val notes = buildList {
+                    if (r.unknown > 0) add("어느 시트인지 모르는 그림 ${r.unknown}장")
+                    if (r.unchanged > 0) add("번역 안 된 원본 시트 ${r.unchanged}장은 뺐어요")
+                }
+                if (found.isEmpty()) {
+                    android.widget.Toast.makeText(context, (listOf("맞는 시트가 없어요") + notes).joinToString(" · "), android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                    importState = found.first(); importQueue = found.drop(1)
+                    if (notes.isNotEmpty()) android.widget.Toast.makeText(context, notes.joinToString(" · "), android.widget.Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, e.message ?: "그림을 읽지 못했어요", android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                importBusy = false
+            }
+        }
+    }
+    var savingImage by remember { mutableStateOf<File?>(null) }
+    val saveImageLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("image/jpeg"),
+    ) { uri ->
+        val f = savingImage
+        savingImage = null
+        if (uri != null && f != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri)?.use { out -> f.inputStream().use { it.copyTo(out) } } != null }.getOrDefault(false)
+            }
+            android.widget.Toast.makeText(context, if (ok) "저장했어요" else "저장하지 못했어요", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     // 다운로드 폴더 자동 찾기: 화면으로 돌아올 때마다 번역 코드(N[MGTL])가 붙은 ZIP 을 찾아 바로 적용
     var access by remember { mutableStateOf(AiZipExchange.hasFileAccess(context)) }
     var resumeTick by remember { mutableStateOf(0) }
@@ -154,6 +198,7 @@ fun TranslateScreen(
                         enabled = !importBusy,
                     ) { Text(if (importBusy) "읽는 중…" else "번역 ZIP 가져오기") }
                 }
+                OutlinedButton(onClick = { sheetLauncher.launch(arrayOf("image/*")) }, enabled = !importBusy) { Text("번역 이미지(시트) 가져오기") }
                 uploadStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -196,11 +241,33 @@ fun TranslateScreen(
                         if (!ex.finished) {
                             Text("${ex.message} (${ex.done}/${ex.total}쪽)", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             LinearProgressIndicator(progress = { if (ex.total > 0) ex.done.toFloat() / ex.total else 0f }, modifier = Modifier.fillMaxWidth())
+                        } else if (ex.sets.isNotEmpty()) {
+                            Text("묶음마다 [보내기] 로 시트 그림을 AI 앱에 한꺼번에 보내고, 복사된 지시문을 붙여넣어 보내세요. 번역된 시트를 받으면 [번역 이미지(시트) 가져오기] 로 넣거나 다운로드 폴더에 받으면 칸대로 잘라 쪽마다 넣어요.", style = MaterialTheme.typography.bodySmall)
                         } else if (ex.zips.isNotEmpty()) {
                             Text("AI 앱에 ZIP 을 보내고 \"안에 든 지시서대로 해 줘\" 라고 하세요. 여러 개면 하나씩. 돌려받은 「(한국어 제목) N[MGTL].zip」 을 다운로드 폴더에 받으면 이 화면에서 자동으로 적용해요.", style = MaterialTheme.typography.bodySmall)
                         }
                         for (e in ex.errors) Text("못 만듦 · $e", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        Column(Modifier.heightIn(max = 360.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                        if (ex.sets.isNotEmpty()) Column(Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            for (set in ex.sets) {
+                                Text(set.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Button(onClick = {
+                                        copyPrompt(context, set.prompt)
+                                        val uris = ArrayList(set.files.map { androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) })
+                                        val send = android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
+                                            .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+                                            .putExtra(android.content.Intent.EXTRA_TEXT, set.prompt)
+                                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        context.startActivity(android.content.Intent.createChooser(send, "번역할 AI 앱 고르기"))
+                                    }) { Text("보내기 (${set.files.size}장)") }
+                                    TextButton(onClick = { copyPrompt(context, set.prompt) }) { Text("지시문 복사") }
+                                }
+                                for (f in set.files) Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${f.name} · ${io.github.arcadownloader.core.DriveQuota.formatBytes(f.length())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { savingImage = f; saveImageLauncher.launch(f.name) }) { Text("저장") }
+                                }
+                            }
+                        } else Column(Modifier.heightIn(max = 360.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                             for (z in ex.zips) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("${z.name} · ${io.github.arcadownloader.core.DriveQuota.formatBytes(z.length())}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                 TextButton(onClick = {
@@ -299,17 +366,24 @@ fun TranslateScreen(
                             if (ids.size > 1) LangScan.close()
                         }.padding(vertical = 10.dp))
                     }
+                    Text(
+                        "이미지 시트로 (ZIP 을 못 받는 AI 앱용)\n쪽들을 격자로 붙인 큰 그림 최대 5장 · 한 장에 ${io.github.arcadownloader.core.AiSheet.perSheet(books.filter { it.id in ids }.maxOfOrNull { it.imageCount } ?: 1)}쪽",
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            chunkFor = null
+                            io.github.arcadownloader.viewer.AiSheets.startExport(app, ids)
+                            if (ids.size > 1) LangScan.close()
+                        }.padding(vertical = 10.dp),
+                    )
                 }
             },
             confirmButton = { TextButton(onClick = { chunkFor = null }) { Text("취소") } },
         )
     }
     importState?.takeIf { it.archiveId != null }?.let { imp ->
-        AiImportPreview(imp, onClose = { importState = null; AiZipExchange.discardImport(app) }, onApply = { chosen ->
+        AiImportPreview(imp, onClose = { nextImport() }, onApply = { chosen ->
             scope.launch {
                 val n = AiZipExchange.apply(app, imp.archiveId!!, chosen, imp.koTitle)
-                importState = null
-                AiZipExchange.discardImport(app)
+                nextImport()
                 refresh++
                 android.widget.Toast.makeText(context, "번역본 ${n}쪽을 적용했어요", android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -335,6 +409,13 @@ fun TranslateScreen(
 }
 
 private enum class PickMode { ZIP, IMPORT }
+
+/** 시트와 함께 붙여넣을 지시문을 클립보드에 (많은 AI 앱이 그림과 함께 온 글은 버려서) */
+private fun copyPrompt(context: android.content.Context, text: String) {
+    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("번역 지시문", text))
+    android.widget.Toast.makeText(context, "지시문을 복사했어요 — AI 앱에서 붙여넣고 보내세요", android.widget.Toast.LENGTH_LONG).show()
+}
 
 /** 한국어 없는 만화 찾기: 검사 진행 → 다 되면 한국어가 적은 책들을 골라 한꺼번에 ZIP 만들기 */
 @Composable

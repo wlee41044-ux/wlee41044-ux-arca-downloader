@@ -42,13 +42,18 @@ object AiZipExchange {
         /** 못 만든 책: 이름 → 이유 */
         val errors: List<String> = emptyList(),
         val finished: Boolean = false,
+        /** 이미지 시트로 만든 경우: 묶음마다 시트 그림들 + 지시문 */
+        val sets: List<SheetSet> = emptyList(),
     )
+
+    /** 한 번에 AI 앱에 보낼 시트 묶음 (최대 5장) */
+    data class SheetSet(val label: String, val files: List<File>, val prompt: String)
 
     /** 지금(또는 마지막) 내보내기 */
     val export = MutableStateFlow<Export?>(null)
-    private var exportJob: Job? = null
+    internal var exportJob: Job? = null
 
-    private fun exportDir(app: ArcaApp) = File(app.cacheDir, "ai-zip")
+    internal fun exportDir(app: ArcaApp) = File(app.cacheDir, "ai-zip")
 
     // ---- 번역 코드: 책마다 "몇 번째로 번역 맡긴 책" 번호 (N[MGTL]). filesDir/ai-zip-codes.txt 에 "책ID=번호" ----
     private val codeLock = Any()
@@ -193,7 +198,7 @@ object AiZipExchange {
         val koTitle: String? = null,
     )
 
-    private fun importDir(app: ArcaApp) = File(app.cacheDir, "ai-import")
+    internal fun importDir(app: ArcaApp) = File(app.cacheDir, "ai-import")
 
     /** 고른 ZIP 을 풀어 쪽 번호를 읽음 (manifest 나 파일 이름으로 어느 책인지도) */
     suspend fun readZip(app: ArcaApp, uri: Uri): Import = withContext(Dispatchers.IO) {
@@ -320,7 +325,10 @@ object AiZipExchange {
                 }
                 seen += key
             }
-            if (zips.isNotEmpty()) seenFile.writeText(seen.toList().takeLast(2000).joinToString("\n"))
+            // 번역돼 돌아온 이미지 시트도
+            val before = seen.size
+            out += AiSheets.autoScan(app, root, seen)
+            if (zips.isNotEmpty() || seen.size != before) seenFile.writeText(seen.toList().takeLast(4000).joinToString("\n"))
             out
         }
     }
