@@ -207,6 +207,7 @@ object AiSheet {
     fun prompt(title: String, code: Int, sheets: Int, pages: Int, first: Int, last: Int, group: Int, groups: Int): String {
         val tag = AiZip.code(code)
         val body = AiZip.PROMPT_BODY
+        val priority = body.substringAfter("## 0. 품질 우선순위").substringBefore("## 1. 입력과 출력")
         val rules = body.substringAfter("## 2. 번역 규칙").substringBefore("## 4. 작업 절차")
         val tips = body.substringAfter("## 5. 상황별 처리 요령").substringBefore("## 6. 보고 방식")
         return """
@@ -224,6 +225,7 @@ object AiSheet {
 - 시트마다 따로 저장해 돌려줘. 파일 이름은 원래 이름 그대로 (예 「… ${tag}_시트1of$sheets.jpg」). 품질 92 이상 JPEG 또는 PNG.
 - 한 번에 다 못 하면 끝낸 시트까지만 주고, 내가 "계속" 이라고 하면 이어서.
 
+## 품질 우선순위$priority
 ## 번역 규칙
 $rules
 ## 상황별 요령

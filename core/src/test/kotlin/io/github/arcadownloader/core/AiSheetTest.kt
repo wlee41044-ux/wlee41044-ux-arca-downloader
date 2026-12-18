@@ -77,5 +77,8 @@ class AiSheetTest {
         assertFalse(AiSheet.isExportName("고양이의 하루 0003[MGTL].jpg"))
         assertEquals(3, AiZip.codeOf(n))
         assertTrue(AiSheet.prompt("t", 3, 5, 26, 1, 26, 0, 1).contains("식질 규칙"))
+        assertTrue(AiSheet.prompt("t", 3, 5, 26, 1, 26, 0, 1).contains("가독성"))
+        assertTrue(AiZip.prompt("t", 5, 1, 5, 1, 1, 3).contains("p001 ~ p005 (.jpg 등 원래 확장자 그대로)"))
+        assertTrue(AiZip.prompt("t", 5, 1, 5, 1, 1, 3).contains("파일 이름은 「(제목을 한국어로 번역한 것) 0003[MGTL].zip」"))
     }
 }
