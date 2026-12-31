@@ -141,6 +141,7 @@ fun BookReader(
     var editingMark by remember { mutableStateOf<Bookmark?>(null) }
     var sizing by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf(false) }
     // 번역본: 다른 AI 앱에서 번역해 가져온 쪽을 원본 대신 보여 줌. 위 [번역본]/[원본] 으로 전환
     val app = io.github.arcadownloader.ArcaApp.from(androidx.compose.ui.platform.LocalContext.current)
     var showTr by rememberSaveable { mutableStateOf(true) }
@@ -449,6 +450,10 @@ fun BookReader(
                             text = { Text("쪽 고르기·빼기") }, enabled = count > 1,
                             onClick = { menu = false; removing = true },
                         )
+                        DropdownMenuItem(
+                            text = { Text("책 나누기") }, enabled = count > 1 && archiveVm.canSplit(post),
+                            onClick = { menu = false; splitting = true },
+                        )
                         DropdownMenuItem(text = { Text("돋보기 크기") }, onClick = { menu = false; sizing = true })
                     }
                 }
@@ -531,6 +536,14 @@ fun BookReader(
             onOpen = { i -> removing = false; if (!busy) spread = BookPages.spreadOf(i).coerceIn(0, lastSpread) },
             onRemove = { archiveVm.removePages(archiveId, it) },
             onClose = { removing = false },
+        )
+    }
+    if (splitting) {
+        SplitBookDialog(
+            total = count,
+            current = visiblePages.firstOrNull()?.plus(1),
+            onSplit = { starts -> archiveVm.splitBook(archiveId, starts); splitting = false; spread = 0 },
+            onDismiss = { splitting = false },
         )
     }
     if (sizing) {
@@ -746,4 +759,52 @@ private fun PaperPage(content: PageContent, isLeft: Boolean, shade: Float, modif
         )
         if (shade > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = shade)))
     }
+}
+
+/**
+ * 책 나누기 창: "1~10, 11~23" 처럼 적거나(숫자만 적으면 그 쪽부터 새 권), n쪽씩 / 지금 보는 쪽부터.
+ * 아래에 나뉠 권들을 미리 보여 줌.
+ */
+@Composable
+private fun SplitBookDialog(total: Int, current: Int?, onSplit: (List<Int>) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val starts = io.github.arcadownloader.core.BookSplit.parse(text, total)
+    val ranges = starts?.let { io.github.arcadownloader.core.BookSplit.ranges(total, it) }.orEmpty()
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("책 나누기") },
+        text = {
+            androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("전체 ${total}쪽. 나눌 쪽을 적어 주세요.", fontSize = 14.sp)
+                Text("예) 1~10, 11~$total  ·  숫자만 적으면 그 쪽부터 새 권 (예: 11)", fontSize = 12.sp, color = Color.Gray)
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it.take(200) }, singleLine = true,
+                    label = { Text("쪽 범위") }, isError = text.isNotBlank() && starts == null,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Text),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (current != null && current > 1) TextButton(onClick = { text = "1~${current - 1}, $current~$total" }) { Text("${current}쪽부터 새 권", fontSize = 12.sp) }
+                    for (n in listOf(10, 20, 30).filter { it < total }.take(2)) {
+                        TextButton(onClick = {
+                            text = io.github.arcadownloader.core.BookSplit.ranges(total, io.github.arcadownloader.core.BookSplit.every(total, n))
+                                .joinToString(", ") { "${it.first}~${it.last}" }
+                        }) { Text("${n}쪽씩", fontSize = 12.sp) }
+                    }
+                }
+                when {
+                    text.isBlank() -> {}
+                    starts == null -> Text("쪽 번호를 읽지 못했어요 (1~$total 사이로 적어 주세요)", fontSize = 12.sp, color = Color(0xFFC62828))
+                    ranges.size < 2 -> Text("한 권 그대로예요. 나눌 곳을 더 적어 주세요", fontSize = 12.sp, color = Color(0xFFC62828))
+                    else -> androidx.compose.foundation.layout.Column {
+                        ranges.forEachIndexed { i, r -> Text("${i + 1}권: ${r.first}~${r.last}쪽 (${r.last - r.first + 1}쪽)", fontSize = 13.sp) }
+                        Text("1권은 지금 책, 나머지는 새 책으로 생겨요. 제목 뒤에 (1) (2) … 가 붙어요.", fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = starts != null && ranges.size >= 2, onClick = { onSplit(starts.orEmpty()) }) { Text("나누기") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
 }

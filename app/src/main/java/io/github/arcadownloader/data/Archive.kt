@@ -105,6 +105,10 @@ interface BookmarkDao {
     @Query("DELETE FROM bookmarks WHERE archiveId = :archiveId")
     suspend fun deleteFor(archiveId: Long)
 
+    /** 책 나누기: 옮긴 쪽의 책갈피도 같이 */
+    @Query("UPDATE bookmarks SET archiveId = :to WHERE archiveId = :from AND page IN (:pages)")
+    suspend fun moveTo(from: Long, to: Long, pages: List<Int>)
+
     @Query("SELECT * FROM bookmarks WHERE archiveId = :archiveId ORDER BY page, id")
     suspend fun list(archiveId: Long): List<Bookmark>
 }
@@ -295,4 +299,8 @@ interface ArchiveDao {
 
     @Query("DELETE FROM archive_images WHERE archiveId = :archiveId")
     suspend fun deleteImages(archiveId: Long)
+
+    /** 책 나누기: 쪽들을 다른 책으로 옮김 (쪽 순서 idx 는 그대로) */
+    @Query("UPDATE archive_images SET archiveId = :to WHERE id IN (:ids)")
+    suspend fun moveImages(ids: List<Long>, to: Long)
 }

@@ -48,6 +48,28 @@ class ArchiveDriveOps(private val app: ArcaApp) {
         api.move(folder, target)
     }
 
+    /**
+     * 책 나누기: 원래 책 폴더 옆(같은 분류 폴더 안)에 새 제목 폴더를 만들고 [fileIds] 를 옮김 → 새 폴더 ID.
+     * 중간에 실패하면 옮긴 것을 되돌리고 새 폴더를 지운 뒤 예외를 그대로 던짐.
+     */
+    suspend fun splitFolder(post: ArchivePost, newTitle: String, fileIds: List<String>): String {
+        val folder = post.driveFolderId ?: throw java.io.IOException("드라이브 폴더 정보가 없어요")
+        val email = post.accountEmail ?: throw java.io.IOException("드라이브 계정 정보가 없어요")
+        account(post) ?: throw DriveAuthException("다시 로그인 필요 ($email)")
+        val api = api(email)
+        val parent = api.parents(folder).firstOrNull() ?: throw java.io.IOException("드라이브 폴더 위치를 못 찾았어요")
+        val target = api.createFolder(FileNames.albumName(newTitle), parent)
+        val moved = mutableListOf<String>()
+        try {
+            for (id in fileIds) { api.move(id, target); moved += id }
+        } catch (e: Exception) {
+            runCatching { for (id in moved) api.move(id, folder) }
+            runCatching { if (!api.hasChildren(target)) api.delete(target) }
+            throw e
+        }
+        return target
+    }
+
     private suspend fun categoryFolder(api: DriveApi, root: String, name: String, create: Boolean): String? {
         val clean = FileNames.albumName(name)
         return api.findFolder(clean, root) ?: if (create) api.createFolder(clean, root) else null

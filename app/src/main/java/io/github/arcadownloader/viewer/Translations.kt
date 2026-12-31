@@ -44,6 +44,28 @@ object Translations {
         bmp.recycle()
     }
 
+    /** 책 나누기: 옮긴 쪽의 번역본·썸네일·원래 파일 기록을 새 책으로 */
+    fun moveImages(context: Context, from: Long, to: Long, imageIds: Collection<Long>) {
+        val src = dir(context, from)
+        if (!src.isDirectory) return
+        val ids = imageIds.toSet()
+        val dst = dir(context, to)
+        for (id in ids) for (suffix in listOf(".jpg", ".t.jpg")) {
+            val f = File(src, "$id$suffix")
+            if (f.isFile) { dst.mkdirs(); if (!f.renameTo(File(dst, f.name))) { f.copyTo(File(dst, f.name), true); f.delete() } }
+        }
+        val orig = File(src, "originals.txt")
+        if (orig.isFile) {
+            val (moved, kept) = orig.readLines().filter { it.isNotBlank() }.partition { it.substringBefore('\t').toLongOrNull() in ids }
+            if (moved.isNotEmpty()) {
+                dst.mkdirs()
+                File(dst, "originals.txt").appendText(moved.joinToString("\n", postfix = "\n"))
+                if (kept.isEmpty()) orig.delete() else orig.writeText(kept.joinToString("\n", postfix = "\n"))
+            }
+        }
+        version.value++
+    }
+
     fun clear(context: Context, archiveId: Long) {
         dir(context, archiveId).deleteRecursively()
         version.value++

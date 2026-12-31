@@ -115,6 +115,77 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         message.value = "${removed.size}쪽을 뺐어요"
     }
 
+    /** 책 나누기가 되는 저장 방식인지 (ZIP 하나로 저장한 글은 파일을 나눌 수 없음) */
+    fun canSplit(post: ArchivePost?): Boolean =
+        post != null && post.state == io.github.arcadownloader.data.ArchiveState.DONE &&
+            post.storage != ArchiveStorage.ZIP && post.storage != ArchiveStorage.DRIVE_ZIP
+
+    /**
+     * 책 나누기: [starts] = 새 권이 시작하는 쪽(1부터, 보이는 순서). 첫 권은 원래 책(제목 뒤에 " (1)"),
+     * 나머지는 새 책 " (2)" " (3)" … 으로 같은 분류에. 쪽 기록·책갈피·번역본·받아 둔 원본을 옮김.
+     * 드라이브(사진 따로)는 원래 폴더 옆에 새 제목 폴더를 만들어 그 쪽 파일을 옮김(지우기·이름 바꾸기가 책마다 따로 되게).
+     * 텔레그램·메가·갤러리 저장은 기록만 나눔(올린 파일은 그대로).
+     */
+    fun splitBook(archiveId: Long, starts: List<Int>) = viewModelScope.launch {
+        val post = dao.get(archiveId) ?: return@launch
+        if (!canSplit(post)) { message.value = "ZIP 하나로 저장한 글은 나눌 수 없어요"; return@launch }
+        val all = dao.images(archiveId)
+        val ranges = io.github.arcadownloader.core.BookSplit.ranges(all.size, starts)
+        if (ranges.size < 2) { message.value = "나눌 쪽을 골라 주세요"; return@launch }
+        val drive = post.storage == ArchiveStorage.DRIVE_FILES
+        if (drive && all.any { it.driveFileId == null }) { message.value = "드라이브에 다 올라가지 않은 쪽이 있어서 나눌 수 없어요"; return@launch }
+        working.value = true
+        var made = 0
+        try {
+            for ((k, r) in ranges.withIndex().drop(1)) {
+                val part = all.subList(r.first - 1, r.last)
+                val title = io.github.arcadownloader.core.BookSplit.title(post.title, k + 1)
+                val folder = if (drive) driveOps.splitFolder(post, title, part.mapNotNull { it.driveFileId }) else post.driveFolderId
+                // 원래 책 바로 뒤에 보이게 (보관함은 최근 것부터)
+                val newId = dao.insert(post.copy(
+                    id = 0, title = title, driveFolderId = folder, imageCount = part.size, totalBytes = part.sumOf { it.size },
+                    createdAt = post.createdAt - k, lastViewedAt = null,
+                ))
+                dao.moveImages(part.map { it.id }, newId)
+                bookmarkDao.moveTo(archiveId, newId, part.map { it.idx })
+                withContext(Dispatchers.IO) {
+                    if (ViewCache.isOffline(app, archiveId)) ViewCache.setOffline(app, listOf(newId), true, move = false)
+                    val from = ViewCache.dir(app, archiveId)
+                    val to = ViewCache.dir(app, newId)
+                    for (img in part) {
+                        val f = File(from, img.fileName)
+                        if (f.isFile) { to.mkdirs(); if (!f.renameTo(File(to, img.fileName))) { f.copyTo(File(to, img.fileName), true); f.delete() } }
+                    }
+                    io.github.arcadownloader.viewer.Translations.moveImages(app, archiveId, newId, part.map { it.id })
+                }
+                made++
+            }
+            val first = all.subList(0, ranges[0].last)
+            dao.setCounts(archiveId, first.size, first.sumOf { it.size })
+            val firstTitle = io.github.arcadownloader.core.BookSplit.title(post.title, 1)
+            runCatching { driveOps.rename(post, firstTitle) }
+            dao.setTitle(archiveId, firstTitle)
+            message.value = "${ranges.size}권으로 나눴어요 (" + ranges.joinToString(" / ") { "${it.first}~${it.last}쪽" } + ")"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DriveAuthException) {
+            markReauth(post)
+            message.value = "드라이브 폴더를 나누려면 다시 로그인이 필요해요 (${post.accountEmail})" + if (made > 0) " — ${made}권까지는 나눴어요" else ""
+            fixFirstCounts(archiveId)
+        } catch (e: Exception) {
+            message.value = "책 나누기 실패: ${e.message}" + if (made > 0) " — ${made}권까지는 나눴어요" else ""
+            fixFirstCounts(archiveId)
+        } finally {
+            working.value = false
+        }
+    }
+
+    /** 나누다 멈췄을 때 원래 책의 쪽수·용량을 남은 쪽으로 맞춤 */
+    private suspend fun fixFirstCounts(archiveId: Long) {
+        val rest = dao.images(archiveId)
+        dao.setCounts(archiveId, rest.size, rest.sumOf { it.size })
+    }
+
     /** 책갈피 (쪽 순서) */
     fun bookmarks(archiveId: Long) = bookmarkDao.observe(archiveId)
 
