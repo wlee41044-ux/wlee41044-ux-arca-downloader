@@ -42,7 +42,7 @@ object MachineTranslate {
      * (재요청 캡처: 러시아어 만화가 「SHYDAOHT OW 507」처럼 깨져 영어로 번역됨 — 깨진 글자 속 「Oh」 가 영어 단어로 세어졌음).
      */
     fun otherScript(latin: List<String>, rus: List<Pair<String, Int>>, tha: List<Pair<String, Int>>, cjk: List<String> = emptyList()): Source? {
-        // 중국어·일본어 인식으로 한자·가나가 또렷이 읽히면 러시아어·태국어가 아님
+        // 중국어 인식(ML Kit, 일본 만화 모델은 무엇이든 일본어로 읽어 버려서 안 씀)으로 한자·가나가 또렷이 읽히면 러시아어·태국어가 아님
         // (재요청 캡처: 세로쓰기 중국어를 로마자로 읽으니 깨져 보여 러시아어로 잘못 정하고 엉터리 번역이 됨)
         val c = cjk.joinToString("").filter(Char::isLetter)
         val hanKana = c.count { it in '\u3041'..'\u30FA' || it in '\u4E00'..'\u9FFF' }
@@ -50,13 +50,13 @@ object MachineTranslate {
         val garbled = garbledLatin(latin)
         val sureRus = rus.filter { it.second >= if (garbled) 40 else 65 }.joinToString("") { it.first }
         val cyr = sureRus.count(::isCyrillic)
-        val sureTha = tha.filter { it.second >= 55 }.joinToString("") { it.first }
+        val sureTha = tha.filter { it.second >= 45 }.joinToString("") { it.first }
         val thai = sureTha.count(::isThai)
         val tokens = latin.joinToString(" ").lowercase().split(Regex("[^a-z0-9']+")).filter { it.isNotBlank() }
         val english = tokens.count { it in ENGLISH }
         return when {
-            thai >= 10 && thai >= sureTha.count(Char::isLetter) * 0.7f -> Source.TH
             !garbled && english >= 3 && english >= tokens.size * 0.12f -> null
+            thai >= 10 && thai >= sureTha.count(Char::isLetter) * 0.7f -> Source.TH
             cyr >= 10 && cyr >= sureRus.count(Char::isLetter) * 0.8f -> Source.RU
             else -> null
         }

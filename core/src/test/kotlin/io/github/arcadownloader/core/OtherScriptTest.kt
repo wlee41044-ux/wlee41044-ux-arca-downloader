@@ -66,3 +66,11 @@ class ChineseGuardTest {
         assertNull(MachineTranslate.otherScript(latin, rus, emptyList(), listOf("但我确定这可以让你变得很受欢迎", "你确定？每当人们看到这个大家伙", "他们都会躲得远远的")))
     }
 }
+
+class ThaiPageTest {
+    @Test fun thaiWithJapaneseSfx() {
+        val latin = listOf("boyoffilooli egrentsetw orks.htp.et. jp/press", "5000 30kst agote", "31 4 09:14:00")
+        val tha = listOf("สมกับเป็นเอซตัวท็อปอย่างสุดๆ" to 50, "มันแน่อยู่แล้วล่ะ" to 48)
+        assertEquals(Source.TH, MachineTranslate.otherScript(latin, emptyList(), tha, listOf("口", "")))
+    }
+}
