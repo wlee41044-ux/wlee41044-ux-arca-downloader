@@ -170,6 +170,46 @@ object AutoTypeset {
         return box.takeIf { share in 0.05f..0.5f && min(it.w, it.h) >= pageWidth * 0.012f && it.area < bubble.area * 0.85f }
     }
 
+    /**
+     * 말풍선 [bubble] 안의 글자 획을 다 덮도록 그 안의 글자 상자 [texts] 를 넓힘.
+     * 찾기 상자가 세로줄 몇 개·줄 윗부분만 잡으면 나머지 원문을 못 읽고 안 지워서 남았음 (재요청 캡처: 「まぐれな奴多くて…」「話は」).
+     * 획은 말풍선 벽에 안 닿고 통째로 안에 든 것만, 가장 가까운 상자에 붙이되 상자 가까이(줄 간격쯤) 있는 것만 — 번져 가며 세 번.
+     * 넓힌 상자끼리 겹치거나 말풍선을 거의 다 덮으면 그 상자는 원래대로.
+     */
+    fun cover(p: Pixels, bubble: Box, texts: List<Box>, pageWidth: Int, pageEdge: Edges = Edges()): List<Box> {
+        if (texts.isEmpty()) return texts
+        val mid = Box(bubble.cx - bubble.w * 0.3f, bubble.cy - bubble.h * 0.3f, bubble.cx + bubble.w * 0.3f, bubble.cy + bubble.h * 0.3f)
+        val bg = background(p, mid)
+        if (r(bg) + g(bg) + b(bg) < 3 * 150) return texts
+        val wall = BooleanArray(p.w * p.h) { dist(p.d[it], bg) > 38 }
+        val full = interior(wall, p.w, p.h, mid, max(1f, pageWidth / 800f), pageEdge) ?: return texts
+        val strokes = componentsInside(wall, p.w, p.h, bubble, full)
+        var out = texts
+        repeat(3) {
+            val g = out.map { floatArrayOf(it.l, it.t, it.r, it.b) }
+            val reach = out.map { max(pageWidth * 0.012f, min(it.w, it.h) * 0.9f) }
+            for (i in strokes.indices) {
+                if (!strokes[i]) continue
+                val x = i % p.w + 0.5f
+                val y = i / p.w + 0.5f
+                var best = -1
+                var bd = Float.MAX_VALUE
+                for ((k, t) in out.withIndex()) {
+                    val d = max(max(t.l - x, x - t.r), max(t.t - y, y - t.b)).coerceAtLeast(0f)
+                    if (d < bd) { bd = d; best = k }
+                }
+                if (bd == 0f || bd > reach[best]) continue
+                val a = g[best]
+                a[0] = min(a[0], x - 0.5f); a[1] = min(a[1], y - 0.5f); a[2] = max(a[2], x + 0.5f); a[3] = max(a[3], y + 0.5f)
+            }
+            out = out.mapIndexed { k, t -> t.copy(l = g[k][0], t = g[k][1], r = g[k][2], b = g[k][3]) }
+        }
+        return out.mapIndexed { k, grown ->
+            val clash = out.withIndex().any { (j, o) -> j != k && grown.inter(o) > min(grown.area, o.area) * 0.15f && texts[k].inter(texts[j]) <= min(texts[k].area, texts[j].area) * 0.15f }
+            if (clash || grown.area > bubble.area * 0.85f) texts[k] else grown
+        }
+    }
+
     /** 글자 덩어리마다 그것이 든 말풍선을 짝지음 */
     fun items(boxes: List<Box>): List<Item> {
         val bubbles = boxes.filter { it.cls == BUBBLE }

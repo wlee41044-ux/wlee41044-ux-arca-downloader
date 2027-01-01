@@ -52,7 +52,17 @@ class AutoModels private constructor(private val detector: OrtSession, private v
                 }
             }
         } finally { input.recycle() }
-        val boxes = AutoTypeset.merge(found)
+        val merged = AutoTypeset.merge(found)
+        // 찾은 글자 상자가 말풍선 안 글자를 다 덮도록 넓힘 (세로줄 일부만 잡으면 나머지 원문이 남음)
+        val grown = HashMap<AutoTypeset.Box, AutoTypeset.Box>()
+        for (it in AutoTypeset.items(merged).filter { it.bubble != null }.groupBy { it.bubble!! }) {
+            val b = it.key
+            val c = AutoTypesetter.crop(page, b, maxOf(12f, maxOf(b.w, b.h) * 0.12f)) ?: continue
+            val texts = it.value.map { i -> i.text }
+            runCatching { AutoTypeset.cover(c.pixels, c.local(b), texts.map(c::local), page.width, c.edges).map(c::global) }
+                .onSuccess { g -> texts.zip(g).forEach { (o, n) -> grown[o] = n } }
+        }
+        val boxes = merged.map { grown[it] ?: it }
         // 말풍선은 찾았는데 글자를 못 찾은 곳: 안쪽 먹 자리를 글자로 봄
         val extra = AutoTypeset.emptyBubbles(boxes).mapNotNull { b ->
             val c = AutoTypesetter.crop(page, b, maxOf(12f, maxOf(b.w, b.h) * 0.12f)) ?: return@mapNotNull null

@@ -27,3 +27,21 @@ class OtherScriptTest {
         assertEquals(Source.TH, MachineTranslate.detect(listOf("สวัสดีครับ")))
     }
 }
+
+class CoverTest {
+    /** 흰 말풍선(검은 테두리) 안에 세로줄 3개. 찾기 상자는 첫 줄 윗부분만 잡았을 때 → 세 줄 다 덮게 */
+    @Test fun growsToAllColumns() {
+        val w = 200; val h = 240
+        val d = IntArray(w * h) { 0xFFFFFF }
+        fun rect(l: Int, t: Int, r: Int, b: Int, c: Int) { for (y in t until b) for (x in l until r) d[y * w + x] = c }
+        // 테두리
+        rect(10, 10, 190, 14, 0); rect(10, 226, 190, 230, 0); rect(10, 10, 14, 230, 0); rect(186, 10, 190, 230, 0)
+        // 세로줄 (글자 = 작은 검은 네모들)
+        for (col in 0 until 3) for (k in 0 until 8) rect(130 - col * 30, 40 + k * 20, 144 - col * 30, 52 + k * 20, 0)
+        val p = AutoTypeset.Pixels(w, h, d)
+        val bubble = AutoTypeset.Box(10f, 10f, 190f, 230f, AutoTypeset.BUBBLE)
+        val partial = AutoTypeset.Box(128f, 38f, 146f, 100f)
+        val g = AutoTypeset.cover(p, bubble, listOf(partial), 800)[0]
+        org.junit.Assert.assertTrue("$g", g.l <= 70f && g.t <= 40f && g.b >= 190f && g.r >= 144f)
+    }
+}
