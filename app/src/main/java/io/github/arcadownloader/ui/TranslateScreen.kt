@@ -90,6 +90,9 @@ fun TranslateScreen(
     var autoFor by remember { mutableStateOf<List<Long>?>(null) }
     var editing by remember { mutableStateOf<Long?>(null) }
     var managing by remember { mutableStateOf(false) }
+    /** "이미 한국어·번역됨" 으로 정한 책 */
+    val marked by io.github.arcadownloader.viewer.NoTranslate.ids.collectAsState()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { io.github.arcadownloader.viewer.NoTranslate.load(app) } }
     LaunchedEffect(request) {
         if (!request.isNullOrEmpty()) {
             chunkFor = request
@@ -239,12 +242,12 @@ fun TranslateScreen(
                     }
                 }
                 OutlinedButton(
-                    onClick = { LangScan.start(app, books, skip = doneCounts.filterValues { it > 0 }.keys) },
+                    onClick = { LangScan.start(app, books, skip = doneCounts.filterValues { it > 0 }.keys + marked) },
                     enabled = scanState?.finished != false,
                 ) { Text("한국어 없는 만화 찾기") }
             }
         }
-        scanState?.let { st -> item { LangScanCard(st, books, doneCounts, onZip = { ids -> chunkFor = ids }) } }
+        scanState?.let { st -> item { LangScanCard(st, books.filter { it.id !in marked }, doneCounts, onZip = { ids -> chunkFor = ids }) } }
         exportState?.let { ex ->
             item {
                 Card(Modifier.fillMaxWidth()) {
@@ -289,26 +292,26 @@ fun TranslateScreen(
         }
     }
 
-    picking?.let { mode ->
-        // ZIP 만들기는 여러 권 고르기 (체크), 가져온 ZIP 의 책 정하기는 한 권 누르기
-        var sel by remember(mode) { mutableStateOf<Set<Long>>(emptySet()) }
-        AlertDialog(
-            onDismissRequest = { picking = null; if (mode == PickMode.IMPORT && importState?.archiveId == null) { importState = null; AiZipExchange.discardImport(app) } },
-            title = { Text(when (mode) { PickMode.ZIP -> "ZIP 으로 보낼 책 고르기"; PickMode.AUTO -> "자동 역식할 책 고르기"; PickMode.IMPORT -> "이 번역 ZIP 은 어느 책인가요?" }) },
+    when (picking) {
+        // 번역할 책 고르기: 여러 권 (꾹 누르기)
+        PickMode.ZIP, PickMode.AUTO -> {
+            val auto = picking == PickMode.AUTO
+            TranslateBookPicker(books, doneCounts, action = if (auto) "역식하기" else "ZIP 만들기", onClose = { picking = null }) { ids ->
+                picking = null
+                if (auto) autoFor = ids else chunkFor = ids
+            }
+        }
+        // 가져온 ZIP 이 어느 책인지: 한 권 누르기
+        PickMode.IMPORT -> AlertDialog(
+            onDismissRequest = { picking = null; if (importState?.archiveId == null) { importState = null; AiZipExchange.discardImport(app) } },
+            title = { Text("이 번역 ZIP 은 어느 책인가요?") },
             text = {
                 if (books.isEmpty()) Text("드라이브·텔레그램/메가에 올린 책이 없어요. (폰에 저장한 책은 아직 안 돼요)")
                 else LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(books, key = { it.id }) { b ->
                         val n = doneCounts[b.id] ?: 0
-                        val label = b.title + if (n > 0) "  (번역본 $n/${b.imageCount})" else "  (${b.imageCount}쪽)"
-                        if (mode != PickMode.IMPORT) Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable { sel = if (b.id in sel) sel - b.id else sel + b.id },
-                        ) {
-                            androidx.compose.material3.Checkbox(checked = b.id in sel, onCheckedChange = { sel = if (it) sel + b.id else sel - b.id })
-                            Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        } else Text(
-                            label, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        Text(
+                            b.title + if (n > 0) "  (번역본 $n/${b.imageCount})" else "  (${b.imageCount}쪽)", maxLines = 2, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth().clickable {
                                 picking = null
                                 importState?.let { imp -> scope.launch { importState = AiZipExchange.match(app, imp, b.id) } }
@@ -317,23 +320,9 @@ fun TranslateScreen(
                     }
                 }
             },
-            confirmButton = {
-                if (mode != PickMode.IMPORT) Button(onClick = {
-                    picking = null
-                    val ids = books.map { it.id }.filter { it in sel }
-                    if (mode == PickMode.AUTO) autoFor = ids else chunkFor = ids
-                }, enabled = sel.isNotEmpty()) { Text(if (mode == PickMode.AUTO) "${sel.size}권 역식하기" else "${sel.size}권 ZIP 만들기") }
-                else TextButton(onClick = { picking = null }) { Text("닫기") }
-            },
-            dismissButton = {
-                if (mode != PickMode.IMPORT) Row {
-                    TextButton(onClick = { sel = if (sel.size == books.size) emptySet() else books.map { it.id }.toSet() }) {
-                        Text(if (sel.size == books.size) "모두 풀기" else "모두")
-                    }
-                    TextButton(onClick = { picking = null }) { Text("닫기") }
-                }
-            },
+            confirmButton = { TextButton(onClick = { picking = null }) { Text("닫기") } },
         )
+        null -> Unit
     }
     chunkFor?.let { ids ->
         val pages = books.filter { it.id in ids }.sumOf { it.imageCount }
