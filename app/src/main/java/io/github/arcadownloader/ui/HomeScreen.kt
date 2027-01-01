@@ -75,6 +75,7 @@ fun HomeScreen(
                 else -> ArchiveScreen(
                     archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 },
                     onTranslate = { ids -> toTranslate = ids; tab = 2 },
+                    onShowTranslate = { tab = 2 },
                 )
             }
         }

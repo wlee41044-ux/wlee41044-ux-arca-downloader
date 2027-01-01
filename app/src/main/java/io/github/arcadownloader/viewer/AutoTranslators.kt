@@ -25,7 +25,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** 번역기들: Gemini(선택) → Gemini Lite(무료 한도가 따로) → DeepL → Azure → ML Kit(폰 안). 차례·한도·이상한 번역 거르기는 core [TranslateFlow] */
-class AutoTranslators(http: OkHttpClient, private val cfg: AutoTrConfig, private val note: (String) -> Unit) : AutoCloseable {
+class AutoTranslators(http: OkHttpClient, private val cfg: AutoTrConfig, /** 이미 있는 번역본을 바꾸는 중 */ replacing: Boolean = false, private val note: (String) -> Unit) : AutoCloseable {
     /** 이 책의 인물·말투 메모 */
     var memo = ""
 
@@ -38,9 +38,10 @@ class AutoTranslators(http: OkHttpClient, private val cfg: AutoTrConfig, private
             if (cfg.geminiKey.isNotBlank()) { add(Gemini("Gemini", "gemini-flash-latest")); add(Gemini("Gemini Lite", "gemini-flash-lite-latest")) }
             if (cfg.deeplKey.isNotBlank()) add(DeepL())
             if (cfg.azureKey.isNotBlank()) add(Azure())
-            add(Local())
+            // 다시 번역할 때는 한도가 떨어져도 예전 번역을 품질 낮은 폰 안 번역으로 바꾸지 않음
+            if (!replacing || isEmpty()) add(Local())
         },
-        note,
+        note, replacing,
     ) { delay(it) }
 
     val used get() = flow.used

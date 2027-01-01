@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,6 +87,8 @@ fun ArchiveScreen(
     onExit: () -> Unit,
     /** 고른 책 번역하기 (다른 AI 앱용 ZIP 만들기 → [번역] 탭) */
     onTranslate: (List<Long>) -> Unit = {},
+    /** 재번역을 시작함 → 진행이 보이는 [번역] 탭으로 */
+    onShowTranslate: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val rows by vm.rows.collectAsStateWithLifecycle()
@@ -107,6 +109,10 @@ fun ArchiveScreen(
     val shelf by vm.shelf.collectAsStateWithLifecycle()
     var pulled by remember { mutableStateOf<ArchiveRow?>(null) }
     val selectedPosts = rows.map { it.post }.filter { it.id in selected }
+    val routes by vm.translationOf.collectAsStateWithLifecycle()
+    /** 재번역할 책들(자동 역식한 것)과, 고른 책 중 빠지는 수 */
+    var again by remember { mutableStateOf<Pair<List<Long>, Int>?>(null) }
+    var more by remember { mutableStateOf(false) }
     val catNames = categories.associate { it.id to it.name }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     BackHandler(enabled = shelf && selected.isEmpty()) { onExit() }
@@ -239,29 +245,39 @@ fun ArchiveScreen(
                     title = { Text("${selected.size}개 선택") },
                     navigationIcon = { IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, "선택 취소") } },
                     actions = {
-                        if (selectedPosts.any { ArchiveStorage.isDrive(it.storage) }) {
-                            TextButton(onClick = { migrating = selectedPosts.filter { ArchiveStorage.isDrive(it.storage) } }) { Text("옮기기") }
-                        }
                         // 번역하기: 드라이브·텔레그램/메가에 올린 책만 (폰 저장 책은 원본을 못 꺼냄)
                         val translatable = selectedPosts.filter { ArchiveStorage.isDrive(it.storage) || it.storage == ArchiveStorage.CLOUD }
                         if (translatable.isNotEmpty()) TextButton(onClick = {
                             onTranslate(translatable.map { it.id })
                             selected = emptySet()
                         }) { Text("번역하기") }
-                        // 폰에 받아 두기: 인터넷 없이 고화질로 (드라이브·텔레그램/메가 책만)
-                        val saveable = selectedPosts.filter { io.github.arcadownloader.viewer.OfflineSaver.canSave(it.storage) }
-                        if (saveable.isNotEmpty()) {
-                            val app = io.github.arcadownloader.ArcaApp.from(LocalContext.current)
-                            val allPinned = saveable.all { io.github.arcadownloader.viewer.ViewCache.isOffline(app, it.id) }
-                            TextButton(onClick = {
-                                if (allPinned) io.github.arcadownloader.viewer.OfflineSaver.unpin(app, saveable.map { it.id })
-                                else io.github.arcadownloader.viewer.OfflineSaver.pin(app, saveable.map { it.id })
-                                selected = emptySet()
-                            }) { Text(if (allPinned) "받은 것 지우기" else "폰에 받기") }
-                        }
-                        TextButton(onClick = { moving = selectedPosts }) { Text("분류 이동") }
-                        if (selectedPosts.size == 1) IconButton(onClick = { renaming = selectedPosts[0] }) { Icon(Icons.Default.Edit, "이름 바꾸기") }
+                        // 재번역하기: 전에 자동 역식한 책을 원본으로 되돌리지 않고 바로 새로 번역
+                        val redo = translatable.filter { routes[it.id] == ArchiveViewModel.TR_AUTO }
+                        if (redo.isNotEmpty()) TextButton(onClick = { again = redo.map { it.id } to selectedPosts.size - redo.size }) { Text("재번역하기") }
                         IconButton(onClick = { deleting = selectedPosts }) { Icon(Icons.Default.Delete, "삭제") }
+                        // 나머지는 메뉴로 (한 줄에 다 안 들어가 잘렸음)
+                        Box {
+                            IconButton(onClick = { more = true }) { Icon(Icons.Default.MoreVert, "더 보기") }
+                            androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                @Composable
+                                fun Item(label: String, go: () -> Unit) = androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { more = false; go() })
+                                Item("분류 이동") { moving = selectedPosts }
+                                if (selectedPosts.size == 1) Item("이름 바꾸기") { renaming = selectedPosts[0] }
+                                // 폰에 받아 두기: 인터넷 없이 고화질로 (드라이브·텔레그램/메가 책만)
+                                val saveable = selectedPosts.filter { io.github.arcadownloader.viewer.OfflineSaver.canSave(it.storage) }
+                                if (saveable.isNotEmpty()) {
+                                    val app = io.github.arcadownloader.ArcaApp.from(LocalContext.current)
+                                    val allPinned = saveable.all { io.github.arcadownloader.viewer.ViewCache.isOffline(app, it.id) }
+                                    Item(if (allPinned) "받은 것 지우기" else "폰에 받기") {
+                                        if (allPinned) io.github.arcadownloader.viewer.OfflineSaver.unpin(app, saveable.map { it.id })
+                                        else io.github.arcadownloader.viewer.OfflineSaver.pin(app, saveable.map { it.id })
+                                        selected = emptySet()
+                                    }
+                                }
+                                val drive = selectedPosts.filter { ArchiveStorage.isDrive(it.storage) }
+                                if (drive.isNotEmpty()) Item("옮기기 (텔레그램 + 메가로)") { migrating = drive }
+                            }
+                        }
                     },
                 )
             }
@@ -384,6 +400,7 @@ fun ArchiveScreen(
             onTranslate = if (ArchiveViewModel.canTranslate(row.post, row.video)) ({ pulled = null; onTranslate(listOf(row.post.id)) }) else null,
         )
     }
+    again?.let { (ids, skipped) -> RetranslateDialog(ids, skipped, onClose = { again = null }) { selected = emptySet(); onShowTranslate() } }
     migrating?.let { list ->
         MigrateDialog(list, onDismiss = { migrating = null }, onConfirm = {
             vm.migrate(list)

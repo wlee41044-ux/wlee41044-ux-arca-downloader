@@ -78,6 +78,9 @@ fun TranslateScreen(
     var doneCounts by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var refresh by remember { mutableStateOf(0) }
     val trVersion by Translations.version.collectAsState()
+    val routes by archiveVm.translationOf.collectAsStateWithLifecycle()
+    /** 재번역할 책들 */
+    var againFor by remember { mutableStateOf<List<Long>?>(null) }
     LaunchedEffect(refresh, importState, trVersion) { doneCounts = withContext(Dispatchers.IO) { Translations.counts(app) } }
     // 폰에만 있는 번역본은 텔레그램에 올려 원본 대신 쓰게 (텔레그램이 연결돼 있을 때만, 이 화면을 열 때)
     val uploadStatus by io.github.arcadownloader.viewer.TranslationUpload.status.collectAsState()
@@ -332,6 +335,8 @@ fun TranslateScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { chunkFor = null; autoFor = ids }, modifier = Modifier.fillMaxWidth()) { Text("자동 역식 (이 폰에서 바로)") }
+                    val redo = ids.filter { routes[it] == ArchiveViewModel.TR_AUTO }
+                    if (redo.isNotEmpty()) OutlinedButton(onClick = { chunkFor = null; againFor = redo }, modifier = Modifier.fillMaxWidth()) { Text("재번역하기 (전에 자동 역식한 ${redo.size}권)") }
                     Text("또는 AI 앱에 보낼 ZIP — 몇 쪽씩 나눌까요?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
                     Text(
                         "AI 앱은 한 번에 그릴 수 있는 그림 수가 적어요. 나누면 ZIP 이 여러 개 생기고, 하나씩 보내면 돼요. " +
@@ -372,6 +377,7 @@ fun TranslateScreen(
             }
         })
     }
+    againFor?.let { ids -> RetranslateDialog(ids, onClose = { againFor = null }) }
     autoFor?.let { ids -> AutoStartDialog(ids) { autoFor = null; if (ids.size > 1) LangScan.close() } }
     if (managing) AlertDialog(
         onDismissRequest = { managing = false },

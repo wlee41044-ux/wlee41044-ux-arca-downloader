@@ -213,6 +213,62 @@ private fun MemoField(value: String, onChange: (String) -> Unit) = OutlinedTextF
     minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(),
 )
 
+/** 전에 자동 역식한 책을 원본으로 되돌리지 않고 다시 번역 (여러 권 가능) */
+@Composable
+internal fun RetranslateDialog(ids: List<Long>, /** 고른 책 중 자동 역식한 적이 없어 빼는 책 수 */ skipped: Int = 0, onClose: () -> Unit, onStarted: () -> Unit = {}) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    val cfg by app.settings.autoTr.collectAsState(AutoTrConfig())
+    /** (예전 방식 쪽 수, 모든 쪽 수) */
+    var pages by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var again by remember { mutableStateOf(AutoTranslate.Again.OLD) }
+    var letters by remember { mutableStateOf<Int?>(null) }
+    var left by remember { mutableStateOf<Long?>(null) }
+    var from by remember { mutableStateOf<MachineTranslate.Source?>(null) }
+    var memo by remember { mutableStateOf("") }
+    LaunchedEffect(ids) {
+        val n = withContext(Dispatchers.IO) { ids.map { AutoTranslate.againCount(app, it) }.let { l -> l.sumOf { it.first } to l.sumOf { it.second } } }
+        if (n.first == 0) again = AutoTranslate.Again.ALL
+        pages = n
+        if (ids.size == 1) memo = withContext(Dispatchers.IO) { AutoTranslate.memo(app, ids[0]) }
+    }
+    LaunchedEffect(ids, again) { letters = null; letters = withContext(Dispatchers.IO) { ids.sumOf { AutoTranslate.againLetters(app, it, again) } } }
+    // 남은 글자를 물어보는 것은 글자 수에 안 들어감
+    LaunchedEffect(cfg.deeplKey) { if (cfg.deeplKey.isNotBlank()) left = runCatching { AutoTranslators.deeplUsage(app.http, cfg.deeplKey) }.getOrNull()?.let { (it.second - it.first).coerceAtLeast(0) } }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(if (ids.size == 1) "이 책을 재번역할까요?" else "${ids.size}권을 재번역할까요?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("원본을 새로 받아 글자부터 읽고 번역해서 지금 번역본과 바꿔요. 바뀔 때까지는 지금 번역본이 그대로 보여요.\n직접 고친 대사도 새 번역으로 바뀌어요. AI 앱에서 번역해 가져온 쪽은 안 건드려요.", style = MaterialTheme.typography.bodySmall)
+                if (skipped > 0) Text("고른 책 중 ${skipped}권은 자동 역식한 적이 없어서 빼요.", style = MaterialTheme.typography.bodySmall)
+                pages?.let { (old, all) ->
+                    if (all == 0) Text("자동 역식으로 번역한 쪽이 없어요.")
+                    else Column {
+                        if (old > 0) FilterChip(selected = again == AutoTranslate.Again.OLD, onClick = { again = AutoTranslate.Again.OLD }, label = { Text("예전 방식으로 한 쪽만 (${old}쪽)") })
+                        if (old < all) FilterChip(selected = again == AutoTranslate.Again.ALL, onClick = { again = AutoTranslate.Again.ALL }, label = { Text("자동 역식한 쪽 전부 (${all}쪽)") })
+                    }
+                }
+                letters?.takeIf { it > 0 }?.let { n ->
+                    Text("번역기로 보낼 글자: 약 %,d자".format(n) + (left?.let { " · DeepL 남은 글자 %,d자".format(it) } ?: ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    if (left != null && left!! < n && cfg.geminiKey.isBlank()) Text("DeepL 글자가 모자랄 수 있어요. 다 쓰면 거기서 멈추고, 남은 쪽은 지금 번역 그대로 둬요." + if (again == AutoTranslate.Again.OLD) " 나중에 다시 누르면 이어서 해요." else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (ids.size == 1) MemoField(memo) { memo = it }
+                Text("원문 언어", style = MaterialTheme.typography.titleSmall)
+                LanguagePicker(from) { from = it }
+            }
+        },
+        confirmButton = {
+            Button(enabled = (pages?.second ?: 0) > 0, onClick = {
+                if (ids.size == 1) AutoTranslate.setMemo(app, ids[0], memo)
+                AutoTranslate.start(context, ids, from, again = again)
+                onClose(); onStarted()
+            }) { Text("재번역") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
+    )
+}
+
 /** 읽어 둔 대사를 새로 번역 (글자 읽기는 다시 안 함) */
 @Composable
 private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Unit) {

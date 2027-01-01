@@ -20,7 +20,7 @@ class TranslateFlowTest {
 
     private val notes = mutableListOf<String>()
     private val waits = mutableListOf<Long>()
-    private fun flow(vararg e: TranslateFlow.Engine) = TranslateFlow(e.toList(), { notes += it }, { waits += it })
+    private fun flow(vararg e: TranslateFlow.Engine) = TranslateFlow(e.toList(), { notes += it }) { waits += it }
     private fun ru(s: String) = Line(s, Source.RU)
     private val good: (List<Line>, Boolean) -> List<String?> = { l, _ -> l.map { "번역 결과야" } }
 
@@ -90,6 +90,17 @@ class TranslateFlowTest {
         val got = flow(a, b).translate((1..8).map { ru(if (it == 1) "X" else "Да $it") }, emptyList(), "")
         assertEquals(8, got.count { it.isNotEmpty() })
         assertTrue(got.count { it == "그래" } >= 6)
+    }
+
+    @Test fun `다시 번역하다 한도가 떨어지면 예전 번역을 지우지 않게 멈춤`() = runTest {
+        var left = 1
+        val a = Fake("A") { l, _ -> if (left-- > 0) l.map { "그래" } else throw Failed(Problem.QUOTA, "HTTP 456") }
+        val f = TranslateFlow(listOf(a), { notes += it }, replacing = true) { waits += it }
+        assertEquals(listOf("그래"), f.translate(listOf(ru("Да")), emptyList(), ""))
+        try { f.translate(listOf(ru("Нет")), emptyList(), ""); fail() } catch (_: TranslateFlow.Exhausted) {}
+        // 답은 했는데 못 쓸 번역인 것은 멈추지 않고 그 대사만 비움
+        val b = Fake("B") { l, _ -> l.map { "See you" } }
+        assertEquals(listOf(""), TranslateFlow(listOf(b), { }, replacing = true) { }.translate(listOf(ru("Пока")), emptyList(), ""))
     }
 
     @Test fun `키가 틀리면 바로 알림`() = runTest {

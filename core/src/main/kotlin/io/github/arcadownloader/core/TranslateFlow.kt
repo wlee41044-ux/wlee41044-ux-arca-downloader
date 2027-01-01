@@ -9,13 +9,21 @@ import kotlinx.coroutines.CancellationException
  * 끝내 못 옮긴 대사는 "" → 원본 그대로 둠 (엉뚱한 말을 그려 넣지 않게).
  * 네트워크는 [Engine] 이 맡아 폰 없이 시험할 수 있음.
  */
-class TranslateFlow(private val engines: List<Engine>, private val note: (String) -> Unit, private val wait: suspend (Long) -> Unit) {
+class TranslateFlow(
+    private val engines: List<Engine>, private val note: (String) -> Unit,
+    /** 이미 있는 번역을 바꾸는 중: 번역기를 모두 못 쓰게 되면 원본으로 두는 대신 [Exhausted] 로 멈춤 (예전 번역을 잃지 않게) */
+    private val replacing: Boolean = false,
+    private val wait: suspend (Long) -> Unit,
+) {
     data class Line(val text: String, val from: Source)
     data class Done(val line: Line, val ko: String)
 
     /** [waitMs] = 번역기가 기다리라고 한 시간 (모르면 0) */
     class Failed(val problem: Problem, message: String, val waitMs: Long = 0) : java.io.IOException(message)
     class KeyError(val engine: String, message: String) : java.io.IOException(message)
+
+    /** 쓸 수 있는 번역기가 없음 (한도를 다 썼거나 연결이 안 됨) */
+    class Exhausted : java.io.IOException("번역기를 더 쓸 수 없어요 (한도를 다 썼거나 연결이 안 돼요). 바꾸지 못한 쪽은 예전 번역 그대로예요")
 
     interface Engine {
         val name: String
@@ -58,6 +66,7 @@ class TranslateFlow(private val engines: List<Engine>, private val note: (String
                 if (bad.isNotEmpty() && !e.local && e.name !in dead && bad.any { answered[it] || bad.size < group.size }) take(bad, send(e, bad.map(lines::get), emptyList(), title, true, 2))
             }
         }
+        if (replacing && engines.all { it.name in dead } && lines.indices.any { out[it] == null && !answered[it] }) throw Exhausted()
         val lost = lines.indices.count { out[it].isNullOrEmpty() }
         if (lost > 0) note("뜻을 알 수 없거나 번역이 이상해 원본 그대로 둔 대사 ${lost}개")
         used = names.toList()
