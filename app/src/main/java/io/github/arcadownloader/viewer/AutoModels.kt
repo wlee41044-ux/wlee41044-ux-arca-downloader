@@ -11,21 +11,116 @@ import android.graphics.Rect
 import android.graphics.RectF
 import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.AutoTypeset
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import io.github.arcadownloader.core.PageReader
+import io.github.arcadownloader.core.PageText
+import io.github.arcadownloader.core.Picture
+import io.github.arcadownloader.core.Script
 import java.io.File
 import java.io.IOException
 import java.nio.FloatBuffer
-import java.nio.LongBuffer
-import kotlin.coroutines.coroutineContext
+import java.security.MessageDigest
 
-/** 폰 안에서 도는 모델: 말풍선·글자 찾기(ascon-bubble)와 만화 글자 읽기(manga-ocr 2025). 둘 다 Apache-2.0. 처음 한 번 받아 둠 */
-class AutoModels private constructor(private val detector: OrtSession, private val encoder: OrtSession, private val decoder: OrtSession, private val vocab: List<String>) : AutoCloseable {
+/** 모델을 못 받음: 쪽마다 헛돌거나 다른 언어로 잘못 읽지 않게 여기서 멈추고 알림 (다시 하면 이어서) */
+class AutoModelError(message: String) : IOException(message)
+
+/**
+ * 폰 안에서 도는 모델 (모두 Apache-2.0): 말풍선 찾기(ascon-bubble), 글자 줄 찾기·줄 읽기(PP-OCR 계열).
+ * 읽기 모델은 문자마다 따로라 **필요할 때 그것만** 받아 둠 (2~21MB). 무엇을 언제 읽을지는 core [PageReader].
+ * 한 번에 한 쪽씩만 쓸 것 ([page] 에 지금 쪽을 넣음).
+ */
+class AutoModels(private val app: ArcaApp, /** 멈추기를 눌렀으면 예외를 던짐 */ private val check: () -> Unit, private val progress: (String) -> Unit) : PageReader.Engine, AutoCloseable {
     private val env = OrtEnvironment.getEnvironment()
+    private val dir = File(app.filesDir, "auto-models").apply { mkdirs() }
+    /** 연 모델 (오래 안 쓴 것부터 닫음) */
+    private val open = LinkedHashMap<Model, OrtSession>(8, 0.75f, true)
 
-    /** 쪽에서 말풍선과 글자 자리 찾기 */
-    fun detect(page: Bitmap): List<AutoTypeset.Box> {
+    var page: Bitmap? = null
+    fun picture(b: Bitmap) = Picture(b.width, b.height) { x, y, w, h -> IntArray(w * h).also { b.getPixels(it, 0, w, x, y, w, h) } }
+
+    init {
+        // 예전 버전이 쓰던 것 정리 (manga-ocr 140MB, Tesseract 언어 파일)
+        for (old in listOf("encoder.onnx", "decoder.onnx", "vocab.txt")) File(dir, old).delete()
+        File(app.filesDir, "tess").deleteRecursively()
+    }
+
+    private fun session(m: Model): OrtSession = open[m] ?: run {
+        val file = File(dir, m.file)
+        if (file.length() != m.size) download(m, file)
+        while (open.size >= 5) open.entries.iterator().let { it.next().value.close(); it.remove() }
+        val s = try {
+            OrtSession.SessionOptions().use { o -> o.setIntraOpNumThreads(4); env.createSession(file.path, o) }
+        } catch (e: Exception) {
+            // 파일이 깨졌으면 지워서 다음에 다시 받게
+            file.delete()
+            throw AutoModelError("모델을 열지 못했어요. 다시 하면 새로 받아요 (${e.message?.take(80)})")
+        }
+        open[m] = s
+        s
+    }
+
+    /** 끊기면 이어 받고, 다 받으면 내용이 맞는지(SHA-256) 확인 */
+    private fun download(m: Model, target: File) {
+        val part = File(dir, m.file + ".part")
+        var reason = ""
+        for (attempt in 0..4) {
+            if (attempt > 0) pause(listOf(2, 5, 12, 25)[attempt - 1])
+            check()
+            try {
+                if (part.length() > m.size) part.delete()
+                val have = part.length()
+                if (have < m.size) {
+                    val req = okhttp3.Request.Builder().url("https://huggingface.co/${m.url}").apply { if (have > 0) header("Range", "bytes=$have-") }.build()
+                    app.http.newCall(req).execute().use { r ->
+                        val body = r.body
+                        if (!r.isSuccessful || body == null) throw IOException("HTTP ${r.code}")
+                        val append = r.code == 206
+                        var got = if (append) have else 0L
+                        java.io.FileOutputStream(part, append).use { out ->
+                            body.byteStream().use { input ->
+                                val buf = ByteArray(128 * 1024)
+                                var shown = -1L
+                                while (true) {
+                                    check()
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    got += n
+                                    if (got shr 20 != shown) { shown = got shr 20; progress("${m.label} 받는 중 (처음 한 번)… $shown/${(m.size shr 20) + 1}MB") }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (part.length() < m.size) throw IOException("받다가 끊겼어요")
+                if (sha(part) != m.sha) { part.delete(); throw IOException("받은 파일이 깨졌어요") }
+                if (!part.renameTo(target)) throw IOException("저장 실패")
+                return
+            } catch (e: IOException) { reason = e.message ?: e.javaClass.simpleName }
+        }
+        throw AutoModelError("${m.label}을 못 받았어요. 인터넷을 확인하고 다시 해 주세요 ($reason)")
+    }
+
+    private fun pause(sec: Int) = repeat(sec * 5) { check(); Thread.sleep(200) }
+
+    private fun sha(f: File): String {
+        val d = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { i -> val buf = ByteArray(1 shl 16); while (true) { val n = i.read(buf); if (n < 0) break; d.update(buf, 0, n) } }
+        return d.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun run(m: Model, data: FloatArray, w: Int, h: Int): FloatArray {
+        val s = session(m)
+        return OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1, 3, h.toLong(), w.toLong())).use { x ->
+            s.run(mapOf(s.inputNames.first() to x)).use { r -> (r[0] as OnnxTensor).floatBuffer.let { b -> FloatArray(b.remaining()).also { b.get(it) } } }
+        }
+    }
+
+    override fun lines(x: PageText.Input) = run(Model.LINES, x.data, x.w, x.h)
+    override fun read(script: Script, x: PageText.Input) = run(Model.entries.first { it.script == script }, x.data, x.w, x.h)
+
+    /** 쪽에서 말풍선과 글자로 보이는 자리 찾기 */
+    override fun boxes(p: Picture): List<AutoTypeset.Box> {
+        val page = page ?: error("쪽이 없음")
         val found = mutableListOf<AutoTypeset.Box>()
         val input = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(input)
@@ -33,6 +128,7 @@ class AutoModels private constructor(private val detector: OrtSession, private v
         val px = IntArray(SIDE * SIDE)
         try {
             for (t in AutoTypeset.tiles(page.width, page.height)) {
+                check()
                 val scale = t.size / SIDE.toFloat()
                 canvas.drawColor(Color.rgb(114, 114, 114))
                 val src = Rect(t.x, t.y, minOf(page.width, t.x + t.size), minOf(page.height, t.y + t.size))
@@ -47,137 +143,38 @@ class AutoModels private constructor(private val detector: OrtSession, private v
                 for (i in 0 until n) { // BGR, 0~255
                     f[i] = Color.blue(px[i]).toFloat(); f[n + i] = Color.green(px[i]).toFloat(); f[2 * n + i] = Color.red(px[i]).toFloat()
                 }
-                OnnxTensor.createTensor(env, FloatBuffer.wrap(f), longArrayOf(1, 3, SIDE.toLong(), SIDE.toLong())).use { x ->
-                    detector.run(mapOf(detector.inputNames.first() to x)).use { r -> found += AutoTypeset.decode(floats(r), t, scale, page.width, page.height) }
-                }
+                found += AutoTypeset.decode(run(Model.BUBBLE, f, SIDE, SIDE), t, scale, page.width, page.height)
             }
         } finally { input.recycle() }
-        val merged = AutoTypeset.merge(found)
-        // 찾은 글자 상자가 말풍선 안 글자를 다 덮도록 넓힘 (세로줄 일부만 잡으면 나머지 원문이 남음)
-        val grown = HashMap<AutoTypeset.Box, AutoTypeset.Box>()
-        for (it in AutoTypeset.items(merged).filter { it.bubble != null }.groupBy { it.bubble!! }) {
-            val b = it.key
-            val c = AutoTypesetter.crop(page, b, maxOf(12f, maxOf(b.w, b.h) * 0.12f)) ?: continue
-            val texts = it.value.map { i -> i.text }
-            runCatching { AutoTypeset.cover(c.pixels, c.local(b), texts.map(c::local), page.width, c.edges).map(c::global) }
-                .onSuccess { g -> texts.zip(g).forEach { (o, n) -> grown[o] = n } }
-        }
-        val boxes = merged.map { grown[it] ?: it }
-        // 말풍선은 찾았는데 글자를 못 찾은 곳: 안쪽 먹 자리를 글자로 봄
-        val extra = AutoTypeset.emptyBubbles(boxes).mapNotNull { b ->
-            val c = AutoTypesetter.crop(page, b, maxOf(12f, maxOf(b.w, b.h) * 0.12f)) ?: return@mapNotNull null
-            AutoTypeset.ink(c.pixels, c.local(b), page.width, c.edges)?.let(c::global)?.copy(cls = AutoTypeset.TEXT_IN_BUBBLE, score = 0.25f)
-        }
-        return boxes + extra
+        return AutoTypeset.merge(found)
     }
 
-    /** 글자 한 덩어리 읽기 (세로·가로 모두). 읽은 글자와 확신도(0~1) */
-    fun read(crop: Bitmap): Pair<String, Float> {
-        var logSum = 0.0
-        var steps = 0
-        val small = Bitmap.createScaledBitmap(crop, OCR, OCR, true)
-        val n = OCR * OCR
-        val px = IntArray(n)
-        small.getPixels(px, 0, OCR, 0, 0, OCR, OCR)
-        if (small !== crop) small.recycle()
-        val f = FloatArray(n * 3)
-        for (i in 0 until n) {
-            val c = px[i]
-            val v = (Color.red(c) * 0.299f + Color.green(c) * 0.587f + Color.blue(c) * 0.114f) / 127.5f - 1f
-            f[i] = v; f[n + i] = v; f[2 * n + i] = v
-        }
-        val ids = mutableListOf(2L)
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(f), longArrayOf(1, 3, OCR.toLong(), OCR.toLong())).use { x ->
-            encoder.run(mapOf(encoder.inputNames.first() to x)).use { enc ->
-                val hidden = enc[0] as OnnxTensor
-                while (ids.size < 200) {
-                    val next = OnnxTensor.createTensor(env, LongBuffer.wrap(ids.toLongArray()), longArrayOf(1, ids.size.toLong())).use { idt ->
-                        decoder.run(mapOf("input_ids" to idt, "encoder_hidden_states" to hidden)).use { r ->
-                            val l = floats(r)
-                            val size = l.size / ids.size
-                            AutoTypeset.nextToken(l, l.size - size, size, ids).also { logSum += kotlin.math.ln(AutoTypeset.probability(l, l.size - size, size, it).toDouble() + 1e-9); steps++ }
-                        }
-                    }
-                    if (next == 3L) break
-                    ids += next
-                }
-            }
-        }
-        return AutoTypeset.detokenize(ids, vocab) to (if (steps == 0) 0f else kotlin.math.exp(logSum / steps).toFloat())
-    }
+    override fun close() { open.values.forEach { runCatching { it.close() } }; open.clear() }
 
-    private fun floats(r: OrtSession.Result): FloatArray {
-        val b = (r[0] as OnnxTensor).floatBuffer
-        return FloatArray(b.remaining()).also { b.get(it) }
+    /** 내용이 바뀌지 않게 저장소의 그 판(커밋)으로 고정. [url] 은 huggingface.co 뒤 */
+    private enum class Model(val file: String, val label: String, val url: String, val size: Long, val sha: String, val script: Script? = null) {
+        BUBBLE("bubble.onnx", "말풍선 찾기 모델", "drmzero/ascon-bubble/resolve/ea8c5749e09d744c1ef77ab0dfe9c6e275db2dab/ascon-bubble-tiny-int8.onnx", 5591095, "50801cf1f07cb3bdb72ef5cef946f7107004d1cddf099c3b08902e95f4038d64"),
+        LINES("lines.onnx", "글자 줄 찾기 모델", "Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a/det/manga_det.onnx", 1816958, "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172"),
+        CJK("rec-cjk.onnx", "일본어·중국어 읽기 모델", "Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a/rec/manga_rec.onnx", 21334702, "5288bd221a9a047c6b7d1ff56bb98de8c875fb613df98ebe8754946448bda540", Script.CJK),
+        LATIN("rec-latin.onnx", "영어·유럽어 읽기 모델", paddle("latin", "89d3a50e2c27e2e7cceeab0e944c25c807d5db4f"), 8042023, "7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498", Script.LATIN),
+        CYRILLIC("rec-cyrillic.onnx", "러시아어 읽기 모델", "metrika-labs/PP-OCRv6_small_rec_cyrillic_onnx/resolve/38d4ce346f2308f392bda631ace4046ad977fb67/inference.onnx", 12520635, "2a65cb1e61be839195045783d6d85413374232cbaa7c9713a0c163c0ebf76e53", Script.CYRILLIC),
+        THAI("rec-thai.onnx", "태국어 읽기 모델", paddle("th", "1d4adbbafb1034a2fd6618498575b81ea7b69f69"), 7891015, "27618be66018f8598ac0a526a593f9f1cebf794e7eded93428e8fb016e537f5f", Script.THAI),
+        KOREAN("rec-korean.onnx", "한국어인지 확인하는 모델", paddle("korean", "5c6f574b8e2230adf4287b33e736d71b9fabd28e"), 13418787, "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08", Script.KOREAN),
+        ARABIC("rec-arabic.onnx", "아랍어 읽기 모델", paddle("arabic", "14aaedcd75825982689ecf5cd64ab33ee083215a"), 7998947, "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110", Script.ARABIC),
+        DEVANAGARI("rec-devanagari.onnx", "힌디어 읽기 모델", paddle("devanagari", "251aec19e36739540d35e2cc943f6aa7503b98e5"), 7912311, "cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986", Script.DEVANAGARI),
+        GREEK("rec-greek.onnx", "그리스어 읽기 모델", paddle("el", "8152b89d2ee0e1d4c92decab75fe75e5e3d836b6"), 7808735, "2acf17fcaea2bc81b878e311e6263b8885f48bb03796f75f9f30ed3242bbaa6d", Script.GREEK),
+        TAMIL("rec-tamil.onnx", "타밀어 읽기 모델", paddle("ta", "0db89798af0d5218fad9ea7ace0557526e9077f1"), 7885691, "c6d2b682d2a0ea4cb1fccdba295976f93fd439964d16cdc666cadef531accbee", Script.TAMIL),
+        TELUGU("rec-telugu.onnx", "텔루구어 읽기 모델", paddle("te", "f1197c83430241c58c64b0952b3a80366d04eeba"), 7898759, "8238bfc46d4cffe720ed6706e3842802467343497428693ff2bfb4e6b3caa36b", Script.TELUGU),
+        VIETNAMESE("rec-vietnamese.onnx", "베트남어 읽기 모델", "solpbc/solstone-ocr-vietnamese/resolve/5b5b945073b4f271a42494ca7e25d48c91400418/recognizer.onnx", 2311722, "9b6f27f4e6ead1fa266c43dbb20a375dc02deb1870c2fc4e1dc570bb6eaee530", Script.VIETNAMESE)
     }
-
-    override fun close() { detector.close(); encoder.close(); decoder.close() }
 
     companion object {
         private const val SIDE = 448
-        private const val OCR = 224
-        const val DOWNLOAD_MB = 147
+        /** 처음에 꼭 받는 것(말풍선·줄·일본어/중국어). 다른 언어는 나올 때 2~13MB 더 */
+        const val DOWNLOAD_MB = 29
+        private fun paddle(lang: String, sha: String) = "PaddlePaddle/${lang}_PP-OCRv5_mobile_rec_onnx/resolve/$sha/inference.onnx"
 
-        private class Item(val name: String, val url: String, val min: Long)
-
-        private val files = listOf(
-            Item("bubble.onnx", "https://huggingface.co/drmzero/ascon-bubble/resolve/main/ascon-bubble-tiny-int8.onnx", 4_000_000),
-            Item("vocab.txt", "https://huggingface.co/l0wgear/manga-ocr-2025-onnx/resolve/main/vocab.txt", 10_000),
-            Item("encoder.onnx", "https://huggingface.co/l0wgear/manga-ocr-2025-onnx/resolve/main/encoder_model.onnx", 15_000_000),
-            Item("decoder.onnx", "https://huggingface.co/l0wgear/manga-ocr-2025-onnx/resolve/main/decoder_model.onnx", 80_000_000),
-        )
-
-        private fun dir(app: ArcaApp) = File(app.filesDir, "auto-models")
-        fun ready(app: ArcaApp) = files.all { File(dir(app), it.name).length() >= it.min }
-
-        /** 없는 것만 받아서 엶 */
-        suspend fun open(app: ArcaApp, onProgress: (String) -> Unit): AutoModels = withContext(Dispatchers.IO) {
-            val d = dir(app).apply { mkdirs() }
-            for (f in files) {
-                val target = File(d, f.name)
-                if (target.length() >= f.min) continue
-                val part = File(d, f.name + ".part")
-                app.http.newCall(okhttp3.Request.Builder().url(f.url).build()).execute().use { r ->
-                    val body = r.body
-                    if (!r.isSuccessful || body == null) throw IOException("글자 읽기 모델을 못 받았어요 (HTTP ${r.code})")
-                    val total = body.contentLength()
-                    var got = 0L
-                    part.outputStream().use { out ->
-                        body.byteStream().use { input ->
-                            val buf = ByteArray(128 * 1024)
-                            var shown = -1L
-                            while (true) {
-                                coroutineContext.ensureActive()
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                out.write(buf, 0, n)
-                                got += n
-                                if (got shr 20 != shown) { shown = got shr 20; onProgress("처음 한 번 모델 받는 중… ${f.name} ${shown}MB" + if (total > 0) "/${total shr 20}MB" else "") }
-                            }
-                        }
-                    }
-                    if (got < f.min || (total > 0 && got != total)) { part.delete(); throw IOException("모델을 받다가 끊겼어요. 다시 해 주세요") }
-                }
-                if (!part.renameTo(target)) throw IOException("모델 저장 실패")
-            }
-            onProgress("모델 여는 중…")
-            val env = OrtEnvironment.getEnvironment()
-            fun session(name: String) = try {
-                OrtSession.SessionOptions().use { o -> o.setIntraOpNumThreads(4); env.createSession(File(d, name).path, o) }
-            } catch (e: Exception) {
-                // 파일이 깨졌으면 지워서 다음에 다시 받게
-                File(d, name).delete()
-                throw IOException("모델을 열지 못했어요. 다시 하면 새로 받아요 (${e.message?.take(80)})")
-            }
-            val opened = mutableListOf<OrtSession>()
-            try {
-                for (n in listOf("bubble.onnx", "encoder.onnx", "decoder.onnx")) opened += session(n)
-                AutoModels(opened[0], opened[1], opened[2], File(d, "vocab.txt").readLines())
-            } catch (e: Exception) {
-                opened.forEach { runCatching { it.close() } }
-                throw e
-            }
-        }
+        fun ready(app: ArcaApp) = listOf(Model.BUBBLE, Model.LINES, Model.CJK).all { File(app.filesDir, "auto-models/${it.file}").length() == it.size }
 
         /** 크게 줄일 때 글자가 뭉개지지 않게 절반씩 */
         private fun shrink(src: Bitmap, side: Int): Bitmap {

@@ -16,7 +16,10 @@ import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.AutoTypeset
 import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.core.MachineTranslate
+import io.github.arcadownloader.core.PageReader
+import io.github.arcadownloader.core.PageText
 import io.github.arcadownloader.core.TitleText
+import io.github.arcadownloader.core.TranslateFlow
 import io.github.arcadownloader.data.ArchiveImage
 import io.github.arcadownloader.data.ArchivePost
 import io.github.arcadownloader.data.ArchiveStorage
@@ -24,6 +27,7 @@ import io.github.arcadownloader.data.AutoTrConfig
 import io.github.arcadownloader.download.Notifications
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -72,8 +76,7 @@ object AutoTranslate {
         val p = TitleText.split(cleaned)
         val lang = TitleText.language(p.body, book)
         val next = if (lang == null) cleaned else {
-            translators.from = lang
-            val ko = translators.translate(listOf(p.body), emptyList(), "").first.first()
+            val ko = translators.translate(listOf(TranslateFlow.Line(p.body, lang)), emptyList(), "").first()
             if (ko.isBlank()) cleaned else p.before + ko + p.after
         }
         if (next == now) return null
@@ -149,21 +152,40 @@ object AutoTranslate {
         Translations.dir(context, archiveId).list()?.filter { it.endsWith(".auto") }?.mapNotNull { it.removeSuffix(".auto").toLongOrNull() }
             ?.filter { lines(context, archiveId, it)?.isNotEmpty() == true }?.toSet().orEmpty()
 
-    fun lines(context: Context, archiveId: Long, imageId: Long): List<AutoLine>? = runCatching {
-        val a = JSONArray(lineFile(context, archiveId, imageId).readText())
-        fun box(o: JSONArray) = AutoTypeset.Box(o.getDouble(0).toFloat(), o.getDouble(1).toFloat(), o.getDouble(2).toFloat(), o.getDouble(3).toFloat())
-        (0 until a.length()).map { i ->
+    /** 대사 기록 파일: {"v":2,"lines":[…]}. 예전 버전은 […] 뿐이고 글자를 잘못 읽은 것이 많아 [current] = false */
+    private class Saved(val lines: List<AutoLine>, val current: Boolean)
+
+    private fun saved(context: Context, archiveId: Long, imageId: Long): Saved? = runCatching {
+        val text = lineFile(context, archiveId, imageId).readText()
+        val current = text.trimStart().startsWith("{")
+        val a = if (current) JSONObject(text).getJSONArray("lines") else JSONArray(text)
+        fun box(o: JSONArray) = AutoTypeset.Box(
+            o.getDouble(0).toFloat(), o.getDouble(1).toFloat(), o.getDouble(2).toFloat(), o.getDouble(3).toFloat(),
+            tilt = if (o.length() < 7) null else AutoTypeset.Tilt(o.getDouble(4).toFloat(), o.getDouble(5).toFloat(), o.getDouble(6).toFloat()),
+        )
+        Saved((0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
-            AutoLine(AutoTypeset.Item(box(o.getJSONArray("text")).copy(cls = o.optInt("cls", AutoTypeset.TEXT_IN_BUBBLE)), o.optJSONArray("bubble")?.let(::box), o.optBoolean("shared")), o.getString("src"), o.getString("ko"), o.optBoolean("drawn", true), o.optBoolean("force"))
-        }
+            val strips = o.optJSONArray("strips")?.let { s -> (0 until s.length()).map { box(s.getJSONArray(it)) } }.orEmpty()
+            AutoLine(
+                AutoTypeset.Item(box(o.getJSONArray("text")).copy(cls = o.optInt("cls", AutoTypeset.TEXT_IN_BUBBLE)), o.optJSONArray("bubble")?.let(::box), o.optBoolean("shared"), strips),
+                o.getString("src"), o.getString("ko"), o.optBoolean("drawn", true), o.optBoolean("force"),
+                MachineTranslate.Source.entries.firstOrNull { it.name == o.optString("from") }, o.optBoolean("aside"),
+            )
+        }, current)
     }.getOrNull()
 
+    fun lines(context: Context, archiveId: Long, imageId: Long): List<AutoLine>? = saved(context, archiveId, imageId)?.lines
+
     private fun saveLines(context: Context, archiveId: Long, imageId: Long, lines: List<AutoLine>) {
-        fun arr(b: AutoTypeset.Box) = JSONArray(listOf(b.l.toDouble(), b.t.toDouble(), b.r.toDouble(), b.b.toDouble()))
+        fun arr(b: AutoTypeset.Box) = JSONArray(listOf(b.l, b.t, b.r, b.b).map { it.toDouble() } + b.tilt?.let { t -> listOf(t.angle, t.w, t.h).map { it.toDouble() } }.orEmpty())
         val a = JSONArray()
         for (l in lines) a.put(JSONObject().put("text", arr(l.item.text)).apply { l.item.bubble?.let { put("bubble", arr(it)) } }.put("shared", l.item.shared).put("src", l.source).put("ko", l.ko)
-            .put("cls", l.item.text.cls).put("drawn", l.drawn).put("force", l.force))
-        lineFile(context, archiveId, imageId).apply { parentFile?.mkdirs() }.writeText(a.toString())
+            .put("cls", l.item.text.cls).put("drawn", l.drawn).put("force", l.force).put("strips", JSONArray(l.item.lines.map(::arr))).apply { l.from?.let { put("from", it.name) } }.put("aside", l.aside))
+        // 쓰다가 꺼져도 기록이 깨지지 않게 다 쓴 다음 바꿔치기
+        val f = lineFile(context, archiveId, imageId).apply { parentFile?.mkdirs() }
+        val part = File(f.path + ".part")
+        part.writeText(JSONObject().put("v", 2).put("lines", a).toString())
+        if (!part.renameTo(f)) { f.delete(); part.renameTo(f) }
     }
 
     // ---- 한 권 ----
@@ -197,7 +219,7 @@ object AutoTranslate {
     const val UNREAD = "(글자를 못 읽었어요 — 번역을 직접 적을 수 있어요)"
     private fun needs(l: AutoLine) = l.ko.isBlank() && l.source != UNREAD
 
-    private class Page(val img: ArchiveImage, val file: File, val lines: List<AutoLine>, /** 이 쪽 원문 언어 */ val from: MachineTranslate.Source?)
+    private class Page(val img: ArchiveImage, val file: File, val lines: List<AutoLine>)
 
     internal suspend fun book(
         app: ArcaApp, post: ArchivePost, from: MachineTranslate.Source?, models: AutoModels, translators: AutoTranslators, cfg: AutoTrConfig,
@@ -210,9 +232,15 @@ object AutoTranslate {
         var drawn: Long? = null
         val work = File(app.cacheDir, "auto-typeset").apply { deleteRecursively(); mkdirs() }
         val fetch = PageFetch(app, post)
-        val reader = AutoReader(models, from, AutoTess(app))
-        var told = from != null
-        val previous = mutableListOf<Pair<String, String>>()
+        val job = coroutineContext[Job]
+        val reader = PageReader(models, from) { job?.ensureActive() }
+        var told = from
+        /** 언어마다 대사 수 (제목은 가장 많은 언어로 봄) */
+        val langs = HashMap<MachineTranslate.Source, Int>()
+        var korean = 0
+        val previous = mutableListOf<TranslateFlow.Done>()
+        // 말투·이름을 맞추는 데 쓸 앞 대사 (못 읽었거나 예전 버전이 잘못 읽은 것은 안 씀)
+        fun remember(l: List<AutoLine>) { for (x in l) if (x.from != null && x.source != UNREAD && x.ko.isNotBlank()) previous += TranslateFlow.Done(TranslateFlow.Line(x.source, x.from), x.ko) }
         var done = 0
         var failed = 0
         var silent = 0
@@ -224,49 +252,47 @@ object AutoTranslate {
                 val ready = mutableListOf<Page>()
                 for (img in chunk) {
                     coroutineContext.ensureActive()
-                    val known = if (onlyPage > 0 || (reread && img.id !in finished)) null else lines(app, post.id, img.id)?.let { l -> if (redo && img.id !in finished) l.map { if (it.source == UNREAD) it else it.copy(ko = "") } else l }
+                    val before = if (onlyPage > 0 || (reread && img.id !in finished)) null else saved(app, post.id, img.id)
                     // 이미 번역본이 있거나 대사가 없는 쪽은 건너뜀
-                    if (img.id in finished || known?.isEmpty() == true) { known?.forEach { previous += it.source to it.ko }; done++; continue }
+                    if (img.id in finished) { before?.takeIf { it.current }?.let { remember(it.lines) }; done++; continue }
+                    // 예전 버전이 읽은 대사는 (고친 번역을 넣기만 할 때가 아니면) 새로 읽음
+                    // 언어를 직접 골랐는데 다른 언어로 읽어 둔 쪽도 (잘못 감지해서 멈추고 다시 하는 경우)
+                    fun fits(s: Saved) = s.current && (from == null || (s.lines.isNotEmpty() && s.lines.count { it.from == from } * 2 >= s.lines.size))
+                    val known = before?.takeIf { only.isNotEmpty() || fits(it) }?.lines?.let { l -> if (redo) l.map { if (it.source == UNREAD) it else it.copy(ko = "") } else l }
+                    if (known?.isEmpty() == true) { done++; continue }
                     try {
                         report(done, pages.size, "${img.idx}쪽 받는 중")
                         val file = original(app, post, img, fetch, work)
                         report(done, pages.size, "${img.idx}쪽 글자 읽는 중")
                         // 전에 읽고 번역까지 한 쪽이면 다시 번역하지 않음 (글자 수 아끼기)
-                        val before = reader.source
-                        ready += if (known != null) Page(img, file, known, MachineTranslate.detect(known.map { it.source }))
-                            else analyze(file, models, reader).let { Page(img, file, it, reader.source) }
+                        if (known != null) { ready += Page(img, file, known); continue }
+                        val (lines, page) = analyze(file, models, reader)
+                        if (page.korean) korean++
+                        // 번역하다 멈춰도 다음에 이어서 하게 읽은 것부터 적어 둠
+                        saveLines(app, post.id, img.id, lines)
+                        ready += Page(img, file, lines)
                         // 책 안에서 언어가 바뀌면(표지만 일본어 등) 알림
-                        if (told && from == null && before != null && reader.source != null && reader.source != before) note("${img.idx}쪽부터 ${reader.source!!.label}로 감지했어요")
-                        if (!told) reader.source?.let {
-                            told = true
-                            note("${it.label}로 감지했어요")
-                            reader.tessError?.let { e -> note("러시아어·태국어 글자 읽기 파일을 못 받아 그 두 언어는 알아보지 못했어요 ($e)") }
-                            if (reader.doubtfulEnglish) note("읽은 글자가 깨져 보여요. 영어가 아니면 멈추고 원문 언어(러시아어 등)를 직접 골라 [다시 읽기]로 해 주세요")
+                        for (l in lines) l.from?.let { langs.merge(it, 1, Int::plus) }
+                        if (from == null && page.source != null && page.source != told && (told == null || lines.size >= 3)) {
+                            note(if (told == null) "${page.source!!.label}로 감지했어요" else "${img.idx}쪽은 ${page.source!!.label}로 감지했어요")
+                            told = page.source
                         }
-                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    } catch (e: CancellationException) { throw e } catch (e: AutoModelError) { throw e } catch (e: Exception) {
                         Log.w(WORK, "읽기 실패 ${img.idx}", e)
                         failed++; note("${img.idx}쪽 실패: ${e.message?.take(80) ?: e.javaClass.simpleName}")
                     }
                 }
                 translators.memo = memo(app, post.id)
-                // 언어가 같은 쪽끼리 묶어 번역 (읽어 둔 대사만 다시 번역할 때는 그 대사로 언어를 알아봄)
-                val fallback = reader.source ?: MachineTranslate.detect(ready.flatMap { p -> p.lines.map { it.source } }) ?: MachineTranslate.Source.JA
-                val translated = HashMap<Page, List<String>>()
-                for ((lang, group) in ready.groupBy { from ?: it.from ?: fallback }) {
-                    translators.from = lang
-                    val todo = group.flatMap { p -> p.lines.filter(::needs).map { it.source } }
-                    if (todo.isEmpty()) continue
+                val fallback = from ?: told ?: MachineTranslate.detect(ready.flatMap { p -> p.lines.map { it.source } }) ?: MachineTranslate.Source.JA
+                val todo = ready.flatMap { p -> p.lines.filter(::needs).map { TranslateFlow.Line(it.source, it.from ?: fallback) } }
+                val answers = if (todo.isEmpty() || only.isNotEmpty()) emptyList<String>().iterator() else {
                     report(done, pages.size, "대사 ${todo.size}개 번역 중")
-                    val ko = translators.translate(todo, previous, post.title).let { (r, engine) -> if (onlyPage > 0) note("$engine 로 대사 ${todo.size}개 번역"); r }
-                    var k = 0
-                    for (p in group) translated[p] = p.lines.filter(::needs).map { ko[k++] }
+                    translators.translate(todo, previous, post.title).also { if (onlyPage > 0) note("${translators.used.joinToString("·").ifEmpty { "번역기" }} 로 대사 ${todo.size}개 번역") }.iterator()
                 }
                 for (p in ready) {
                     coroutineContext.ensureActive()
-                    val mine = translated[p].orEmpty()
-                    var k = 0
-                    val lines = p.lines.map { if (needs(it)) it.copy(ko = mine[k++]) else it }
-                    previous += lines.filter { it.source != UNREAD }.map { it.source to it.ko }
+                    val lines = p.lines.map { if (needs(it) && answers.hasNext()) it.copy(ko = answers.next()) else it }
+                    remember(lines)
                     saveLines(app, post.id, p.img.id, lines)
                     try {
                         report(done, pages.size, "${p.img.idx}쪽 식자 중")
@@ -276,13 +302,14 @@ object AutoTranslate {
                         if (onlyPage > 0 && result.isNotEmpty()) {
                             drawn = p.img.id
                             val unread = result.count { it.source == UNREAD && !it.drawn }
-                            val left = result.count { !it.drawn } - unread
+                            val blank = result.count { it.ko.isBlank() && it.source != UNREAD }
+                            val left = result.count { !it.drawn } - unread - blank
                             if (unread > 0) note("자리는 찾았지만 못 읽은 대사 ${unread}개 — [결과 보기]에서 직접 적을 수 있어요")
                             note("찾은 글자 ${result.size}개 중 ${result.count { it.drawn }}개를 넣었어요" + if (left > 0) " · 그림 위 글자 ${left}개는 원본 그대로([결과 보기]에서 넣을 수 있어요)" else "")
                         }
                         done++
                         Translations.version.value++
-                    } catch (e: Exception) {
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
                         Log.w(WORK, "식자 실패 ${p.img.idx}", e)
                         failed++; note("${p.img.idx}쪽 식자 실패: ${e.message?.take(80) ?: e.javaClass.simpleName}")
                     }
@@ -290,11 +317,10 @@ object AutoTranslate {
                 }
             }
             if (onlyPage == 0 && only.isEmpty() && done > 0) try {
-                translateTitle(app, post, reader.source, translators)?.let { note("제목: ${it.take(40)}") }
+                translateTitle(app, post, from ?: langs.maxByOrNull { it.value }?.key ?: told, translators)?.let { note("제목: ${it.take(40)}") }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(WORK, "제목 실패", e); note("제목은 번역하지 못했어요: ${e.message?.take(60)}") }
-            note("「${post.title.take(24)}」 끝" + (if (silent > 0) " · 바꿀 대사가 없는 쪽 $silent" else "") + if (failed > 0) " · 실패 ${failed}쪽(다시 하면 그 쪽만 해요)" else "")
+            note("「${post.title.take(24)}」 끝" + (if (korean > 0) " · 이미 한국어라 그대로 둔 쪽 $korean" else "") + (if (silent > korean) " · 바꿀 대사가 없는 쪽 ${silent - korean}" else "") + if (failed > 0) " · 실패 ${failed}쪽(다시 하면 그 쪽만 해요)" else "")
         } finally {
-            reader.close()
             work.deleteRecursively()
             // 텔레그램이 연결돼 있으면 번역본을 올려 원본 대신 쓰게
             if (done > 0 && onlyPage == 0) TranslationUpload.start(app, listOf(post.id))
@@ -302,35 +328,14 @@ object AutoTranslate {
         return drawn
     }
 
-    private suspend fun analyze(file: File, models: AutoModels, reader: AutoReader): List<AutoLine> = withContext(Dispatchers.Default) {
-        val page = AutoTypesetter.load(file)
+    private suspend fun analyze(file: File, models: AutoModels, reader: PageReader): Pair<List<AutoLine>, PageReader.Page> = withContext(Dispatchers.Default) {
+        val bitmap = AutoTypesetter.load(file)
         try {
-            val items = AutoTypeset.items(models.detect(page))
-            val from = reader.languageOf(page, items)
-            // 일본 만화는 오른쪽부터. 중국어는 세로쓰기가 많으면 오른쪽부터, 가로면 왼쪽부터
-            val rtl = page.height < page.width * 3 && when (from) {
-                MachineTranslate.Source.JA -> true
-                MachineTranslate.Source.ZH -> items.count { it.text.h > it.text.w * 1.2f } * 2 > items.size
-                MachineTranslate.Source.EN, MachineTranslate.Source.RU, MachineTranslate.Source.TH -> false
-            }
-            val read = AutoTypeset.order(items, rtl).mapNotNull { item ->
-                coroutineContext.ensureActive()
-                val t = reader.read(page, item.text, from)
-                val line = AutoLine(item, t)
-                // 대사인데 못 읽은 곳은 남겨 두고 사용자가 직접 적을 수 있게 (「……」「！？」 는 그냥 원본 그대로)
-                if (AutoTypeset.worthTranslating(t)) line else if (t.isBlank() && line.dialogue) line.copy(source = UNREAD) else null
-            }
-            // 한 말풍선에 나란히 나뉜 대사는 이어 붙여 하나로
-            val out = mutableListOf<AutoLine>()
-            for (l in read) {
-                val k = out.indexOfLast { it.source != UNREAD && l.source != UNREAD && AutoTypeset.together(it.item, l.item) }
-                if (k < 0) { out += l; continue }
-                val a = out[k]
-                val rest = read.count { it.item.bubble === l.item.bubble } > 2
-                out[k] = a.copy(item = a.item.copy(text = AutoTypeset.union(a.item.text, l.item.text), shared = rest), source = if (with(MachineTranslate) { from.spaced }) "${a.source} ${l.source}" else a.source + l.source)
-            }
-            out
-        } finally { page.recycle() }
+            models.page = bitmap
+            val page = reader.read(models.picture(bitmap))
+            // 대사인데 못 읽은 곳은 남겨 두고 사용자가 직접 적을 수 있게
+            page.speeches.map { s -> AutoLine(s.item, s.text.ifEmpty { UNREAD }, from = s.from, aside = s.conf >= 0.8f && PageText.aside(s.text, s.from)) } to page
+        } finally { models.page = null; bitmap.recycle() }
     }
 
     /** 고친 대사로 그 쪽만 다시 식자 */
@@ -389,7 +394,8 @@ class AutoTranslateWorker(context: Context, params: WorkerParameters) : Coroutin
             return@withContext Result.success()
         }
         try {
-            AutoModels.open(app) { set(st.copy(message = it)) }.use { models ->
+            val job = coroutineContext[Job]
+            AutoModels(app, { job?.ensureActive() }) { set(st.copy(message = it)) }.use { models ->
                 AutoTranslators(app.http, cfg, note).use { translators ->
                     for ((i, id) in ids.withIndex()) {
                         val post = app.database.archiveDao().get(id) ?: continue
@@ -402,7 +408,7 @@ class AutoTranslateWorker(context: Context, params: WorkerParameters) : Coroutin
                                 if (now - notifiedAt > 1500) { notifiedAt = now; runCatching { setForeground(foreground("자동 역식 $done/$total", done, total, message)) } }
                             }
                             if (onlyPage > 0 && drawn != null) set(st.copy(result = id to drawn))
-                        } catch (e: CancellationException) { throw e } catch (e: AutoKeyError) { throw e } catch (e: Exception) {
+                        } catch (e: CancellationException) { throw e } catch (e: TranslateFlow.KeyError) { throw e } catch (e: AutoModelError) { throw e } catch (e: Exception) {
                             Log.w(AutoTranslate.WORK, "책 실패 $id", e)
                             note("「${post.title.take(24)}」 멈춤: ${e.message?.take(100) ?: e.javaClass.simpleName}")
                         }

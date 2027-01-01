@@ -8,13 +8,17 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import io.github.arcadownloader.core.AutoTypeset
+import io.github.arcadownloader.core.MachineTranslate
 import java.io.File
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 
 /** 번역할 대사 하나: 자리 + 원문 + 번역 (번역이 비면 원본 그대로 둠) */
-data class AutoLine(val item: AutoTypeset.Item, val source: String, val ko: String = "", /** 그림에 그려 넣었는지 */ val drawn: Boolean = false, /** 그림 위 글자여도 넣기 */ val force: Boolean = false) {
+data class AutoLine(
+    val item: AutoTypeset.Item, val source: String, val ko: String = "", /** 그림에 그려 넣었는지 */ val drawn: Boolean = false, /** 그림 위 글자여도 넣기 */ val force: Boolean = false,
+    /** 이 대사의 언어 (예전 버전 기록이면 null) */ val from: MachineTranslate.Source? = null, /** 말풍선 밖에 적힌 말(효과음 아님) */ val aside: Boolean = false,
+) {
     /** 대사(말풍선 안 글자)인지. 아니면 나레이션·그림 위 글자 */
     val dialogue get() = item.bubble != null || item.text.cls == AutoTypeset.TEXT_IN_BUBBLE
 }
@@ -63,7 +67,7 @@ object AutoTypesetter {
             // 말풍선 상자를 못 찾은 대사는 넓게 잘라 말풍선 테두리를 직접 찾음
             val margin = if (b == null && line.dialogue) max(t.w, t.h) * 0.9f else max(12f, max(around.w, around.h) * 0.12f)
             val c = crop(page, around, margin) ?: return@mapNotNull null
-            val e = AutoTypeset.erase(c.pixels, c.local(t), line.dialogue, line.item.shared || b == null, page.width, artText || line.force, c.edges) ?: return@mapNotNull null
+            val e = AutoTypeset.erase(c.pixels, c.local(t), line.dialogue, line.item.shared || b == null, page.width, artText || line.force, c.edges, line.item.lines.map(c::local), line.aside) ?: return@mapNotNull null
             page.setPixels(c.pixels.d, 0, c.pixels.w, c.x, c.y, c.pixels.w, c.pixels.h)
             Job(i, e, c.global(e.layout))
         }

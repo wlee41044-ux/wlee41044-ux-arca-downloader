@@ -84,14 +84,6 @@ class AutoTypesetTest {
         val huge = Box(50f, 40f, 450f, 160f, score = 0.3f)
         val texts = AutoTypeset.merge(listOf(bubble, other, column, whole, second, huge)).filter { it.cls != AutoTypeset.BUBBLE }
         assertEquals(setOf(50f, 350f), texts.map { it.l }.toSet())
-        assertEquals(listOf(other), AutoTypeset.emptyBubbles(listOf(bubble, other, column)))
-    }
-
-    @Test fun `못 찾은 말풍선 안의 먹 자리`() {
-        val ink = AutoTypeset.ink(page(), Box(20f, 20f, 180f, 220f), 800)!!
-        assertEquals(90f, ink.l, 2f)
-        assertEquals(111f, ink.r, 2f)
-        assertEquals(90f, ink.t, 2f)
     }
 
     @Test fun `대사는 말풍선을 못 찾아도 꼭 넣음`() {
@@ -116,16 +108,6 @@ class AutoTypesetTest {
         assertTrue(f.lines.size * f.size * AutoTypeset.LINE <= 100.01f)
         // 한 낱말이 아주 길면 쪼갬
         assertTrue(AutoTypeset.fit("가".repeat(40), 60f, 100f, 40f) { it.length.toFloat() }.lines.size > 1)
-    }
-
-    @Test fun `글자 읽기 되풀이 막기와 글자 만들기`() {
-        val logits = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 9f, 5f)
-        assertEquals(6L, AutoTypeset.nextToken(logits, 0, 8, listOf(2)))
-        assertEquals(7L, AutoTypeset.nextToken(logits, 0, 8, listOf(2, 5, 5, 6, 5, 5)))
-        val vocab = listOf("[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "だ", "れ", "##？")
-        assertEquals("だれ？", AutoTypeset.detokenize(listOf(2, 5, 6, 7, 3), vocab))
-        assertFalse(AutoTypeset.worthTranslating("……！？ー"))
-        assertTrue(AutoTypeset.worthTranslating("だれ？"))
     }
 
     @Test fun `번역기 요청과 응답`() {
@@ -154,22 +136,6 @@ class AutoTypesetTest {
         assertFalse(MachineTranslate.azureUrl(MachineTranslate.Source.ZH).contains("from="))
     }
 
-    @Test fun `세로쓰기를 가로로 늘어놓음`() {
-        // 글자 20x20, 두 줄(오른쪽 3글자, 왼쪽 2글자). 줄 사이 20, 글자 사이 4
-        val w = 100
-        val d = IntArray(w * 100) { white }
-        fun glyph(x: Int, y: Int) { for (yy in 0 until 20) for (xx in 0 until 20) d[(y + yy) * w + x + xx] = black }
-        for (i in 0..2) glyph(60, 10 + i * 24)
-        for (i in 0..1) glyph(20, 10 + i * 24)
-        val h = AutoTypeset.horizontal(AutoTypeset.Pixels(w, 100, d))!!
-        assertTrue("${h.w}x${h.h}", h.w in 65..90 && h.h in 45..65)
-        assertEquals(5 * 400, h.d.count { it and 255 == 0 })
-        // 가로쓰기는 그대로 둠
-        val r = IntArray(w * 100) { white }
-        for (row in 0..1) for (i in 0..2) for (yy in 0 until 20) for (xx in 0 until 20) r[(10 + row * 40 + yy) * w + 10 + i * 24 + xx] = black
-        assertNull(AutoTypeset.horizontal(AutoTypeset.Pixels(w, 100, r)))
-    }
-
     @Test fun `DeepL 말투 지시와 줄 나누기`() {
         val ins = MachineTranslate.instructions("유이: 여고생, 반말\n" + "가".repeat(3000))
         assertTrue(ins.size <= 10 && ins.all { it.length <= 300 } && ins.any { it.contains("유이") })
@@ -179,14 +145,6 @@ class AutoTypesetTest {
         assertNull(MachineTranslate.splitLines("응 그래", 2))
     }
 
-    @Test fun `깨져 읽힌 일본어를 중국어나 영어로 보지 않음`() {
-        val ja = listOf("これでお母さん帰ってきても安心だよね？", "ありがとう")
-        assertEquals(MachineTranslate.Source.JA, MachineTranslate.decide(ja, listOf("5「去1《", "安心母帰"), listOf("y|<y></y>", "s")))
-        assertEquals(MachineTranslate.Source.JA, MachineTranslate.decide(listOf("大丈夫"), listOf("大丈夫"), listOf("")))
-        assertEquals(MachineTranslate.Source.ZH, MachineTranslate.decide(listOf("体悲会在反里", "我知道子"), listOf("你怎么会在这里？", "我知道了，走吧"), listOf("")))
-        assertEquals(MachineTranslate.Source.EN, MachineTranslate.decide(listOf("ＷＨ０"), listOf("WHO ARE YOU"), listOf("WHO ARE YOU?", "THANKS FOR EVERYTHING")))
-    }
-
     @Test fun `같은 글을 겹쳐 잡은 상자는 하나로`() {
         val bubble = Box(0f, 0f, 260f, 400f, AutoTypeset.BUBBLE, 0.9f)
         val left = Box(20f, 150f, 120f, 380f, score = 0.9f)
@@ -194,8 +152,8 @@ class AutoTypesetTest {
         val whole = Box(70f, 90f, 200f, 330f, score = 0.6f)
         val texts = AutoTypeset.merge(listOf(bubble, left, right, whole)).filter { it.cls != AutoTypeset.BUBBLE }
         for (a in texts) for (b in texts) if (a !== b) assertTrue(a.inter(b) <= minOf(a.area, b.area) * 0.2f)
-        assertTrue(AutoTypeset.together(Item(left, bubble), Item(right, bubble)))
-        assertFalse(AutoTypeset.together(Item(left, bubble), Item(Box(20f, 0f, 120f, 100f), bubble)))
+        assertTrue(AutoTypeset.beside(left, right))
+        assertFalse(AutoTypeset.beside(left, Box(20f, 0f, 120f, 100f)))
     }
 
     @Test fun `앉힐 자리가 겹치면 나눔`() {

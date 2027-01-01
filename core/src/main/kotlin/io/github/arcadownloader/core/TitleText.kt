@@ -54,12 +54,14 @@ object TitleText {
         return if (body.any { it.isLetter() }) Parts(before, body.trim(), tail + by) else Parts("", title, "")
     }
 
-    /** 제목의 언어. 이미 한글이 있거나, 로마자뿐인데 영어 책이 아니면(일본어를 로마자로 쓴 제목일 수 있음) null = 번역 안 함 */
-    fun language(body: String, book: MachineTranslate.Source?): MachineTranslate.Source? = when {
-        body.any { it in '가'..'힣' } -> null
-        body.any { it in '\u3041'..'\u30FA' } -> MachineTranslate.Source.JA
-        body.any { it in '\u4E00'..'\u9FFF' } -> if (book == MachineTranslate.Source.ZH) MachineTranslate.Source.ZH else MachineTranslate.Source.JA
-        book == MachineTranslate.Source.EN && body.any { it.isLetter() } -> MachineTranslate.Source.EN
-        else -> null
+    /** 제목의 언어. 이미 한글이 있거나, 로마자뿐인데 로마자를 쓰는 언어의 책이 아니면(일본어를 로마자로 쓴 제목일 수 있음) null = 번역 안 함 */
+    fun language(body: String, book: MachineTranslate.Source?): MachineTranslate.Source? {
+        if (body.any { it in '가'..'힣' }) return null
+        // 로마자가 섞여 있어도 다른 문자가 두 글자 넘으면 그 언어로 봄
+        val script = Script.entries.filter { it != Script.LATIN && it != Script.VIETNAMESE && it != Script.KOREAN }.maxByOrNull { s -> body.count(s::owns) }!!
+        if (body.any(Script::isKana)) return MachineTranslate.Source.JA
+        if (script == Script.CJK && body.any(Script::isHan)) return if (book == MachineTranslate.Source.ZH) book else MachineTranslate.Source.JA
+        if (body.count(script::owns) >= 2) return book?.takeIf { it.script == script } ?: MachineTranslate.languageOf(body, script) ?: MachineTranslate.Source.entries.first { it.script == script }
+        return book?.takeIf { it.script == Script.LATIN && body.any(Char::isLetter) }
     }
 }

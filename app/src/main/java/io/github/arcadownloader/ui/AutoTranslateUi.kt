@@ -162,7 +162,7 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
         title = { Text("자동 역식") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!AutoModels.ready(app)) Text("처음 한 번 글자 읽기 모델(약 ${AutoModels.DOWNLOAD_MB}MB)을 받아요. 와이파이를 추천해요.", style = MaterialTheme.typography.bodySmall)
+                if (!AutoModels.ready(app)) Text("처음 한 번 글자 읽기 모델(약 ${AutoModels.DOWNLOAD_MB}MB)을 받아요. 다른 언어가 처음 나오면 그 언어를 알아보느라 더 받아요 (러시아어 약 21MB, 태국어 약 28MB). 원문 언어를 직접 고르면 그 언어 것만 받아요.", style = MaterialTheme.typography.bodySmall)
                 if (cfg.deeplKey.isBlank() && cfg.azureKey.isBlank() && cfg.geminiKey.isBlank()) {
                     Text("번역기 키가 없어서 폰 안 번역으로 해요. 품질이 낮으니 [번역기 설정]에서 DeepL 키를 먼저 넣는 걸 추천해요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
@@ -179,10 +179,7 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
                 }
                 if (ids.size == 1) MemoField(memo) { memo = it }
                 Text("원문 언어", style = MaterialTheme.typography.titleSmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = from == null, onClick = { from = null }, label = { Text("자동") })
-                    for (s in MachineTranslate.Source.entries) FilterChip(selected = from == s, onClick = { from = s }, label = { Text(s.label) })
-                }
+                LanguagePicker(from) { from = it }
             }
         },
         confirmButton = {
@@ -190,6 +187,24 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
+}
+
+/** 원문 언어: 자동 + 자주 쓰는 다섯, 나머지는 [다른 언어] 안에 */
+@Composable
+private fun LanguagePicker(from: MachineTranslate.Source?, onChange: (MachineTranslate.Source?) -> Unit) {
+    val all = MachineTranslate.Source.entries
+    val main = all.take(5)
+    var more by remember { mutableStateOf(false) }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = from == null, onClick = { onChange(null) }, label = { Text("자동") })
+        for (s in main) FilterChip(selected = from == s, onClick = { onChange(s) }, label = { Text(s.label) })
+        androidx.compose.foundation.layout.Box {
+            FilterChip(selected = from != null && from !in main, onClick = { more = true }, label = { Text(from?.takeIf { it !in main }?.label ?: "다른 언어") })
+            androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                for (s in all.drop(5)) androidx.compose.material3.DropdownMenuItem(text = { Text(s.label) }, onClick = { onChange(s); more = false })
+            }
+        }
+    }
 }
 
 @Composable
@@ -219,10 +234,7 @@ private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Un
                     Text("글자도 다시 읽기\n(엉뚱하게 읽혔거나 빠진 대사가 있을 때)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(reread, { reread = it })
                 }
-                if (reread) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = from == null, onClick = { from = null }, label = { Text("자동") })
-                    for (s in MachineTranslate.Source.entries) FilterChip(selected = from == s, onClick = { from = s }, label = { Text(s.label) })
-                }
+                if (reread) LanguagePicker(from) { from = it }
                 MemoField(memo) { memo = it }
                 androidx.compose.material3.OutlinedButton(enabled = !reread, onClick = { AutoTranslate.setMemo(app, archiveId, memo); chat = true }, modifier = Modifier.fillMaxWidth()) { Text("AI 앱으로 대사만 번역 (말투가 더 자연스러움)") }
             }
@@ -334,7 +346,8 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
                                 l.ko, { v -> lines = lines.toMutableList().also { it[i] = l.copy(ko = v) } },
                                 label = { Text(l.source, maxLines = 2, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(),
                             )
-                            if (!l.drawn && l.source != AutoTranslate.UNREAD) Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!l.drawn && l.source != AutoTranslate.UNREAD && l.ko.isBlank()) Text("번역하지 못해 원본 그대로 뒀어요. 직접 적어 넣을 수 있어요.", style = MaterialTheme.typography.bodySmall)
+                            else if (!l.drawn && l.source != AutoTranslate.UNREAD) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("그림 위 글자라 안 넣었어요. 넣을까요?", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                 Switch(l.force, { v -> lines = lines.toMutableList().also { it[i] = l.copy(force = v) } })
                             }
