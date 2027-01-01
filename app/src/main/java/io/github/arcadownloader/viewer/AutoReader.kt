@@ -16,7 +16,7 @@ import java.io.IOException
 
 /** 글자 읽기: 일본어는 만화 전용 모델, 중국어·영어는 ML Kit. 언어를 모르면([fixed] = null) 첫 쪽들의 글자로 알아봄 */
 class AutoReader(private val models: AutoModels, private val fixed: Source?, private val tess: AutoTess) : AutoCloseable {
-    /** 정해진 언어 (아직 모르면 null) */
+    /** 가장 최근에 알아본 언어 (아직 모르면 null). 자동이면 쪽마다 새로 알아봄 — 표지만 일본어이고 본문은 태국어로 역식된 책도 있어서 */
     var source: Source? = fixed
         private set
     private val manga = mutableListOf<String>()
@@ -39,8 +39,9 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?, pri
 
     /** 이 쪽을 읽을 언어. 자동이면 큰 글자 덩어리 몇 개를 세 가지 인식으로 읽어 보고 정함 */
     suspend fun languageOf(page: Bitmap, items: List<AutoTypeset.Item>): Source {
-        source?.let { return it }
-        for (i in items.sortedByDescending { it.text.area }.take(6)) {
+        fixed?.let { return it }
+        manga.clear(); chinese.clear(); latin.clear(); rus.clear(); tha.clear()
+        for (i in items.sortedByDescending { it.text.area }.take(5)) {
             val c = crop(page, i.text, 0.06f)
             try {
                 manga += models.read(c).first
@@ -54,9 +55,11 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?, pri
                 }
             } finally { if (c !== page) c.recycle() }
         }
+        // 글자 덩어리가 너무 적은 쪽(효과음만 있는 쪽 등)은 앞 쪽 언어를 따름
+        val letters = (chinese + latin).sumOf { t -> t.count(Char::isLetter) } + tha.sumOf { it.first.count(Char::isLetter) }
+        if (manga.size < 2 || letters < 6) source?.let { return it }
         val guess = MachineTranslate.otherScript(latin, rus, tha, chinese) ?: MachineTranslate.decide(manga, chinese, latin)
-        // 덩어리가 너무 적으면 다음 쪽까지 보고 정함
-        if (manga.size >= 4) source = guess
+        source = guess
         return guess
     }
 
