@@ -54,7 +54,7 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?, pri
                 }
             } finally { if (c !== page) c.recycle() }
         }
-        val guess = MachineTranslate.otherScript(latin, rus, tha) ?: MachineTranslate.decide(manga, chinese, latin)
+        val guess = MachineTranslate.otherScript(latin, rus, tha, chinese + manga) ?: MachineTranslate.decide(manga, chinese, latin)
         // 덩어리가 너무 적으면 다음 쪽까지 보고 정함
         if (manga.size >= 4) source = guess
         return guess

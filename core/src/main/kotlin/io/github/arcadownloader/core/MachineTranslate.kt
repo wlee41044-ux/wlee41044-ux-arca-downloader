@@ -41,7 +41,12 @@ object MachineTranslate {
      * 키릴 문자를 로마자로 읽으면 「310H」「hhh00」처럼 숫자가 섞인 낱말이 많이 나옴 → 그러면 러시아어 확신 기준을 낮춤
      * (재요청 캡처: 러시아어 만화가 「SHYDAOHT OW 507」처럼 깨져 영어로 번역됨 — 깨진 글자 속 「Oh」 가 영어 단어로 세어졌음).
      */
-    fun otherScript(latin: List<String>, rus: List<Pair<String, Int>>, tha: List<Pair<String, Int>>): Source? {
+    fun otherScript(latin: List<String>, rus: List<Pair<String, Int>>, tha: List<Pair<String, Int>>, cjk: List<String> = emptyList()): Source? {
+        // 중국어·일본어 인식으로 한자·가나가 또렷이 읽히면 러시아어·태국어가 아님
+        // (재요청 캡처: 세로쓰기 중국어를 로마자로 읽으니 깨져 보여 러시아어로 잘못 정하고 엉터리 번역이 됨)
+        val c = cjk.joinToString("").filter(Char::isLetter)
+        val hanKana = c.count { it in '\u3041'..'\u30FA' || it in '\u4E00'..'\u9FFF' }
+        if (hanKana >= 8 && hanKana >= c.length * 0.4f) return null
         val garbled = garbledLatin(latin)
         val sureRus = rus.filter { it.second >= if (garbled) 40 else 65 }.joinToString("") { it.first }
         val cyr = sureRus.count(::isCyrillic)

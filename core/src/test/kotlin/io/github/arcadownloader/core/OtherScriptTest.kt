@@ -58,3 +58,11 @@ class GarbledTest {
         assertEquals(false, MachineTranslate.garbledLatin(listOf("Thanks everyone for the work, we are done here!", "Big brother Spot is so cool!", "I just don't want to keep anyone waiting")))
     }
 }
+
+class ChineseGuardTest {
+    @Test fun chineseIsNotRussian() {
+        val latin = listOf("4. na re 17 si ni I E", "[5 !]", "%*0-si T? N-si", "7' Rsa K.", "mu0i 'P' 3h9 w1b s1 h0 M L.", "p0t1ch si(h0r7i")
+        val rus = listOf("Вцш Ран КЕ" to 55, "Лоп ТЦ" to 50)
+        assertNull(MachineTranslate.otherScript(latin, rus, emptyList(), listOf("但我确定这可以让你变得很受欢迎", "你确定？每当人们看到这个大家伙", "他们都会躲得远远的")))
+    }
+}
