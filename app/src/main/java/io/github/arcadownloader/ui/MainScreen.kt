@@ -142,6 +142,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Lon
                     onRedownload = { vm.redownload(post, toast) },
                     onOpen = { openAlbum(context, post) },
                     onDelete = { vm.remove(post) },
+                    onArcaLogin = { vm.pendingRoute.value = Routes.ARCA_LOGIN },
                 )
             }
         }
@@ -357,7 +358,7 @@ private fun ReviewRow(post: PostEntity, onOpen: () -> Unit, onDelete: () -> Unit
 private val dateFormat = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
 
 @Composable
-private fun HistoryRow(post: PostEntity, onRedownload: () -> Unit, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun HistoryRow(post: PostEntity, onRedownload: () -> Unit, onOpen: () -> Unit, onDelete: () -> Unit, onArcaLogin: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -379,6 +380,10 @@ private fun HistoryRow(post: PostEntity, onRedownload: () -> Unit, onOpen: () ->
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                // 한국 접속에서 막힌 글(451)
+                if (post.status == PostStatus.FAILED && post.error?.contains("451)") == true) {
+                    OutlinedButton(onClick = onArcaLogin) { Text("아카라이브 로그인") }
                 }
                 Text("눌러서 다시 받기 (빠진 것만)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }

@@ -24,6 +24,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
 
 class CloudflareBlockedException : Exception("Cloudflare 확인 페이지가 떴습니다. 브라우저로 게시글을 한 번 열어본 뒤 다시 시도하세요.")
+/** 아카라이브가 접속한 나라(로그인했으면 계정의 국가 설정)를 보고 막은 글 (HTTP 451) */
+class RegionBlockedException(loggedIn: Boolean) : Exception(
+    if (loggedIn) "로그인한 계정으로도 막힌 글이에요 (451). 아카라이브 설정의 '국가 및 지역'을 확인해 주세요"
+    else "한국 접속에서 막힌 글이에요 (451). 아카라이브에 로그인해 두면 계정으로 열어요",
+)
 class NoImagesException : Exception("이미지를 찾지 못함 (사이트 구조 변경 가능성)")
 class PageRateLimitedException : Exception("요청이 너무 많아 게시글을 열 수 없음 (잠시 뒤 다시 시도하세요)")
 
@@ -51,6 +56,17 @@ data class PostInfo(
     val mediaClient: OkHttpClient? = null,
 )
 
+/** 앱에 로그인해 둔 아카라이브 계정. 로그인 없이 안 열리는 글에만 씀 */
+class ArcaAccount(
+    /** 로그인 쿠키를 보내는 클라이언트 */
+    val client: OkHttpClient,
+    val userAgent: String,
+    /** 로그인한 웹뷰로 글 열기 (Cloudflare 확인 등으로 [client] 로 안 될 때). 못 열면 null */
+    val open: suspend (url: String) -> Page?,
+) {
+    class Page(val status: Int, val html: String)
+}
+
 data class PostResult(
     val title: String,
     val downloaded: Int,
@@ -76,6 +92,8 @@ class PostDownloader(
     private val runner: RoundRunner = RoundRunner(maxRounds = 10, pauseMillis = 20_000),
     /** 이미 알고 있는 받을 것 (다른 사이트에서 [다운로드] 로 잡은 파일) — 있으면 분석 안 함 */
     private val preset: PostInfo? = null,
+    /** 아카라이브 계정 (로그인 안 했으면 null) */
+    private val arcaAccount: ArcaAccount? = null,
 ) {
     suspend fun download(
         postUrl: String,
@@ -150,20 +168,49 @@ class PostDownloader(
         ProgressTracker.update { it.copy(phase = Phase.ANALYZING, cooldownSeconds = 0) }
     }
 
-    /** 아카라이브: 앱 API(gallery-dl 방식) 먼저, 실패하면 HTML 파싱(예비) */
+    /** 아카라이브: 앱 API(gallery-dl 방식) 먼저, 실패하면 HTML 파싱(예비). 로그인해 뒀으면 예비는 계정으로 */
     private suspend fun fetchArca(url: String): PostInfo {
         val ref = ArcaApi.parsePostUrl(url)
+        var blocked = false
         if (ref != null) {
             try {
                 return fetchFromApi(ref.channel, ref.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                blocked = e is RegionBlockedException
                 Log.w(TAG, "API 실패, HTML 로 다시 시도: ${e.message}")
             }
         }
         ProgressTracker.update { it.copy(phase = Phase.ANALYZING, cooldownSeconds = 0) }
-        return fetchFromHtml(url, ref?.let { ArcaApi.referer(it.channel, it.id) } ?: url)
+        val referer = ref?.let { ArcaApi.referer(it.channel, it.id) } ?: url
+        if (arcaAccount != null) return fetchWithAccount(arcaAccount, url, referer)
+        if (blocked) throw RegionBlockedException(loggedIn = false)
+        return fetchFromHtml(url, referer)
+    }
+
+    /** 로그인해 둔 계정으로 글 페이지를 엶: 바로 받아 보고, 안 되면 웹뷰로 */
+    private suspend fun fetchWithAccount(account: ArcaAccount, url: String, referer: String): PostInfo {
+        val why = try {
+            fetchFromHtml(url, referer, account).let { if (it.files.isNotEmpty()) return it }
+            NoImagesException()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PageRateLimitedException) {
+            throw e
+        } catch (e: Exception) {
+            e
+        }
+        Log.w(TAG, "계정으로 바로 받기 실패, 웹뷰로: ${why.message}")
+        val page = account.open(url) ?: throw why
+        if (ArcaParser.isRegionBlocked(page.status, page.html)) throw RegionBlockedException(loggedIn = true)
+        if (page.status != 200) throw why
+        return htmlPost(page.html, url, referer)
+    }
+
+    private fun htmlPost(html: String, url: String, referer: String): PostInfo {
+        val (title, files) = ArcaParser.parseFiles(html, url)
+        return PostInfo(title = title, channel = ArcaApi.parsePostUrl(url)?.channel, files = files, referer = referer, fromApi = false)
     }
 
     /** API 가 429 를 주면 30 → 60 → 120초 간격으로 최대 5번 재시도 */
@@ -184,6 +231,7 @@ class PostDownloader(
                 ProgressTracker.update { it.copy(phase = Phase.ANALYZING, cooldownSeconds = 0) }
                 continue
             }
+            if (code != 200 && ArcaParser.isRegionBlocked(code, body)) throw RegionBlockedException(loggedIn = false)
             if (code != 200) throw IOException("API 실패 (HTTP $code) ${ArcaApi.errorMessage(body).orEmpty()}")
             val article = ArcaApi.parseArticle(body)
             val board = article.boardSlug ?: channel
@@ -199,13 +247,15 @@ class PostDownloader(
     }
 
     /** 예비용: 게시글 HTML 받아서 분석. 429 면 20초씩 쉬며 3번까지만 */
-    private suspend fun fetchFromHtml(url: String, referer: String): PostInfo {
+    private suspend fun fetchFromHtml(url: String, referer: String, account: ArcaAccount? = null): PostInfo {
+        val request = Http.pageRequest(url).let { r -> if (account == null) r else r.newBuilder().header("User-Agent", account.userAgent).build() }
         repeat(3) { attempt ->
             val (code, cfHeader, body) = withContext(Dispatchers.IO) {
-                client.newCall(Http.pageRequest(url)).await().use { r ->
+                (account?.client ?: client).newCall(request).await().use { r ->
                     Triple(r.code, r.header("cf-mitigated"), r.body?.string().orEmpty())
                 }
             }
+            if (ArcaParser.isRegionBlocked(code, body)) throw RegionBlockedException(loggedIn = account != null)
             if (CloudflareDetector.isChallenge(code, cfHeader, body)) throw CloudflareBlockedException()
             if (code == 429) {
                 if (attempt == 2) throw PageRateLimitedException()
@@ -218,14 +268,7 @@ class PostDownloader(
             }
             if (code == 404) throw IOException("게시글이 없거나 삭제됨 (404)")
             if (code !in 200..299) throw IOException("게시글을 열 수 없음 (HTTP $code)")
-            val parsed = ArcaParser.parse(body, url)
-            return PostInfo(
-                title = parsed.title,
-                channel = ArcaApi.parsePostUrl(url)?.channel,
-                files = parsed.images.map { MediaCandidate(it) },
-                referer = referer,
-                fromApi = false,
-            )
+            return htmlPost(body, url, referer)
         }
         throw PageRateLimitedException()
     }

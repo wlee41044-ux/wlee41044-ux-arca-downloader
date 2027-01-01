@@ -50,10 +50,13 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> Unit, onTeraBoxLogin: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> Unit, onTeraBoxLogin: () -> Unit, onArcaLogin: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var teraLoggedIn by remember { mutableStateOf(io.github.arcadownloader.source.TeraBoxSession.isLoggedIn()) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var arcaLoggedIn by remember { mutableStateOf(io.github.arcadownloader.source.ArcaSession.isLoggedIn(appContext)) }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        arcaLoggedIn = io.github.arcadownloader.source.ArcaSession.isLoggedIn(appContext)
         teraLoggedIn = io.github.arcadownloader.source.TeraBoxSession.isLoggedIn()
         onPauseOrDispose {}
     }
@@ -157,6 +160,24 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenAccounts: () -> 
                         onClick = { margin.toIntOrNull()?.let { vm.setDriveMargin(it) } },
                         enabled = margin.toIntOrNull() != null && margin.toIntOrNull() != settings.driveMarginMb,
                     ) { Text("저장") }
+                }
+            }
+
+            SettingsSection("아카라이브") {
+                Text(if (arcaLoggedIn) "로그인됨" else "로그인 안 됨")
+                Hint(
+                    "한국 접속에서 막힌 글(451)은 로그인해 두면 내 계정으로 열어서 받아요. 계정의 '국가 및 지역' 설정을 그대로 따르고, " +
+                        "다른 글은 지금처럼 로그인 없이 받아요. 로그인 상태는 이 폰에만 남고 비밀번호는 저장하지 않아요.",
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!arcaLoggedIn) Button(onClick = onArcaLogin) { Text("아카라이브 로그인") }
+                    else {
+                        OutlinedButton(onClick = onArcaLogin) { Text("계정 화면 열기") }
+                        OutlinedButton(onClick = {
+                            io.github.arcadownloader.source.ArcaSession.logout(appContext)
+                            arcaLoggedIn = io.github.arcadownloader.source.ArcaSession.isLoggedIn(appContext)
+                        }) { Text("로그아웃") }
+                    }
                 }
             }
 

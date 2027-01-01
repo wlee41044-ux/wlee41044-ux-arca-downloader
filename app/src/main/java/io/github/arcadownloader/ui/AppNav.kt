@@ -24,6 +24,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val ACCOUNTS = "accounts"
     const val TERABOX_LOGIN = "terabox-login"
+    const val ARCA_LOGIN = "arca-login"
     const val REVIEW = "review/{postId}"
     fun review(postId: Long) = "review/$postId"
     const val ARCHIVE = "archive/{archiveId}"
@@ -115,10 +116,14 @@ fun AppNav(vm: MainViewModel) {
                 onBack = { nav.popBackStack() },
                 onOpenAccounts = { nav.navigate(Routes.ACCOUNTS) },
                 onTeraBoxLogin = { nav.navigate(Routes.TERABOX_LOGIN) },
+                onArcaLogin = { nav.navigate(Routes.ARCA_LOGIN) },
             )
         }
         composable(Routes.TERABOX_LOGIN) {
             TeraBoxLoginScreen(onDone = { if (nav.currentDestination?.route == Routes.TERABOX_LOGIN) nav.popBackStack() })
+        }
+        composable(Routes.ARCA_LOGIN) {
+            ArcaLoginScreen(onDone = { if (nav.currentDestination?.route == Routes.ARCA_LOGIN) nav.popBackStack() })
         }
         composable(Routes.ACCOUNTS) {
             AccountsScreen(onBack = { nav.popBackStack() })

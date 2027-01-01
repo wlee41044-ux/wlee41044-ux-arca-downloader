@@ -54,6 +54,31 @@ class ArcaParserTest {
     }
 
     @Test
+    /** 웹 글 페이지도 앱 API 처럼: 원본 확장자(data-orig) 먼저, 바깥 사진·이모티콘·중복 제외 */
+    fun pageFilesLikeApi() {
+        val (title, files) = ArcaParser.parseFiles(res("article_basic.html"), "https://arca.live/b/photo/123")
+        assertEquals("오늘 찍은 사진 모음", title)
+        assertEquals(
+            listOf("aaaa1111.jpg", "bbbb2222.png", "cccc3333.gif", "dddd4444.webp"),
+            files.map { it.url.substringBefore('?').substringAfterLast('/') },
+        )
+        assertEquals("https://ac-p1.namu.la/20241201sac/aaaa1111.jpg?type=orig&expires=1733100000&key=K1", files[0].url)
+        assertTrue(files[2].fallbacks.single().contains("cccc3333.mp4"))
+        // video 안의 source 처럼 API 방식으로 덜 찾는 모양이면 예전 방식으로
+        assertEquals(2, ArcaParser.parseFiles(res("article_no_og.html")).second.size)
+    }
+
+    @Test
+    /** 나라 때문에 막힌 글 알아보기 (본문에 같은 말이 있는 평범한 글은 아님) */
+    fun regionBlocked() {
+        assertTrue(ArcaParser.isRegionBlocked(451, ""))
+        assertTrue(ArcaParser.isRegionBlocked(403, "{\"message\":\"이 콘텐츠는 해당 국가에서 이용할 수 없습니다.\"}"))
+        assertTrue(ArcaParser.isRegionBlocked(200, "<body><p>이 콘텐츠는 해당 국가에서 이용할 수 없습니다</p></body>"))
+        assertFalse(ArcaParser.isRegionBlocked(200, "<div class=\"fr-view article-content\">이 콘텐츠는 해당 국가에서 이용할 수 없습니다 뜨는 사람?</div>"))
+        assertFalse(ArcaParser.isRegionBlocked(404, "없는 글"))
+    }
+
+    @Test
     /** 이미지가 없으면 빈 목록 */
     fun noImagesGivesEmptyList() {
         val post = ArcaParser.parse(res("article_no_images.html"))

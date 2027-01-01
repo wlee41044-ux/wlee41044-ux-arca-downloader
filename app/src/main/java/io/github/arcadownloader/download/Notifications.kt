@@ -141,7 +141,7 @@ object Notifications {
         notify(context, ID_RESULT_BASE + postId.toInt(), n)
     }
 
-    fun postFailed(context: Context, postId: Long, url: String, title: String?, message: String, offerBrowser: Boolean) {
+    fun postFailed(context: Context, postId: Long, url: String, title: String?, message: String, offerBrowser: Boolean, offerArcaLogin: Boolean = false) {
         val b = NotificationCompat.Builder(context, CHANNEL_RESULT)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle("실패: ${title ?: url}")
@@ -157,6 +157,11 @@ object Notifications {
             )
             b.addAction(0, "브라우저로 열기", browser)
             b.setContentIntent(browser)
+        }
+        if (offerArcaLogin) {
+            val login = routeIntent(context, 5, "arca-login")
+            b.addAction(0, "아카라이브 로그인", login)
+            b.setContentIntent(login)
         }
         notify(context, ID_RESULT_BASE + postId.toInt(), b.build())
     }

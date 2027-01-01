@@ -49,6 +49,31 @@ object ArcaParser {
         return ParsedPost(title = parseTitle(doc), images = parseImages(doc))
     }
 
+    /**
+     * 웹 글 페이지에서 받을 파일 목록. 본문 HTML 은 앱 API 의 content 와 같은 모양이라 같은 방식(원본 확장자·gif 확인)으로 뽑고,
+     * 그렇게 못 찾으면 [parseImages].
+     */
+    fun parseFiles(html: String, pageUrl: String = "https://arca.live/"): Pair<String?, List<MediaCandidate>> {
+        val doc = Jsoup.parse(html, pageUrl)
+        val plain = parseImages(doc).map { MediaCandidate(it) }
+        for (selector in BODY_SELECTORS) {
+            val body = doc.selectFirst(selector)?.clone() ?: continue
+            body.select(EMOTICON_SELECTOR).remove()
+            val files = ArcaApi.extractFiles(body.outerHtml()).filter { f ->
+                runCatching { URI(f.url).host?.lowercase()?.let(::isImageHost) }.getOrNull() == true
+            }
+            if (files.isNotEmpty() && files.size >= plain.size) return parseTitle(doc) to files
+        }
+        return parseTitle(doc) to plain
+    }
+
+    /** 접속한 나라(로그인했으면 계정의 국가 설정) 때문에 막힌 글인지 */
+    fun isRegionBlocked(statusCode: Int, body: String): Boolean =
+        statusCode == 451 || (statusCode != 200 || !BODY_CLASS.containsMatchIn(body)) && REGION_TEXT.containsMatchIn(body)
+
+    private val BODY_CLASS = Regex("""class="[^"]*\b(?:article-body|article-content|fr-view)\b""")
+    private val REGION_TEXT = Regex("""해당\s*국가에서\s*(는\s*)?이용할\s*수\s*없""")
+
     fun parseTitle(doc: Document): String? {
         val og = doc.selectFirst("meta[property=og:title]")?.attr("content")
             ?.let { cleanTitle(it) }

@@ -1,10 +1,6 @@
 package io.github.arcadownloader.source
 
-import android.webkit.CookieManager
 import io.github.arcadownloader.core.TeraBox
-import okhttp3.Cookie
-import okhttp3.CookieJar
-import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 
 /**
@@ -20,7 +16,7 @@ object TeraBoxSession {
     const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private val COOKIE_URLS = listOf(TeraBox.BASE, "https://terabox.com", "https://www.1024terabox.com", "https://www.terabox.app")
 
-    private fun manager(): CookieManager? = runCatching { CookieManager.getInstance() }.getOrNull()
+    private fun manager() = WebCookies.manager()
 
     /** 로그인 쿠키(ndus)가 있나 */
     fun isLoggedIn(): Boolean = manager()?.getCookie(TeraBox.BASE)?.contains("ndus=") == true
@@ -38,37 +34,10 @@ object TeraBoxSession {
         return isLoggedIn()
     }
 
-    fun logout() {
-        val cm = manager() ?: return
-        for (u in COOKIE_URLS) {
-            val raw = cm.getCookie(u) ?: continue
-            for (name in raw.split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }) {
-                for (domain in listOf("", "; Domain=.terabox.com")) {
-                    cm.setCookie(u, "$name=; Max-Age=0; Path=/$domain")
-                }
-            }
-        }
-        cm.flush()
-    }
+    fun logout() = WebCookies.clear(COOKIE_URLS, ".terabox.com")
 
     /** 웹뷰 쿠키를 쓰는 OkHttp 클라이언트 */
-    fun client(base: OkHttpClient): OkHttpClient = base.newBuilder().cookieJar(WebViewCookieJar()).build()
-
-    private class WebViewCookieJar : CookieJar {
-        override fun loadForRequest(url: HttpUrl): List<Cookie> {
-            val raw = manager()?.getCookie(url.toString()) ?: return emptyList()
-            return raw.split(';').mapNotNull { part ->
-                val name = part.substringBefore('=').trim()
-                val value = part.substringAfter('=', "").trim()
-                if (name.isEmpty()) null
-                else runCatching { Cookie.Builder().name(name).value(value).domain(url.host).path("/").build() }.getOrNull()
-            }
-        }
-
-        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-            val cm = manager() ?: return
-            // 로그인 쿠키(ndus)는 덮어쓰지 않는다 (공유 페이지가 빈 값으로 지우는 일 방지)
-            for (c in cookies) if (c.name != "ndus") cm.setCookie(url.toString(), c.toString())
-        }
-    }
+    fun client(base: OkHttpClient): OkHttpClient =
+        // 로그인 쿠키(ndus)는 덮어쓰지 않는다 (공유 페이지가 빈 값으로 지우는 일 방지)
+        base.newBuilder().cookieJar(WebCookies.Jar(keep = setOf("ndus"))).build()
 }

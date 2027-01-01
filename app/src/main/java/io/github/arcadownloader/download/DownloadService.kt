@@ -169,6 +169,7 @@ class DownloadService : Service() {
                     teraClient = io.github.arcadownloader.source.TeraBoxSession.client(app.http),
                     teraLoggedIn = withContext(Dispatchers.Main) { io.github.arcadownloader.source.TeraBoxSession.isLoggedIn() },
                     onTeraSubfolders = { urls -> for (u in urls) app.enqueueIfNew(u) },
+                    arcaAccount = io.github.arcadownloader.source.ArcaSession.account(this@DownloadService, app.http),
                     preset = if (io.github.arcadownloader.core.UrlExtractor.isSite(post.url)) SiteJobs.postInfo(this@DownloadService, post.url) else null,
                 )
                 val dir = PendingFiles.dir(this@DownloadService, post.id)
@@ -222,6 +223,7 @@ class DownloadService : Service() {
                 Notifications.postFailed(
                     this@DownloadService, post.id, post.url, title, message,
                     offerBrowser = e is CloudflareBlockedException,
+                    offerArcaLogin = e is RegionBlockedException,
                 )
             }
         }
