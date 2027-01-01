@@ -156,7 +156,14 @@ object AutoTypeset {
         val mask = dilate(strokes, w, h, max(2, (2.5f * unit).roundToInt()))
         if (full != null) for (i in mask.indices) if (!full[i]) mask[i] = false
         if (mask.none { it }) return null
-        inpaint(p, mask)
+        // 바탕이 한 가지 색이면 그 색으로 깨끗이 칠함 (흐린 획 가장자리가 얼룩으로 번지지 않게), 아니면 주변으로 메움
+        var near = 0
+        var flat = 0
+        val inZone = BooleanArray(w * h).also { fill(it, w, h, zone) }
+        for (i in inZone.indices) if (inZone[i] && !mask[i] && !wall[i] && (full == null || full[i])) { near++; if (dist(p.d[i], bg) <= 12) flat++ }
+        if (flat >= near * 0.9f) {
+            for (i in mask.indices) if (mask[i] || (inZone[i] && !wall[i] && (full == null || full[i]))) p.d[i] = (255 shl 24) or bg
+        } else inpaint(p, mask)
         val layout = if (full != null) inscribed(full, w, h, text, shared) else widen(p, text, bg)
         return Erased(layout, dark, outline = false)
     }
