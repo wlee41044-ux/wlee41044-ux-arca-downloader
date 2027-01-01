@@ -37,6 +37,8 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          # 라이브러리 목록만 바뀌었으면 예전에 받아 둔 것을 씀 (다시 받다 실패하지 않게)
+          restore-keys: robolectric-
 
       # versionCode 는 빌드마다 자동 증가(run_number), versionName 은 태그 기준
       - name: 버전 정하기
