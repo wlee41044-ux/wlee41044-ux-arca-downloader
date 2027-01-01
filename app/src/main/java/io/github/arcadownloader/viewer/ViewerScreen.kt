@@ -29,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,7 @@ import io.github.arcadownloader.data.ArchivePost
 import io.github.arcadownloader.drive.DriveApi
 import io.github.arcadownloader.ui.openDriveUrl
 import java.io.File
+import kotlinx.coroutines.launch
 
 /** 전체 화면 뷰어: 좌우로 넘기기, 핀치/두 번 탭 확대, [드라이브 앱에서 열기] */
 @Composable
@@ -69,6 +71,14 @@ fun ViewerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val app = io.github.arcadownloader.ArcaApp.from(context)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val version by Translations.version.collectAsState()
+    /** 텔레그램 번역본으로 바꾼 쪽들 */
+    val replaced by androidx.compose.runtime.produceState(emptySet<Long>(), version, images) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Translations.originals(app, post.id).keys.toSet() }
+    }
+    var restoring by remember { mutableStateOf(false) }
     val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))) { images.size }
     LaunchedEffect(pager, images) {
         snapshotFlow { pager.currentPage }.collect { page ->
@@ -130,6 +140,24 @@ fun ViewerDialog(
                     ) { Text("드라이브 앱에서 열기") }
                 }
             }
+            // 지금 보는 쪽이 번역본이면 바로 원본으로
+            val shown = images.getOrNull(pager.currentPage)
+            if (shown != null && shown.id in replaced) OutlinedButton(
+                enabled = !restoring,
+                onClick = {
+                    restoring = true
+                    scope.launch {
+                        val note = try {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TranslationUpload.restorePage(app, post.id, shown.id) }
+                            "원본으로 돌렸어요"
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "못 돌렸어요: ${e.message?.take(60)}" }
+                        restoring = false
+                        android.widget.Toast.makeText(app, note, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.Black.copy(alpha = 0.6f), contentColor = Color.White),
+                modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp),
+            ) { Text(if (restoring) "돌리는 중…" else "이 쪽 원본으로 되돌리기") }
         }
     }
 }

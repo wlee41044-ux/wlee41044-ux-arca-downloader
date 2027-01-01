@@ -64,9 +64,9 @@ object TranslationUpload {
                 val sent = tg.sendDocuments(chatId, listOf(file), if (k == 0) "[번역본] ${post.title}" else null).first()
                 val ref = "tg:${sent.first}" + (sent.second?.let { ":$it" } ?: "")
                 img.driveFileId?.let { Translations.rememberOriginal(app, id, imageId, it, img.size) }
-                dao.replaceFile(imageId, ref, file.length())
                 // 뷰어 임시 저장소의 원본을 지워 다음에 번역본을 받게
                 File(ViewCache.dir(app, id), img.fileName).delete()
+                dao.replaceFile(imageId, ref, file.length())
                 file.delete()
                 done++
                 delay(Telegram.pauseAfter(1))
@@ -82,8 +82,9 @@ object TranslationUpload {
     suspend fun restorePage(app: ArcaApp, archiveId: Long, imageId: Long) = lock.withLock {
         val dao = app.database.archiveDao()
         Translations.originals(app, archiveId)[imageId]?.let { orig ->
-            dao.replaceFile(imageId, orig.first, orig.second)
+            // 먼저 지우고 기록을 바꿈 (기록이 바뀌면 열려 있는 화면이 바로 원본을 다시 받으므로)
             dao.images(archiveId).firstOrNull { it.id == imageId }?.let { File(ViewCache.dir(app, archiveId), it.fileName).delete() }
+            dao.replaceFile(imageId, orig.first, orig.second)
         }
         Translations.clearPage(app, archiveId, imageId)
     }
@@ -94,8 +95,8 @@ object TranslationUpload {
         val images = dao.images(archiveId).associateBy { it.id }
         for ((imageId, orig) in Translations.originals(app, archiveId)) {
             val img = images[imageId] ?: continue
-            dao.replaceFile(imageId, orig.first, orig.second)
             File(ViewCache.dir(app, archiveId), img.fileName).delete()
+            dao.replaceFile(imageId, orig.first, orig.second)
         }
         // 자동 번역한 제목이면 원래 제목으로 (그 뒤 사용자가 직접 바꾼 제목은 그대로 둠)
         val dir = Translations.dir(app, archiveId)

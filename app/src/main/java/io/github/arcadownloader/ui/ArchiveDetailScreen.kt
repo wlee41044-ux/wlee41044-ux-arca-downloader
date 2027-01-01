@@ -68,6 +68,7 @@ import io.github.arcadownloader.viewer.ImageLoad
 import io.github.arcadownloader.viewer.LoadOverlay
 import io.github.arcadownloader.viewer.ViewerDialog
 import io.github.arcadownloader.viewer.ViewerViewModel
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,6 +108,36 @@ fun ArchiveDetailScreen(
     }
 
     LaunchedEffect(archiveId) { vm.touch(archiveId) }
+    // 번역본 ↔ 원본으로 파일이 바뀐 쪽은 열려 있는 화면에서도 새로 받음
+    LaunchedEffect(images) { viewer.sync(images) }
+    val trVersion by io.github.arcadownloader.viewer.Translations.version.collectAsState()
+    val translatedPages by androidx.compose.runtime.produceState(0, archiveId, trVersion) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { io.github.arcadownloader.viewer.Translations.counts(context)[archiveId] ?: 0 }
+    }
+    var editing by remember { mutableStateOf(false) }
+    var restoringAll by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    if (editing) AutoEditDialog(archiveId) { editing = false }
+    if (restoringAll) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { restoringAll = false },
+        title = { Text("책 전체를 원본으로 돌릴까요?") },
+        text = { Text("번역본 ${translatedPages}쪽을 지우고 원본으로 되돌려요. 다시 보려면 새로 번역해야 해요.") },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                restoringAll = false
+                scope.launch {
+                    val note = try {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            io.github.arcadownloader.viewer.TranslationUpload.restore(io.github.arcadownloader.ArcaApp.from(context), archiveId)
+                        }
+                        "원본으로 돌렸어요"
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "못 돌렸어요: ${e.message?.take(60)}" }
+                    Toast.makeText(context, note, Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("원본으로") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { restoringAll = false }) { Text("취소") } },
+    )
     LaunchedEffect(message) {
         message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show(); vm.message.value = null }
     }
@@ -155,7 +186,11 @@ fun ArchiveDetailScreen(
                         OutlinedButton(onClick = {
                             ArchiveViewModel.translateRequest.value = listOf(p.id)
                             onBack()
-                        }) { Text("번역하기 (ZIP·이미지 시트)") }
+                        }) { Text("번역하기 (자동 역식·ZIP)") }
+                    }
+                    if (translatedPages > 0) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { editing = true }) { Text("대사 고치기 · 쪽마다 원본으로") }
+                        OutlinedButton(onClick = { restoringAll = true }) { Text("책 전체 원본으로") }
                     }
                     if (drive && (viewerReauth || vm.needsReauth(p, accounts))) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {

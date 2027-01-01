@@ -146,6 +146,15 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         if (p.storage == ArchiveStorage.DRIVE_ZIP) loadZip(p) else startWorkers()
     }
 
+    /** 보관함 기록에서 파일이 바뀐 쪽(번역본 ↔ 원본)만 다시 받음. 같은 텔레그램 메시지의 파일 번호만 바뀐 것은 그대로 */
+    fun sync(now: List<ArchiveImage>) {
+        fun key(ref: String?) = Telegram.parseRef(ref)?.first?.toString() ?: ref
+        for (n in now) {
+            val old = images[n.idx] ?: continue
+            if (old.id == n.id && old.driveFileId != null && key(old.driveFileId) != key(n.driveFileId)) reload(n.id)
+        }
+    }
+
     /** 쪽의 파일이 바뀜(번역본 → 원본): 보관함 기록을 다시 읽어 새로 받음 */
     fun reload(imageId: Long) = viewModelScope.launch {
         val img = dao.images(archiveId).firstOrNull { it.id == imageId } ?: return@launch
