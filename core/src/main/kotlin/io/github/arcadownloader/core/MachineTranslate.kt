@@ -20,6 +20,14 @@ object MachineTranslate {
         TH("태국어", "TH", "th"),
     }
 
+    /** 로마자로 읽은 글이 깨졌는지: 글자·숫자가 섞인 낱말(「310H」「79k」)이 많으면 영어가 아님 */
+    fun garbledLatin(latin: List<String>): Boolean {
+        val tokens = latin.joinToString(" ").split(Regex("[^A-Za-z0-9]+")).filter { it.length >= 2 }
+        if (tokens.size < 6) return false
+        val mixed = tokens.count { t -> t.any(Char::isDigit) && t.any(Char::isLetter) }
+        return mixed >= 3 && mixed >= tokens.size * 0.15f
+    }
+
     /** 가로로 읽는 언어 (일본어·중국어 말고는 줄을 띄어서 이어 붙임) */
     val Source.spaced get() = this != Source.JA && this != Source.ZH
 
@@ -29,17 +37,21 @@ object MachineTranslate {
 
     /**
      * 러시아어·태국어 알아보기. ML Kit 은 키릴·태국 문자를 못 읽어서 Tesseract(러시아어 [rus], 태국어 [tha]: 글자, 확신 0~100)로 읽은 것으로 봄.
-     * 흔한 영어 단어가 보이면 영어로 두고(null), 확신 높은 키릴·태국 글자가 충분할 때만.
+     * 흔한 영어 단어가 꽤 보이면 영어로 두고(null), 확신 높은 키릴·태국 글자가 충분할 때만.
+     * 키릴 문자를 로마자로 읽으면 「310H」「hhh00」처럼 숫자가 섞인 낱말이 많이 나옴 → 그러면 러시아어 확신 기준을 낮춤
+     * (재요청 캡처: 러시아어 만화가 「SHYDAOHT OW 507」처럼 깨져 영어로 번역됨 — 깨진 글자 속 「Oh」 가 영어 단어로 세어졌음).
      */
     fun otherScript(latin: List<String>, rus: List<Pair<String, Int>>, tha: List<Pair<String, Int>>): Source? {
-        val sureRus = rus.filter { it.second >= 65 }.joinToString("") { it.first }
+        val garbled = garbledLatin(latin)
+        val sureRus = rus.filter { it.second >= if (garbled) 40 else 65 }.joinToString("") { it.first }
         val cyr = sureRus.count(::isCyrillic)
         val sureTha = tha.filter { it.second >= 55 }.joinToString("") { it.first }
         val thai = sureTha.count(::isThai)
-        val english = latin.joinToString(" ").lowercase().split(Regex("[^a-z']+")).count { it in ENGLISH }
+        val tokens = latin.joinToString(" ").lowercase().split(Regex("[^a-z0-9']+")).filter { it.isNotBlank() }
+        val english = tokens.count { it in ENGLISH }
         return when {
             thai >= 10 && thai >= sureTha.count(Char::isLetter) * 0.7f -> Source.TH
-            english >= 3 -> null
+            !garbled && english >= 3 && english >= tokens.size * 0.12f -> null
             cyr >= 10 && cyr >= sureRus.count(Char::isLetter) * 0.8f -> Source.RU
             else -> null
         }

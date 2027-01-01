@@ -26,6 +26,11 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?, pri
     private val tha = mutableListOf<Pair<String, Int>>()
     /** Tesseract 를 못 받았으면 러시아어·태국어 알아보기는 건너뜀 */
     private var tessOk = true
+    /** 러시아어·태국어 알아보기를 못 한 까닭 (한 번 알림) */
+    var tessError: String? = null
+        private set
+    /** 영어로 정했는데 읽은 글이 깨져 보임 → 원문 언어를 직접 고르라고 알림 */
+    val doubtfulEnglish get() = source == Source.EN && MachineTranslate.garbledLatin(latin)
     private val opened = mutableMapOf<Source, TextRecognizer>()
 
     private fun client(s: Source) = opened.getOrPut(if (s == Source.ZH) Source.ZH else Source.JA) {
@@ -45,7 +50,7 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?, pri
                     rus += tess.read(c, "rus")
                     tha += tess.read(c, "tha")
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-                    android.util.Log.w("AutoReader", "Tesseract 못 씀", e); tessOk = false
+                    android.util.Log.w("AutoReader", "Tesseract 못 씀", e); tessOk = false; tessError = e.message?.take(80) ?: e.javaClass.simpleName
                 }
             } finally { if (c !== page) c.recycle() }
         }

@@ -45,3 +45,16 @@ class CoverTest {
         org.junit.Assert.assertTrue("$g", g.l <= 70f && g.t <= 40f && g.b >= 190f && g.r >= 144f)
     }
 }
+
+class GarbledTest {
+    private val garbage = listOf("SHYDAOHT OW 507, HD 310H(F.N. I 38< '0 N.F.U.H.P.", "Ran 0 ROh ren hou", "' 0h [: ng 79k- [: 1 3h [ 1 hh o35- [ r 'long I", "Tak oh 0h Lxks, 35108h9 chas? 0h9, h0h kidlh0so5o2 h080s F08")
+
+    @Test fun russianReadAsLatinIsNotEnglish() {
+        assertEquals(true, MachineTranslate.garbledLatin(garbage))
+        assertEquals(Source.RU, MachineTranslate.otherScript(garbage, listOf("ВСЕМ СПАСИБО ЗА РАБОТУ" to 52, "БРАТЕЦ СПОТ ТАКОЙ КЛАССНЫЙ" to 48), emptyList()))
+    }
+
+    @Test fun realEnglishIsNotGarbled() {
+        assertEquals(false, MachineTranslate.garbledLatin(listOf("Thanks everyone for the work, we are done here!", "Big brother Spot is so cool!", "I just don't want to keep anyone waiting")))
+    }
+}

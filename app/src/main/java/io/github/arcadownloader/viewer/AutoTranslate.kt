@@ -233,7 +233,12 @@ object AutoTranslate {
                         report(done, pages.size, "${img.idx}쪽 글자 읽는 중")
                         // 전에 읽고 번역까지 한 쪽이면 다시 번역하지 않음 (글자 수 아끼기)
                         ready += Page(img, file, known ?: analyze(file, models, reader))
-                        if (!told) reader.source?.let { told = true; note("${it.label}로 감지했어요") }
+                        if (!told) reader.source?.let {
+                            told = true
+                            note("${it.label}로 감지했어요")
+                            reader.tessError?.let { e -> note("러시아어·태국어 글자 읽기 파일을 못 받아 그 두 언어는 알아보지 못했어요 ($e)") }
+                            if (reader.doubtfulEnglish) note("읽은 글자가 깨져 보여요. 영어가 아니면 멈추고 원문 언어(러시아어 등)를 직접 골라 [다시 읽기]로 해 주세요")
+                        }
                     } catch (e: CancellationException) { throw e } catch (e: Exception) {
                         Log.w(WORK, "읽기 실패 ${img.idx}", e)
                         failed++; note("${img.idx}쪽 실패: ${e.message?.take(80) ?: e.javaClass.simpleName}")
