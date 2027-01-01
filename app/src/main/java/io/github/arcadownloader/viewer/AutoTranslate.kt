@@ -16,6 +16,7 @@ import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.AutoTypeset
 import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.core.MachineTranslate
+import io.github.arcadownloader.core.TitleText
 import io.github.arcadownloader.data.ArchiveImage
 import io.github.arcadownloader.data.ArchivePost
 import io.github.arcadownloader.data.ArchiveStorage
@@ -49,6 +50,41 @@ object AutoTranslate {
     internal const val WORK = "auto-typeset"
     /** 한 번에 모아 번역하는 쪽 수 (요청 횟수 한도를 아끼고 말투가 이어지게) */
     private const val CHUNK = 8
+
+    /** 제목만 번역 (사이트 이름도 뗌) */
+    fun startTitles(context: Context, ids: List<Long>) {
+        if (ids.isEmpty()) return
+        if (state.value?.finished != false) state.value = State("제목 ${ids.size}개 번역")
+        val req = OneTimeWorkRequestBuilder<AutoTranslateWorker>()
+            .setInputData(workDataOf("ids" to ids.toLongArray(), "titles" to true))
+            .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+    }
+
+    /**
+     * 책 제목 번역: 퍼온 사이트 이름을 떼고 가운데 부분만 번역 ([서클]·by 작가는 그대로). 바꿨으면 새 제목.
+     * 원래 제목은 original-title.txt, 번역한 제목은 translated-title.txt ([번역 지우기] 때 되돌리기용)
+     */
+    internal suspend fun translateTitle(app: ArcaApp, post: ArchivePost, book: MachineTranslate.Source?, translators: AutoTranslators): String? {
+        val now = app.database.archiveDao().get(post.id)?.title ?: return null
+        val cleaned = TitleText.clean(now, post.postUrl)
+        val p = TitleText.split(cleaned)
+        val lang = TitleText.language(p.body, book)
+        val next = if (lang == null) cleaned else {
+            translators.from = lang
+            val ko = translators.translate(listOf(p.body), emptyList(), "").first.first()
+            if (ko.isBlank()) cleaned else p.before + ko + p.after
+        }
+        if (next == now) return null
+        val dir = Translations.dir(app, post.id).apply { mkdirs() }
+        if (lang != null) {
+            File(dir, "original-title.txt").let { if (!it.exists()) it.writeText(cleaned) }
+            File(dir, "translated-title.txt").writeText(next)
+        }
+        app.database.archiveDao().setTitle(post.id, next)
+        return next
+    }
 
     /** [from] = 원문 언어 (null = 책마다 자동 감지). [onlyPage] = 그 순서(1부터)의 쪽만 새로 해 봄 (0 = 책 전체) */
     fun start(context: Context, ids: List<Long>, from: MachineTranslate.Source?, onlyPage: Int = 0) {
@@ -188,6 +224,9 @@ object AutoTranslate {
                     if (p.file.parentFile == work && post.storage != ArchiveStorage.DRIVE_ZIP) p.file.delete()
                 }
             }
+            if (onlyPage == 0 && done > 0) try {
+                translateTitle(app, post, reader.source, translators)?.let { note("제목: ${it.take(40)}") }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(WORK, "제목 실패", e); note("제목은 번역하지 못했어요: ${e.message?.take(60)}") }
             note("「${post.title.take(24)}」 끝" + (if (silent > 0) " · 바꿀 대사가 없는 쪽 $silent" else "") + if (failed > 0) " · 실패 ${failed}쪽(다시 하면 그 쪽만 해요)" else "")
         } finally {
             reader.close()
@@ -256,6 +295,22 @@ class AutoTranslateWorker(context: Context, params: WorkerParameters) : Coroutin
         set(st)
         runCatching { setForeground(getForegroundInfo()) }
         val cfg = app.settings.autoTr.first()
+        if (inputData.getBoolean("titles", false)) {
+            try {
+                AutoTranslators(app.http, cfg, note).use { translators ->
+                    var changed = 0
+                    for ((i, id) in ids.withIndex()) {
+                        val post = app.database.archiveDao().get(id) ?: continue
+                        set(st.copy(title = "제목 번역", done = i, total = 0, message = "${i + 1}/${ids.size} ${post.title.take(30)}"))
+                        AutoTranslate.translateTitle(app, post, null, translators)?.let { changed++; note(it.take(40)) }
+                    }
+                    set(st.copy(message = "제목 ${changed}개를 바꿨어요" + if (changed < ids.size) " (나머지는 이미 한글이거나 로마자 제목)" else "", finished = true))
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                set(st.copy(message = "멈췄어요: ${e.message ?: e.javaClass.simpleName}", finished = true))
+            }
+            return@withContext Result.success()
+        }
         try {
             AutoModels.open(app) { set(st.copy(message = it)) }.use { models ->
                 AutoTranslators(app.http, cfg, note).use { translators ->

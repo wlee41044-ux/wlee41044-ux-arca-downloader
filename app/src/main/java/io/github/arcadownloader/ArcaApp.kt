@@ -2,6 +2,7 @@ package io.github.arcadownloader
 
 import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import io.github.arcadownloader.data.AppDatabase
 import io.github.arcadownloader.data.PostEntity
@@ -27,6 +28,18 @@ class ArcaApp : Application(), coil.ImageLoaderFactory {
             runCatching { settings.dropOldAiKeys() }
             java.io.File(filesDir, "translations").listFiles()?.forEach { d ->
                 d.listFiles()?.filter { it.name.endsWith(".json") || it.name == "log.txt" }?.forEach { it.delete() }
+            }
+            // 이미 저장된 제목의 퍼온 사이트 이름 떼기 (한 번만, 바꾸기 전 제목은 파일에 남김)
+            runCatching {
+                val mark = java.io.File(filesDir, "titles-before-clean.txt")
+                if (!mark.exists()) {
+                    val dao = database.archiveDao()
+                    val changes = dao.observeDone().first().mapNotNull { p ->
+                        io.github.arcadownloader.core.TitleText.clean(p.title, p.postUrl).takeIf { it != p.title }?.let { p to it }
+                    }
+                    mark.writeText(changes.joinToString("\n") { (p, _) -> "${p.id}\t${p.title}" })
+                    for ((p, t) in changes) dao.setTitle(p.id, t)
+                }
             }
             // 0.0.90 전에 적용한 번역본은 썸네일이 없음 → 만들어 둠
             var made = 0

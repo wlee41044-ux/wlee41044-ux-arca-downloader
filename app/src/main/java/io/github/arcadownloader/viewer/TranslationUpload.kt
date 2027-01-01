@@ -97,6 +97,11 @@ object TranslationUpload {
             dao.replaceFile(imageId, orig.first, orig.second)
             File(ViewCache.dir(app, archiveId), img.fileName).delete()
         }
+        // 자동 번역한 제목이면 원래 제목으로 (그 뒤 사용자가 직접 바꾼 제목은 그대로 둠)
+        val dir = Translations.dir(app, archiveId)
+        val before = File(dir, "original-title.txt").takeIf { it.isFile }?.readText()
+        val after = File(dir, "translated-title.txt").takeIf { it.isFile }?.readText()
+        if (!before.isNullOrBlank() && after != null && dao.get(archiveId)?.title == after) dao.setTitle(archiveId, before)
         Translations.clear(app, archiveId)
     }
 }

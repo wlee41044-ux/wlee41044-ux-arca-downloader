@@ -35,7 +35,9 @@ object SiteJobs {
     private fun file(context: Context, postUrl: String) = File(dir(context), postUrl.removePrefix(UrlExtractor.SITE_PREFIX).filter { it.isLetterOrDigit() } + ".json")
 
     /** 대기열에 넣기. 넣은 글 ID */
-    suspend fun enqueue(app: ArcaApp, job: Job): Long {
+    suspend fun enqueue(app: ArcaApp, raw: Job): Long {
+        // 제목에서 퍼온 사이트 이름·주소는 뗌
+        val job = raw.copy(title = io.github.arcadownloader.core.TitleText.clean(raw.title, raw.referer))
         val token = System.currentTimeMillis().toString() + (1000..9999).random()
         val postUrl = UrlExtractor.SITE_PREFIX + token
         withContext(Dispatchers.IO) {

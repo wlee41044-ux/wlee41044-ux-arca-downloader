@@ -387,6 +387,9 @@ fun TranslateScreen(
             }
         },
         confirmButton = { TextButton(onClick = { managing = false }) { Text("닫기") } },
+        dismissButton = {
+            TextButton(onClick = { managing = false; io.github.arcadownloader.viewer.AutoTranslate.startTitles(context, rows.map { it.id }) }) { Text("이 책들 제목 번역") }
+        },
     )
     editing?.let { id -> AutoEditDialog(id) { editing = null } }
     removing?.let { id ->

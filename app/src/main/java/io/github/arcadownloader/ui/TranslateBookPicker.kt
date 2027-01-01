@@ -124,6 +124,9 @@ internal fun TranslateBookPicker(books: List<ArchivePost>, doneCounts: Map<Long,
                         Text(if (back) "고른 ${sel.size}권 다시 띄우기" else "고른 ${sel.size}권은 이미 한국어·번역됨")
                     }
                 }
+                if (sel.isNotEmpty()) OutlinedButton(
+                    onClick = { io.github.arcadownloader.viewer.AutoTranslate.startTitles(app, sel.toList()); onClose() }, modifier = Modifier.fillMaxWidth(),
+                ) { Text("고른 ${sel.size}권 제목만 번역") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onClose) { Text("닫기") }
                     if (sel.isNotEmpty()) TextButton(onClick = { sel = emptySet() }) { Text("모두 풀기") }
