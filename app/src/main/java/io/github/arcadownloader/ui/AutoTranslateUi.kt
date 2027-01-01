@@ -207,6 +207,8 @@ private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Un
     var reread by remember { mutableStateOf(false) }
     var from by remember { mutableStateOf<MachineTranslate.Source?>(null) }
     LaunchedEffect(archiveId) { memo = withContext(Dispatchers.IO) { AutoTranslate.memo(app, archiveId) } }
+    var chat by remember { mutableStateOf(false) }
+    if (chat) { ChatDialog(archiveId, memo, onClose = { chat = false }, onStarted = onStarted); return }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("이 책 대사를 다시 번역할까요?") },
@@ -222,9 +224,59 @@ private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Un
                     for (s in MachineTranslate.Source.entries) FilterChip(selected = from == s, onClick = { from = s }, label = { Text(s.label) })
                 }
                 MemoField(memo) { memo = it }
+                androidx.compose.material3.OutlinedButton(enabled = !reread, onClick = { AutoTranslate.setMemo(app, archiveId, memo); chat = true }, modifier = Modifier.fillMaxWidth()) { Text("AI 앱으로 대사만 번역 (말투가 더 자연스러움)") }
             }
         },
         confirmButton = { Button(onClick = { AutoTranslate.setMemo(app, archiveId, memo); AutoTranslate.start(context, listOf(archiveId), from, redo = true, reread = reread); onStarted() }) { Text("다시 번역") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
+    )
+}
+
+/** 대사 글자만 복사 → AI 앱에서 번역 → 답을 복사해 돌아와 넣기 */
+@Composable
+private fun ChatDialog(archiveId: Long, memo: String, onClose: () -> Unit, onStarted: () -> Unit) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    val scope = rememberCoroutineScope()
+    val clip = remember { context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager }
+    var all by remember { mutableStateOf<List<Triple<ArchiveImage, Int, AutoLine>>?>(null) }
+    var title by remember { mutableStateOf("") }
+    var got by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(archiveId) {
+        title = withContext(Dispatchers.IO) { app.database.archiveDao().get(archiveId)?.title.orEmpty() }
+        all = AutoTranslate.chatLines(app, archiveId)
+    }
+    val lines = all.orEmpty()
+    val parts = remember(all) { io.github.arcadownloader.core.ChatTranslate.parts(lines.mapIndexed { i, t -> io.github.arcadownloader.core.ChatTranslate.Line(i + 1, t.first.idx, t.third.source) }) }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("AI 앱으로 대사만 번역") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("① [복사]를 누르고 Claude·ChatGPT·Gemini 앱에 붙여넣기\n② 답을 통째로 복사해서 돌아오기\n③ [복사한 답 넣기]\n\n그림은 안 가고 대사 글자만 가요. 묶음이 여러 개면 같은 대화에 차례로 하세요.", style = MaterialTheme.typography.bodySmall)
+                if (all != null && lines.isEmpty()) Text("읽어 둔 대사가 없어요.")
+                parts.forEachIndexed { i, p ->
+                    val n = p.count { it.no in got }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${i + 1}/${parts.size} 묶음 · 대사 ${p.size}개" + (if (n == p.size) " ✓" else if (n > 0) " · ${n}개 받음" else ""), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            clip.setPrimaryClip(android.content.ClipData.newPlainText("만화 대사", io.github.arcadownloader.core.ChatTranslate.prompt(p, i + 1, parts.size, title, memo)))
+                            message = "${i + 1}번 묶음을 복사했어요. AI 앱에 붙여넣으세요"
+                        }) { Text("복사") }
+                    }
+                }
+                Button(enabled = lines.isNotEmpty(), modifier = Modifier.fillMaxWidth(), onClick = {
+                    val text = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                    val found = if (text.startsWith("만화 대사를 한국어로 번역해 줘")) emptyMap() else io.github.arcadownloader.core.ChatTranslate.parse(text, lines.size)
+                    got = got + found
+                    message = if (found.isEmpty()) "복사한 글에서 번역을 못 찾았어요. AI 답을 통째로 복사해 주세요" else "대사 ${found.size}개를 받았어요 (모두 ${got.size}/${lines.size}개)"
+                }) { Text("복사한 답 넣기") }
+                message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                if (got.isNotEmpty() && got.size < lines.size) Text("안 받은 대사는 지금 번역 그대로 둬요.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { Button(enabled = got.isNotEmpty(), onClick = { scope.launch { AutoTranslate.applyChat(app, archiveId, lines, got); onStarted() } }) { Text("${got.size}개 적용") } },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
 }

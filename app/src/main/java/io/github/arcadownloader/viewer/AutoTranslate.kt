@@ -102,6 +102,36 @@ object AutoTranslate {
         state.value = null
     }
 
+    // ---- 대사 글자만 AI 채팅 앱으로 번역 ----
+
+    /** 책 전체 대사(쪽·말풍선 차례). 번호는 이 목록의 순서 + 1 */
+    suspend fun chatLines(app: ArcaApp, archiveId: Long): List<Triple<ArchiveImage, Int, AutoLine>> = withContext(Dispatchers.IO) {
+        val has = pagesWithLines(app, archiveId)
+        app.database.archiveDao().images(archiveId).filter { it.id in has }.sortedBy { it.idx }.flatMap { img ->
+            lines(app, archiveId, img.id).orEmpty().withIndex().filter { it.value.source != UNREAD }.map { Triple(img, it.index, it.value) }
+        }
+    }
+
+    /** 돌려받은 번역([answers]: 번호 → 번역)을 대사 기록에 넣고 바뀐 쪽만 다시 식자. 바뀐 쪽 수 */
+    suspend fun applyChat(app: ArcaApp, archiveId: Long, all: List<Triple<ArchiveImage, Int, AutoLine>>, answers: Map<Int, String>): Int = withContext(Dispatchers.IO) {
+        val byPage = all.withIndex().mapNotNull { (i, t) -> answers[i + 1]?.let { t to it } }.groupBy { it.first.first.id }
+        for ((imageId, changes) in byPage) {
+            val now = lines(app, archiveId, imageId)?.toMutableList() ?: continue
+            // 그 사이 글자를 다시 읽어 대사가 달라졌으면 그 대사는 건너뜀
+            for ((t, ko) in changes) if (now.getOrNull(t.second)?.source == t.third.source) now[t.second] = now[t.second].copy(ko = ko)
+            saveLines(app, archiveId, imageId, now)
+        }
+        if (byPage.isNotEmpty()) {
+            val req = OneTimeWorkRequestBuilder<AutoTranslateWorker>()
+                .setInputData(workDataOf("ids" to longArrayOf(archiveId), "only" to byPage.keys.toLongArray()))
+                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                .build()
+            if (state.value?.finished != false) state.value = State("받은 번역 넣기")
+            WorkManager.getInstance(app).enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+        }
+        byPage.size
+    }
+
     // ---- 책마다 적어 두는 인물·말투 메모 (번역을 지워도 남음): filesDir/auto-notes/<책ID>.txt ----
 
     private fun memoFile(context: Context, archiveId: Long) = File(context.filesDir, "auto-notes/$archiveId.txt")
@@ -169,11 +199,11 @@ object AutoTranslate {
 
     internal suspend fun book(
         app: ArcaApp, post: ArchivePost, from: MachineTranslate.Source?, models: AutoModels, translators: AutoTranslators, cfg: AutoTrConfig,
-        onlyPage: Int, redo: Boolean, reread: Boolean, note: (String) -> Unit, report: suspend (Int, Int, String) -> Unit,
+        onlyPage: Int, redo: Boolean, reread: Boolean, /** 이 쪽들만, 적힌 번역 그대로 다시 식자 */ only: Set<Long>, note: (String) -> Unit, report: suspend (Int, Int, String) -> Unit,
     ): Long? {
         if (!ArchiveStorage.isDrive(post.storage) && post.storage != ArchiveStorage.CLOUD) throw IOException("폰에만 저장한 책은 아직 안 돼요")
         val pages = app.database.archiveDao().images(post.id).filter { !FileNames.isVideo(it.fileName) }.sortedBy { it.idx }
-            .let { all -> if (onlyPage > 0) listOfNotNull(all.getOrNull(onlyPage - 1)) else all }
+            .let { all -> if (only.isNotEmpty()) all.filter { it.id in only } else if (onlyPage > 0) listOfNotNull(all.getOrNull(onlyPage - 1)) else all }
         if (pages.isEmpty()) throw IOException("그 쪽이 없어요")
         var drawn: Long? = null
         val work = File(app.cacheDir, "auto-typeset").apply { deleteRecursively(); mkdirs() }
@@ -186,7 +216,7 @@ object AutoTranslate {
         var silent = 0
         try {
             // 한 쪽만 해 볼 때는 이미 한 쪽이어도 처음부터 다시 (번역기를 바꿔 비교할 수 있게)
-            val finished = if (onlyPage > 0) emptySet() else
+            val finished = if (onlyPage > 0 || only.isNotEmpty()) emptySet() else
                 (Translations.localIds(app, post.id) + Translations.originals(app, post.id).keys).toSet() - (if (redo) pagesWithLines(app, post.id) else emptySet())
             for (chunk in pages.chunked(CHUNK)) {
                 val ready = mutableListOf<Page>()
@@ -242,7 +272,7 @@ object AutoTranslate {
                     if (p.file.parentFile == work && post.storage != ArchiveStorage.DRIVE_ZIP) p.file.delete()
                 }
             }
-            if (onlyPage == 0 && done > 0) try {
+            if (onlyPage == 0 && only.isEmpty() && done > 0) try {
                 translateTitle(app, post, reader.source, translators)?.let { note("제목: ${it.take(40)}") }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(WORK, "제목 실패", e); note("제목은 번역하지 못했어요: ${e.message?.take(60)}") }
             note("「${post.title.take(24)}」 끝" + (if (silent > 0) " · 바꿀 대사가 없는 쪽 $silent" else "") + if (failed > 0) " · 실패 ${failed}쪽(다시 하면 그 쪽만 해요)" else "")
@@ -339,7 +369,7 @@ class AutoTranslateWorker(context: Context, params: WorkerParameters) : Coroutin
                         val title = (if (ids.size > 1) "[${i + 1}/${ids.size}] " else "") + post.title + if (onlyPage > 0) " · ${onlyPage}쪽만" else ""
                         set(st.copy(title = title, done = 0, total = 0))
                         try {
-                            val drawn = AutoTranslate.book(app, post, from, models, translators, cfg, onlyPage, inputData.getBoolean("redo", false), inputData.getBoolean("reread", false), note) { done, total, message ->
+                            val drawn = AutoTranslate.book(app, post, from, models, translators, cfg, onlyPage, inputData.getBoolean("redo", false), inputData.getBoolean("reread", false), inputData.getLongArray("only")?.toSet().orEmpty(), note) { done, total, message ->
                                 set(st.copy(done = done, total = total, message = message))
                                 val now = System.currentTimeMillis()
                                 if (now - notifiedAt > 1500) { notifiedAt = now; runCatching { setForeground(foreground("자동 역식 $done/$total", done, total, message)) } }

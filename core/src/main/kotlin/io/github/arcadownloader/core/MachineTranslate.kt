@@ -63,12 +63,12 @@ object MachineTranslate {
 
     /** 만화 대사용 말투 지시 (DeepL custom_instructions: 10개, 하나에 300자까지) */
     private val tone = listOf(
-        "These lines are consecutive speech bubbles from one manga page, in reading order. Translate them as one flowing conversation, so each reply connects naturally to the line before it.",
-        "Write natural spoken Korean, the way a professional Korean manga translator would. Avoid stiff, literal, textbook or machine-like phrasing.",
-        "Use casual speech (반말) by default. Use polite speech (존댓말) only when the speaker is clearly being polite in the original. Do not mix the two in one speaker's lines.",
-        "Drop pronouns that Korean would leave out. Avoid 당신, 그녀 and 그; use the name, a title or nothing.",
-        "Keep the strength and emotion of the original, including rough, blunt or excited speech. Do not soften it and do not explain it.",
-        "Keep each line short enough for a speech bubble. Render interjections and gasps as Korean readers expect.",
+        "These lines are consecutive manga speech bubbles in reading order. Translate them as one flowing conversation. If a sentence continues across bubbles, keep it open with connective endings (~는데, ~니까, ~고, ~면) instead of ending it in every bubble.",
+        "Write natural spoken Korean like a published Korean manga. Avoid stiff, literal, textbook phrasing.",
+        "Vary sentence endings as real speech does: ~할게, ~할래, ~잖아, ~거든, ~지, ~네, ~더라, ~냐, ~라고. Do not keep repeating ~할 거야, ~것이다 or ~입니다.",
+        "Use casual speech (반말) by default; polite speech (존댓말) only when the speaker is clearly polite in the original. Never mix them for one speaker.",
+        "Drop pronouns Korean would leave out. Avoid 당신, 그녀 and 그; use the name, a title or nothing.",
+        "Keep the strength and emotion, including rough or excited speech. Keep lines short enough for a bubble. Do not explain.",
     )
 
     /** 사용자가 적은 인물·말투 메모를 지시로 (줄마다, 너무 길면 나눔. 최대 4개) */
@@ -132,6 +132,7 @@ object MachineTranslate {
         val prompt = buildString {
             append("만화 대사를 ${from.label}에서 한국어로 번역해 줘. 작품 제목: $title\n")
             append("- 말풍선을 읽는 순서대로 줬어. 앞뒤 흐름을 보고 인물마다 말투(반말·존댓말)와 호칭, 이름 표기를 일정하게.\n")
+            append("- 한 문장이 여러 말풍선에 나뉘면 번역도 이어지게. 말끝을 다양하게(~할게, ~할래, ~잖아, ~거든, ~지, ~네), \"~할 거야\" 를 되풀이하지 말 것.\n")
             append("- 자연스러운 구어체로, 원문의 뜻과 세기를 그대로, 말풍선에 들어가게 짧게. 설명·주석 금지.\n")
             append("- 입력과 개수·순서가 같은 JSON 문자열 배열만 돌려줘.\n")
             if (memo.isNotBlank()) append("- 인물·말투 메모: ${memo.trim()}\n")
