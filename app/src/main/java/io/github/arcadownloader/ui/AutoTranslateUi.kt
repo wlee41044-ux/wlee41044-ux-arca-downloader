@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 
 /** [번역] 탭의 자동 역식 칸: 책 고르기, 번역기 설정, 진행 */
 @Composable
-internal fun AutoTranslateCard(onPick: () -> Unit) {
+internal fun AutoTranslateCard(onPick: () -> Unit, /** 번역본이 있는 책이 있을 때만 */ onManage: (() -> Unit)?) {
     val context = LocalContext.current
     val app = ArcaApp.from(context)
     val cfg by app.settings.autoTr.collectAsState(AutoTrConfig())
@@ -74,6 +74,7 @@ internal fun AutoTranslateCard(onPick: () -> Unit) {
                 Button(onClick = onPick) { Text("책 고르기") }
                 TextButton(onClick = { setup = true }) { Text("번역기 설정") }
             }
+            onManage?.let { androidx.compose.material3.OutlinedButton(onClick = it) { Text("대사 고치기 · 원본으로 되돌리기") } }
             state?.let { s ->
                 Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(s.message + if (s.total > 0) " (${s.done}/${s.total}쪽)" else "", style = MaterialTheme.typography.bodySmall)

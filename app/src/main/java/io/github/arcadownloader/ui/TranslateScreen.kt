@@ -89,6 +89,7 @@ fun TranslateScreen(
     /** 자동 역식할 책들 / 대사를 고칠 책 */
     var autoFor by remember { mutableStateOf<List<Long>?>(null) }
     var editing by remember { mutableStateOf<Long?>(null) }
+    var managing by remember { mutableStateOf(false) }
     LaunchedEffect(request) {
         if (!request.isNullOrEmpty()) {
             chunkFor = request
@@ -192,7 +193,10 @@ fun TranslateScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("번역", style = MaterialTheme.typography.titleLarge)
-                AutoTranslateCard(onPick = { picking = PickMode.AUTO })
+                AutoTranslateCard(
+                    onPick = { picking = PickMode.AUTO },
+                    onManage = if (rows.isEmpty()) null else ({ if (rows.size == 1) editing = rows[0].id else managing = true }),
+                )
                 Text("다른 AI 앱으로 번역 (효과음까지)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 Text(
                     "ChatGPT·Gemini·Claude 같은 AI 앱에 책을 ZIP 으로 보내면, 안에 든 지시서대로 글자를 지운 자리를 다시 그리고 효과음까지 한국어로 그려 넣어 ZIP 으로 돌려줘요. " +
@@ -380,6 +384,21 @@ fun TranslateScreen(
         })
     }
     autoFor?.let { ids -> AutoStartDialog(ids) { autoFor = null; if (ids.size > 1) LangScan.close() } }
+    if (managing) AlertDialog(
+        onDismissRequest = { managing = false },
+        title = { Text("어느 책이에요?") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items(rows, key = { it.id }) { b ->
+                    Text(
+                        "${b.title}  (번역본 ${doneCounts[b.id] ?: 0}/${b.imageCount})", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().clickable { managing = false; editing = b.id }.padding(vertical = 12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { managing = false }) { Text("닫기") } },
+    )
     editing?.let { id -> AutoEditDialog(id) { editing = null } }
     removing?.let { id ->
         AlertDialog(

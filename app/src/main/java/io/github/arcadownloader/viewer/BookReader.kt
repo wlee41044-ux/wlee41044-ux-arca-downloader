@@ -148,6 +148,8 @@ fun BookReader(
     /** 쪽 ID → 식자한 그림 */
     val trs = remember { androidx.compose.runtime.mutableStateMapOf<Long, java.io.File>() }
     var hasTr by remember { mutableStateOf(false) }
+    /** 텔레그램 번역본으로 바꾼 쪽들 (원본으로 되돌릴 수 있음) */
+    var replaced by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     BackHandler { if (fullscreen) fullscreen = false else onClose() }
     FullscreenEffect(fullscreen)
@@ -187,8 +189,10 @@ fun BookReader(
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val local = Translations.localIds(app, archiveId).toSet()
                 val got = local.associateWith { java.io.File(Translations.dir(app, archiveId), "$it.jpg") }
+                val sent = Translations.originals(app, archiveId).keys.toSet()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     hasTr = local.isNotEmpty()
+                    replaced = sent
                     trs.keys.retainAll { k -> k in local || trs[k]?.isFile == true }
                     trs.putAll(got)
                 }
@@ -450,6 +454,25 @@ fun BookReader(
                             text = { Text("쪽 고르기·빼기") }, enabled = count > 1,
                             onClick = { menu = false; removing = true },
                         )
+                        // 보이는 쪽 중 번역본인 쪽을 바로 원본으로
+                        for (i in visiblePages) {
+                            val img = images.getOrNull(i) ?: continue
+                            if (img.id !in replaced && img.id !in trs) continue
+                            DropdownMenuItem(text = { Text("${i + 1}쪽 원본으로 되돌리기") }, onClick = {
+                                menu = false
+                                scope.launch {
+                                    val note = try {
+                                        val sent = img.id in replaced
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { TranslationUpload.restorePage(app, archiveId, img.id) }
+                                        trs.remove(img.id)
+                                        replaced = replaced - img.id
+                                        if (sent) viewer.reload(img.id)
+                                        "${i + 1}쪽을 원본으로 돌렸어요"
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "못 돌렸어요: ${e.message?.take(60)}" }
+                                    android.widget.Toast.makeText(app, note, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            })
+                        }
                         DropdownMenuItem(
                             text = { Text("책 나누기") }, enabled = count > 1 && archiveVm.canSplit(post),
                             onClick = { menu = false; splitting = true },

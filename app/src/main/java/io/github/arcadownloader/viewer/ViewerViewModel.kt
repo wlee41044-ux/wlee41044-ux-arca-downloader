@@ -146,6 +146,16 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         if (p.storage == ArchiveStorage.DRIVE_ZIP) loadZip(p) else startWorkers()
     }
 
+    /** 쪽의 파일이 바뀜(번역본 → 원본): 보관함 기록을 다시 읽어 새로 받음 */
+    fun reload(imageId: Long) = viewModelScope.launch {
+        val img = dao.images(archiveId).firstOrNull { it.id == imageId } ?: return@launch
+        images = images + (img.idx to img)
+        if (cloudConfig == null) cloudConfig = app.settings.cloudConfig()
+        lock.withLock { pending += img.idx }
+        _loads.update { it + (img.idx to ImageLoad()) }
+        startWorkers()
+    }
+
     private fun startWorkers() = viewModelScope.launch {
         lock.withLock {
             val want = minOf(PARALLEL, pending.size) - running
