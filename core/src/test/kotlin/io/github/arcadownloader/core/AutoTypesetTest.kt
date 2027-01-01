@@ -145,4 +145,28 @@ class AutoTypesetTest {
         assertNull(MachineTranslate.parseGemini("""{"promptFeedback":{"blockReason":"OTHER"}}""", 2))
         assertTrue(MachineTranslate.geminiBody(listOf("うん"), listOf("ね" to "저기"), "제목", MachineTranslate.Source.JA).contains("저기"))
     }
+
+    @Test fun `언어 알아보기`() {
+        assertEquals(MachineTranslate.Source.JA, MachineTranslate.detect(listOf("そこにいるのは", "誰だ？")))
+        assertEquals(MachineTranslate.Source.ZH, MachineTranslate.detect(listOf("你是谁？为什么在这里", "快走ト")))
+        assertEquals(MachineTranslate.Source.EN, MachineTranslate.detect(listOf("WHO ARE YOU?")))
+        assertNull(MachineTranslate.detect(listOf("……", "！？")))
+        assertFalse(MachineTranslate.azureUrl(MachineTranslate.Source.ZH).contains("from="))
+    }
+
+    @Test fun `세로쓰기를 가로로 늘어놓음`() {
+        // 글자 20x20, 두 줄(오른쪽 3글자, 왼쪽 2글자). 줄 사이 20, 글자 사이 4
+        val w = 100
+        val d = IntArray(w * 100) { white }
+        fun glyph(x: Int, y: Int) { for (yy in 0 until 20) for (xx in 0 until 20) d[(y + yy) * w + x + xx] = black }
+        for (i in 0..2) glyph(60, 10 + i * 24)
+        for (i in 0..1) glyph(20, 10 + i * 24)
+        val h = AutoTypeset.horizontal(AutoTypeset.Pixels(w, 100, d))!!
+        assertTrue("${h.w}x${h.h}", h.w in 65..90 && h.h in 45..65)
+        assertEquals(5 * 400, h.d.count { it and 255 == 0 })
+        // 가로쓰기는 그대로 둠
+        val r = IntArray(w * 100) { white }
+        for (row in 0..1) for (i in 0..2) for (yy in 0 until 20) for (xx in 0 until 20) r[(10 + row * 40 + yy) * w + 10 + i * 24 + xx] = black
+        assertNull(AutoTypeset.horizontal(AutoTypeset.Pixels(w, 100, r)))
+    }
 }

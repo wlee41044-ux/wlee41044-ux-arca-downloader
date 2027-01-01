@@ -1,5 +1,6 @@
 package io.github.arcadownloader.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -151,6 +152,7 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
             page = (count / 2).coerceAtLeast(1).toString()
         }
     }
+    var from by remember { mutableStateOf<MachineTranslate.Source?>(null) }
     val pageNo = page.toIntOrNull()?.takeIf { it in 1..count }
     AlertDialog(
         onDismissRequest = onClose,
@@ -172,16 +174,17 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Text("원문 언어를 누르면 시작해요", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (s in MachineTranslate.Source.entries) Button(
-                        enabled = !one || pageNo != null,
-                        onClick = { AutoTranslate.start(context, ids, s, if (one) pageNo ?: 0 else 0); onClose() },
-                    ) { Text(s.label) }
+                Text("원문 언어", style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = from == null, onClick = { from = null }, label = { Text("자동") })
+                    for (s in MachineTranslate.Source.entries) FilterChip(selected = from == s, onClick = { from = s }, label = { Text(s.label) })
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("취소") } },
+        confirmButton = {
+            Button(enabled = !one || pageNo != null, onClick = { AutoTranslate.start(context, ids, from, if (one) pageNo ?: 0 else 0); onClose() }) { Text("시작") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
 }
 

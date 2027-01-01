@@ -14,7 +14,23 @@ object MachineTranslate {
     /** 원문 언어 */
     enum class Source(val label: String, val deepl: String, val code: String) {
         JA("일본어", "JA", "ja"),
+        ZH("중국어", "ZH", ""),
         EN("영어", "EN", "en"),
+    }
+
+    /** 읽힌 글자로 언어 알아보기. 가나가 꽤 있으면 일본어, 한자만이면 중국어. 글자가 너무 적으면 null */
+    fun detect(samples: List<String>): Source? {
+        val s = samples.joinToString("")
+        val kana = s.count { it in '\u3041'..'\u3096' || it in '\u30A1'..'\u30FA' }
+        val han = s.count { it in '\u4E00'..'\u9FFF' }
+        val latin = s.count { it in 'a'..'z' || it in 'A'..'Z' }
+        return when {
+            kana + han + latin < 8 -> null
+            latin > (kana + han) * 2 -> Source.EN
+            // 일본어 대사는 보통 절반 넘게 가나. 중국어를 일본어 인식으로 읽으면 가나가 조금 섞여 나오기도 함
+            kana * 4 >= kana + han -> Source.JA
+            else -> Source.ZH
+        }
     }
 
     enum class Problem { KEY, QUOTA, BUSY, OTHER }
@@ -42,7 +58,9 @@ object MachineTranslate {
         o.getValue("character_count").jsonPrimitive.longOrNull!! to o.getValue("character_limit").jsonPrimitive.longOrNull!!
     }.getOrNull()
 
-    fun azureUrl(from: Source) = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&from=${from.code}&to=ko"
+    fun azureUrl(from: Source) = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=ko" +
+        // 중국어는 간체·번체를 알아서 알아보게 안 적음
+        (if (from.code.isEmpty()) "" else "&from=${from.code}")
 
     fun azureBody(texts: List<String>): String = JsonArray(texts.map { JsonObject(mapOf("Text" to JsonPrimitive(it))) }).toString()
 

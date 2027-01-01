@@ -488,6 +488,60 @@ object AutoTypeset {
         for (i in p.d.indices) if (mask[i]) p.d[i] = (255 shl 24) or (v(first[i * 4]) shl 16) or (v(first[i * 4 + 1]) shl 8) or v(first[i * 4 + 2])
     }
 
+    /**
+     * 세로쓰기 글을 가로 한 줄씩으로 다시 늘어놓음 (세로를 잘 못 읽는 글자 인식용). 세로쓰기가 아닌 것 같으면 null.
+     * 세로줄 사이 틈으로 줄을 나누고, 줄 안에서는 빈 틈으로 글자를 나눠 오른쪽 줄부터 왼→오로 붙임.
+     */
+    fun horizontal(p: Pixels): Pixels? {
+        val bg = background(p, Box(0f, 0f, p.w.toFloat(), p.h.toFloat()))
+        fun ink(x: Int, y: Int) = dist(p.d[y * p.w + x], bg) > 70
+        /** 획이 있는 구간들 */
+        fun runs(n: Int, has: (Int) -> Boolean): MutableList<IntArray> {
+            val out = mutableListOf<IntArray>()
+            for (i in 0 until n) if (has(i)) { if (out.isNotEmpty() && out.last()[1] == i - 1) out.last()[1] = i else out += intArrayOf(i, i) }
+            return out
+        }
+        fun gap(r: List<IntArray>) = if (r.size < 2) 0f else r.zipWithNext { a, b -> b[0] - a[1] - 1 }.average().toFloat()
+        val cols = runs(p.w) { x -> (0 until p.h).any { ink(x, it) } }
+        val rows = runs(p.h) { y -> (0 until p.w).any { ink(it, y) } }
+        if (cols.isEmpty() || rows.isEmpty()) return null
+        val width = cols.last()[1] - cols[0][0] + 1
+        val height = rows.last()[1] - rows[0][0] + 1
+        val vertical = if (cols.size == 1 || width * 2 < height) height > width * 1.5f else gap(cols) > gap(rows) * 1.15f
+        if (!vertical) return null
+        // 한 글자 안의 세로 틈(川 등)으로 나뉜 줄은 합침: 줄 너비의 중앙값보다 훨씬 좁은 것끼리
+        val size = cols.maxOf { it[1] - it[0] + 1 }
+        val lines = mutableListOf<IntArray>()
+        for (c in cols) {
+            val last = lines.lastOrNull()
+            if (last != null && c[1] - last[0] + 1 <= size * 1.1f) last[1] = c[1] else lines += c.copyOf()
+        }
+        class Cell(val x0: Int, val y0: Int, val w: Int, val h: Int)
+        val out = lines.reversed().map { c ->
+            val segs = mutableListOf<IntArray>()
+            for (r in runs(p.h) { y -> (c[0]..c[1]).any { ink(it, y) } }) {
+                val last = segs.lastOrNull()
+                if (last != null && r[1] - last[0] + 1 <= size * 1.1f) last[1] = r[1] else segs += r.copyOf()
+            }
+            segs.map { Cell(c[0], it[0], c[1] - c[0] + 1, it[1] - it[0] + 1) }
+        }
+        val pad = max(4, size / 4)
+        val space = max(1, size / 8)
+        val w = out.maxOf { l -> l.sumOf { it.w + space } } + pad * 2
+        val rowH = out.maxOf { l -> l.maxOf { it.h } } + pad
+        if (w.toLong() * rowH * out.size > 12_000_000) return null
+        val q = Pixels(w, rowH * out.size + pad, IntArray(w * (rowH * out.size + pad)) { (255 shl 24) or bg })
+        out.forEachIndexed { i, l ->
+            var x = pad
+            for (c in l) {
+                val y = pad + i * rowH + (rowH - pad - c.h) / 2
+                for (yy in 0 until c.h) for (xx in 0 until c.w) q.d[(y + yy) * w + x + xx] = p.d[(c.y0 + yy) * p.w + c.x0 + xx]
+                x += c.w + space
+            }
+        }
+        return q
+    }
+
     // ---- 줄바꿈·글자 크기 ----
 
     data class Fitted(val size: Float, val lines: List<String>)

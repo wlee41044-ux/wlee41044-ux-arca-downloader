@@ -20,15 +20,20 @@ import java.io.IOException
 class AutoKeyError(message: String) : IOException(message)
 
 /** 번역기들: Gemini(선택) → DeepL → Azure → ML Kit(폰 안). 한도를 다 쓴 것은 이 책이 끝날 때까지 건너뜀 */
-class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrConfig, private val from: MachineTranslate.Source, private val note: (String) -> Unit) : AutoCloseable {
+class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrConfig, private val note: (String) -> Unit) : AutoCloseable {
     private class Failed(val problem: Problem, message: String) : IOException(message)
 
     private val dead = mutableSetOf<String>()
     private var deeplHost: String? = null
-    private val mlkit = lazy {
-        Translation.getClient(TranslatorOptions.Builder()
-            .setSourceLanguage(if (from == MachineTranslate.Source.EN) TranslateLanguage.ENGLISH else TranslateLanguage.JAPANESE)
-            .setTargetLanguage(TranslateLanguage.KOREAN).build())
+    /** 지금 책의 원문 언어 (자동이면 책마다 바뀜) */
+    var from = MachineTranslate.Source.JA
+    private val mlkit = mutableMapOf<MachineTranslate.Source, com.google.mlkit.nl.translate.Translator>()
+    private fun local() = mlkit.getOrPut(from) {
+        Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(when (from) {
+            MachineTranslate.Source.EN -> TranslateLanguage.ENGLISH
+            MachineTranslate.Source.ZH -> TranslateLanguage.CHINESE
+            MachineTranslate.Source.JA -> TranslateLanguage.JAPANESE
+        }).setTargetLanguage(TranslateLanguage.KOREAN).build())
     }
 
     /** 번역 결과와 쓴 번역기 이름. [previous] = 앞 대사(원문 → 번역) */
@@ -56,7 +61,7 @@ class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrCon
             }
         }
         note("폰 안 번역(ML Kit)으로 번역해요 — 품질이 낮아요")
-        val t = mlkit.value
+        val t = local()
         t.downloadModelIfNeeded().await()
         return texts.map { MachineTranslate.clean(t.translate(it).await()) } to "ML Kit"
     }
@@ -99,7 +104,7 @@ class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrCon
         return MachineTranslate.parseGemini(body, texts.size) ?: throw Failed(Problem.OTHER, "답이 비었음")
     }
 
-    override fun close() { if (mlkit.isInitialized()) mlkit.value.close() }
+    override fun close() { mlkit.values.forEach { it.close() } }
 
     companion object {
         private const val GEMINI_MODEL = "gemini-flash-latest"
