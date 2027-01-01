@@ -92,7 +92,61 @@ object AutoTypeset {
             texts -= hit.toSet()
             texts += u
         }
+        // 반쯤 겹친 것까지 정리 (같은 글을 두세 번 넣어 겹치지 않게): 같은 말풍선이면 합치고, 아니면 점수 낮은 쪽을 버림
+        var again = true
+        while (again) {
+            again = false
+            search@ for (i in texts.indices) for (j in i + 1 until texts.size) {
+                val a = texts[i]
+                val b = texts[j]
+                if (a.inter(b) <= min(a.area, b.area) * 0.2f) continue
+                texts.removeAt(j); texts.removeAt(i)
+                texts += if (home(a) === home(b)) Box(min(a.l, b.l), min(a.t, b.t), max(a.r, b.r), max(a.b, b.b), if (a.cls == TEXT_IN_BUBBLE || b.cls == TEXT_IN_BUBBLE) TEXT_IN_BUBBLE else a.cls, max(a.score, b.score), a.cut && b.cut)
+                else if (a.score >= b.score) a else b
+                again = true
+                break@search
+            }
+        }
         return bubbles + texts
+    }
+
+    /** 같은 말풍선에 나란히 붙어 있는 두 글 덩어리인지 (두 덩어리로 나뉜 한 대사 → 합쳐서 가운데에 넣음) */
+    fun together(a: Item, b: Item): Boolean {
+        if (a.bubble == null || a.bubble !== b.bubble) return false
+        val x = a.text
+        val y = b.text
+        val gap = max(x.l, y.l) - min(x.r, y.r)
+        val high = min(x.b, y.b) - max(x.t, y.t)
+        return gap < min(x.w, y.w) * 0.6f && high > min(x.h, y.h) * 0.4f
+    }
+
+    fun union(a: Box, b: Box) = a.copy(l = min(a.l, b.l), t = min(a.t, b.t), r = max(a.r, b.r), b = max(a.b, b.b))
+
+    /** 글자를 앉힐 자리끼리 겹치면 겹친 가운데를 경계로 나눔 */
+    fun separate(boxes: List<Box>): List<Box> {
+        val out = boxes.toMutableList()
+        repeat(3) {
+            for (i in out.indices) for (j in i + 1 until out.size) {
+                val a = out[i]
+                val b = out[j]
+                val ox = min(a.r, b.r) - max(a.l, b.l)
+                val oy = min(a.b, b.b) - max(a.t, b.t)
+                if (ox <= 1f || oy <= 1f) continue
+                // 덜 줄어드는 방향으로 나눔
+                if (ox / min(a.w, b.w) <= oy / min(a.h, b.h)) {
+                    val aLeft = a.cx <= b.cx
+                    val m = ((if (aLeft) a.r + b.l else b.r + a.l) / 2).coerceIn(min(a.cx, b.cx), max(a.cx, b.cx))
+                    out[i] = if (aLeft) a.copy(r = min(a.r, m - 1)) else a.copy(l = max(a.l, m + 1))
+                    out[j] = if (aLeft) b.copy(l = max(b.l, m + 1)) else b.copy(r = min(b.r, m - 1))
+                } else {
+                    val aTop = a.cy <= b.cy
+                    val m = ((if (aTop) a.b + b.t else b.b + a.t) / 2).coerceIn(min(a.cy, b.cy), max(a.cy, b.cy))
+                    out[i] = if (aTop) a.copy(b = min(a.b, m - 1)) else a.copy(t = max(a.t, m + 1))
+                    out[j] = if (aTop) b.copy(t = max(b.t, m + 1)) else b.copy(b = min(b.b, m - 1))
+                }
+            }
+        }
+        return out
     }
 
     /** 글자를 하나도 못 찾은 말풍선들 */
@@ -193,7 +247,7 @@ object AutoTypeset {
             val inBox = BooleanArray(w * h).also { fill(it, w, h, text) }
             val walls = inBox.indices.count { inBox[it] && wall[it] }
             val kept = inBox.indices.count { inBox[it] && own[it] }
-            if (walls > 0 && walls < text.area * 0.5f && kept >= walls * 0.8f) {
+            if (walls > 0 && walls < text.area * 0.5f && kept >= walls * (if (dialogue) 0.3f else 0.8f)) {
                 inpaint(p, dilate(own, w, h, max(2, (2.5f * unit).roundToInt())))
                 return Erased(widen(p, text, bg), dark, outline = true)
             }
@@ -255,7 +309,7 @@ object AutoTypeset {
 
     /** 말풍선 안쪽(글자 자리 포함). 테두리가 조금 뚫려 있으면 벽을 두껍게 해서 다시. 못 찾으면 null */
     private fun interior(wall: BooleanArray, w: Int, h: Int, text: Box, unit: Float, page: Edges): BooleanArray? {
-        for (rad in listOf(0, (2 * unit).roundToInt(), (4 * unit).roundToInt())) {
+        for (rad in listOf(0, (2 * unit).roundToInt(), (4 * unit).roundToInt(), (7 * unit).roundToInt())) {
             val thick = dilate(wall, w, h, rad)
             // 글자 획 안의 갇힌 흰 곳(ロ·口)이 아니라 가장 크게 이어진 곳을 씀
             val label = IntArray(w * h)

@@ -67,7 +67,9 @@ object AutoTypesetter {
             page.setPixels(c.pixels.d, 0, c.pixels.w, c.x, c.y, c.pixels.w, c.pixels.h)
             Job(i, e, c.global(e.layout))
         }
-        for (j in jobs) write(canvas, lines[j.index].ko, j.e, j.box, face, page.width)
+        // 앉힐 자리끼리 겹치면 나눠서 글이 포개지지 않게
+        val places = AutoTypeset.separate(jobs.map { it.box })
+        for ((j, box) in jobs.zip(places)) write(canvas, lines[j.index].ko, j.e, box, face, page.width)
         val drawn = jobs.map { it.index }.toSet()
         return lines.mapIndexed { i, l -> l.copy(drawn = i in drawn) }
     }

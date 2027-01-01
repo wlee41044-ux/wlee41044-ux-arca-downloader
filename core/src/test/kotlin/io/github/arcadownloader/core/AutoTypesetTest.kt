@@ -186,4 +186,20 @@ class AutoTypesetTest {
         assertEquals(MachineTranslate.Source.ZH, MachineTranslate.decide(listOf("体悲会在反里", "我知道子"), listOf("你怎么会在这里？", "我知道了，走吧"), listOf("")))
         assertEquals(MachineTranslate.Source.EN, MachineTranslate.decide(listOf("ＷＨ０"), listOf("WHO ARE YOU"), listOf("WHO ARE YOU?", "THANKS FOR EVERYTHING")))
     }
+
+    @Test fun `같은 글을 겹쳐 잡은 상자는 하나로`() {
+        val bubble = Box(0f, 0f, 260f, 400f, AutoTypeset.BUBBLE, 0.9f)
+        val left = Box(20f, 150f, 120f, 380f, score = 0.9f)
+        val right = Box(125f, 40f, 240f, 300f, score = 0.9f)
+        val whole = Box(70f, 90f, 200f, 330f, score = 0.6f)
+        val texts = AutoTypeset.merge(listOf(bubble, left, right, whole)).filter { it.cls != AutoTypeset.BUBBLE }
+        for (a in texts) for (b in texts) if (a !== b) assertTrue(a.inter(b) <= minOf(a.area, b.area) * 0.2f)
+        assertTrue(AutoTypeset.together(Item(left, bubble), Item(right, bubble)))
+        assertFalse(AutoTypeset.together(Item(left, bubble), Item(Box(20f, 0f, 120f, 100f), bubble)))
+    }
+
+    @Test fun `앉힐 자리가 겹치면 나눔`() {
+        val r = AutoTypeset.separate(listOf(Box(0f, 0f, 120f, 200f), Box(80f, 50f, 220f, 260f), Box(0f, 180f, 100f, 300f)))
+        for (i in r.indices) { assertTrue(r[i].w > 20 && r[i].h > 20); for (j in i + 1 until r.size) assertEquals(0f, r[i].inter(r[j]), 0.01f) }
+    }
 }

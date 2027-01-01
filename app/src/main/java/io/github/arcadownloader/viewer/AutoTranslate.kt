@@ -173,6 +173,8 @@ object AutoTranslate {
         val orig = Translations.originals(app, post.id)[img.id]
         // id 를 비워 받는 중에 보관함 기록(번역본)이 원본으로 바뀌지 않게 함
         if (orig != null) return fetch.get(img.copy(id = -1, driveFileId = orig.first, size = orig.second), work)
+        // 전에 역식한 적이 있는 쪽은 임시 저장소에 번역본이 남아 있을 수 있어 원본을 새로 받음 (번역본 위에 또 쓰지 않게)
+        if (lineFile(app, post.id, img.id).exists()) return fetch.get(img, work)
         return File(ViewCache.dir(app, post.id), img.fileName).takeIf { it.isFile && it.length() > 0 } ?: fetch.get(img, work)
     }
 
@@ -296,13 +298,23 @@ object AutoTranslate {
                 MachineTranslate.Source.ZH -> items.count { it.text.h > it.text.w * 1.2f } * 2 > items.size
                 MachineTranslate.Source.EN -> false
             }
-            AutoTypeset.order(items, rtl).mapNotNull { item ->
+            val read = AutoTypeset.order(items, rtl).mapNotNull { item ->
                 coroutineContext.ensureActive()
                 val t = reader.read(page, item.text, from)
                 val line = AutoLine(item, t)
                 // 대사인데 못 읽은 곳은 남겨 두고 사용자가 직접 적을 수 있게 (「……」「！？」 는 그냥 원본 그대로)
                 if (AutoTypeset.worthTranslating(t)) line else if (t.isBlank() && line.dialogue) line.copy(source = UNREAD) else null
             }
+            // 한 말풍선에 나란히 나뉜 대사는 이어 붙여 하나로
+            val out = mutableListOf<AutoLine>()
+            for (l in read) {
+                val k = out.indexOfLast { it.source != UNREAD && l.source != UNREAD && AutoTypeset.together(it.item, l.item) }
+                if (k < 0) { out += l; continue }
+                val a = out[k]
+                val rest = read.count { it.item.bubble === l.item.bubble } > 2
+                out[k] = a.copy(item = a.item.copy(text = AutoTypeset.union(a.item.text, l.item.text), shared = rest), source = if (from == MachineTranslate.Source.EN) "${a.source} ${l.source}" else a.source + l.source)
+            }
+            out
         } finally { page.recycle() }
     }
 
