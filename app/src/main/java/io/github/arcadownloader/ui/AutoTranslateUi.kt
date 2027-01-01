@@ -1,6 +1,5 @@
 package io.github.arcadownloader.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +59,7 @@ internal fun AutoTranslateCard(onPick: () -> Unit) {
     val cfg by app.settings.autoTr.collectAsState(AutoTrConfig())
     val state by AutoTranslate.state.collectAsState()
     var setup by remember { mutableStateOf(false) }
+    var showing by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("자동 역식", style = MaterialTheme.typography.titleMedium)
@@ -81,11 +81,13 @@ internal fun AutoTranslateCard(onPick: () -> Unit) {
                     else LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 for (n in s.notes) Text("· $n", style = MaterialTheme.typography.bodySmall)
+                if (s.finished) s.result?.let { r -> Button(onClick = { showing = r }) { Text("결과 보기") } }
                 TextButton(onClick = { if (s.finished) AutoTranslate.state.value = null else AutoTranslate.cancel(context) }) { Text(if (s.finished) "닫기" else "멈추기") }
             }
         }
     }
     if (setup) AutoSetupDialog(cfg) { setup = false }
+    showing?.let { (book, page) -> AutoEditDialog(book, page) { showing = null } }
 }
 
 @Composable
@@ -140,17 +142,42 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
     val context = LocalContext.current
     val app = ArcaApp.from(context)
     val cfg by app.settings.autoTr.collectAsState(AutoTrConfig())
+    var count by remember { mutableStateOf(0) }
+    var one by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf("") }
+    LaunchedEffect(ids) {
+        if (ids.size == 1) {
+            count = withContext(Dispatchers.IO) { app.database.archiveDao().images(ids[0]).count { !io.github.arcadownloader.core.FileNames.isVideo(it.fileName) } }
+            page = (count / 2).coerceAtLeast(1).toString()
+        }
+    }
+    val pageNo = page.toIntOrNull()?.takeIf { it in 1..count }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("원문이 어느 언어예요?") },
+        title = { Text("자동 역식") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!AutoModels.ready(app)) Text("처음 한 번 글자 읽기 모델(약 ${AutoModels.DOWNLOAD_MB}MB)을 받아요. 와이파이를 추천해요.", style = MaterialTheme.typography.bodySmall)
                 if (cfg.deeplKey.isBlank() && cfg.azureKey.isBlank() && cfg.geminiKey.isBlank()) {
                     Text("번역기 키가 없어서 폰 안 번역으로 해요. 품질이 낮으니 [번역기 설정]에서 DeepL 키를 먼저 넣는 걸 추천해요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
-                for (s in MachineTranslate.Source.entries) {
-                    Text(s.label, modifier = Modifier.fillMaxWidth().clickable { AutoTranslate.start(context, ids, s); onClose() }.padding(vertical = 12.dp))
+                if (ids.size == 1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = !one, onClick = { one = false }, label = { Text("책 전체") })
+                        FilterChip(selected = one, onClick = { one = true }, label = { Text("한 쪽만 해보기") })
+                    }
+                    if (one) OutlinedTextField(
+                        page, { v -> page = v.filter(Char::isDigit).take(4) }, label = { Text("몇 번째 쪽 (1~$count)") }, singleLine = true, isError = pageNo == null,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text("원문 언어를 누르면 시작해요", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (s in MachineTranslate.Source.entries) Button(
+                        enabled = !one || pageNo != null,
+                        onClick = { AutoTranslate.start(context, ids, s, if (one) pageNo ?: 0 else 0); onClose() },
+                    ) { Text(s.label) }
                 }
             }
         },
@@ -160,7 +187,7 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
 
 /** 대사 고치기: 쪽마다 원문과 번역을 보여 주고, 고친 쪽만 다시 식자 */
 @Composable
-internal fun AutoEditDialog(archiveId: Long, onClose: () -> Unit) {
+internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val app = ArcaApp.from(context)
     val scope = rememberCoroutineScope()
@@ -174,7 +201,7 @@ internal fun AutoEditDialog(archiveId: Long, onClose: () -> Unit) {
         pages = withContext(Dispatchers.IO) {
             val has = AutoTranslate.pagesWithLines(app, archiveId)
             app.database.archiveDao().images(archiveId).filter { it.id in has }.sortedBy { it.idx }
-        }
+        }.also { list -> at = list.indexOfFirst { it.id == firstPage }.coerceAtLeast(0) }
     }
     val img = pages?.getOrNull(at)
     LaunchedEffect(img?.id) {
