@@ -86,6 +86,9 @@ fun TranslateScreen(
     /** 몇 쪽씩 나눌지 물어볼 책들 */
     var chunkFor by remember { mutableStateOf<List<Long>?>(null) }
     var removing by remember { mutableStateOf<Long?>(null) }
+    /** 자동 역식할 책들 / 대사를 고칠 책 */
+    var autoFor by remember { mutableStateOf<List<Long>?>(null) }
+    var editing by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(request) {
         if (!request.isNullOrEmpty()) {
             chunkFor = request
@@ -189,6 +192,8 @@ fun TranslateScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("번역", style = MaterialTheme.typography.titleLarge)
+                AutoTranslateCard(onPick = { picking = PickMode.AUTO })
+                Text("다른 AI 앱으로 번역 (효과음까지)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 Text(
                     "ChatGPT·Gemini·Claude 같은 AI 앱에 책을 ZIP 으로 보내면, 안에 든 지시서대로 글자를 지운 자리를 다시 그리고 효과음까지 한국어로 그려 넣어 ZIP 으로 돌려줘요. " +
                         "돌려받은 ZIP 을 [번역 ZIP 가져오기] 로 넣으면 원본과 비교해 보고 적용할 쪽을 고를 수 있어요. 적용한 책은 읽을 때 위 [번역본]/[원본] 으로 바꿔 봐요.",
@@ -274,6 +279,8 @@ fun TranslateScreen(
                         TextButton(onClick = { chunkFor = listOf(b.id) }, enabled = exportState?.finished != false) { Text("ZIP 다시") }
                         TextButton(onClick = { removing = b.id }) { Text("번역 지우기") }
                     }
+                    val hasLines = remember(b.id, trVersion) { io.github.arcadownloader.viewer.AutoTranslate.pagesWithLines(context, b.id).isNotEmpty() }
+                    if (hasLines) TextButton(onClick = { editing = b.id }) { Text("대사 고치기") }
                 }
             }
         }
@@ -284,14 +291,14 @@ fun TranslateScreen(
         var sel by remember(mode) { mutableStateOf<Set<Long>>(emptySet()) }
         AlertDialog(
             onDismissRequest = { picking = null; if (mode == PickMode.IMPORT && importState?.archiveId == null) { importState = null; AiZipExchange.discardImport(app) } },
-            title = { Text(if (mode == PickMode.ZIP) "ZIP 으로 보낼 책 고르기" else "이 번역 ZIP 은 어느 책인가요?") },
+            title = { Text(when (mode) { PickMode.ZIP -> "ZIP 으로 보낼 책 고르기"; PickMode.AUTO -> "자동 역식할 책 고르기"; PickMode.IMPORT -> "이 번역 ZIP 은 어느 책인가요?" }) },
             text = {
                 if (books.isEmpty()) Text("드라이브·텔레그램/메가에 올린 책이 없어요. (폰에 저장한 책은 아직 안 돼요)")
                 else LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(books, key = { it.id }) { b ->
                         val n = doneCounts[b.id] ?: 0
                         val label = b.title + if (n > 0) "  (번역본 $n/${b.imageCount})" else "  (${b.imageCount}쪽)"
-                        if (mode == PickMode.ZIP) Row(
+                        if (mode != PickMode.IMPORT) Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().clickable { sel = if (b.id in sel) sel - b.id else sel + b.id },
                         ) {
@@ -308,14 +315,15 @@ fun TranslateScreen(
                 }
             },
             confirmButton = {
-                if (mode == PickMode.ZIP) Button(onClick = {
+                if (mode != PickMode.IMPORT) Button(onClick = {
                     picking = null
-                    chunkFor = books.map { it.id }.filter { it in sel }
-                }, enabled = sel.isNotEmpty()) { Text("${sel.size}권 ZIP 만들기") }
+                    val ids = books.map { it.id }.filter { it in sel }
+                    if (mode == PickMode.AUTO) autoFor = ids else chunkFor = ids
+                }, enabled = sel.isNotEmpty()) { Text(if (mode == PickMode.AUTO) "${sel.size}권 역식하기" else "${sel.size}권 ZIP 만들기") }
                 else TextButton(onClick = { picking = null }) { Text("닫기") }
             },
             dismissButton = {
-                if (mode == PickMode.ZIP) Row {
+                if (mode != PickMode.IMPORT) Row {
                     TextButton(onClick = { sel = if (sel.size == books.size) emptySet() else books.map { it.id }.toSet() }) {
                         Text(if (sel.size == books.size) "모두 풀기" else "모두")
                     }
@@ -328,9 +336,11 @@ fun TranslateScreen(
         val pages = books.filter { it.id in ids }.sumOf { it.imageCount }
         AlertDialog(
             onDismissRequest = { chunkFor = null },
-            title = { Text("몇 쪽씩 나눌까요?") },
+            title = { Text("어떻게 번역할까요?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { chunkFor = null; autoFor = ids }, modifier = Modifier.fillMaxWidth()) { Text("자동 역식 (이 폰에서 바로)") }
+                    Text("또는 AI 앱에 보낼 ZIP — 몇 쪽씩 나눌까요?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
                     Text(
                         "AI 앱은 한 번에 그릴 수 있는 그림 수가 적어요. 나누면 ZIP 이 여러 개 생기고, 하나씩 보내면 돼요. " +
                             (if (ids.size > 1) "(${ids.size}권, 모두 ${pages}쪽. 책마다 따로 나눠요)" else "(${pages}쪽)"),
@@ -370,6 +380,8 @@ fun TranslateScreen(
             }
         })
     }
+    autoFor?.let { ids -> AutoStartDialog(ids) { autoFor = null; if (ids.size > 1) LangScan.close() } }
+    editing?.let { id -> AutoEditDialog(id) { editing = null } }
     removing?.let { id ->
         AlertDialog(
             onDismissRequest = { removing = null },
@@ -389,7 +401,7 @@ fun TranslateScreen(
     }
 }
 
-private enum class PickMode { ZIP, IMPORT }
+private enum class PickMode { ZIP, IMPORT, AUTO }
 
 /** 만든 번역 파일 (책 하나): ZIP 들 또는 이미지 시트 묶음들. 지울 때까지 남음 */
 @Composable

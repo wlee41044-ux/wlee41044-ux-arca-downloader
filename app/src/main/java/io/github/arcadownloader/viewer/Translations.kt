@@ -8,6 +8,7 @@ import java.io.File
 
 /**
  * 번역본(다른 AI 앱에서 번역해 가져와 적용한 쪽 그림): filesDir/translations/a<글>/<쪽ID>.jpg
+ * 자동 역식의 대사 기록(다시 식자용): <쪽ID>.auto (JSON)
  * 번역본의 썸네일: <쪽ID>.t.jpg (표지·목록 썸네일도 번역본으로 보이게)
  */
 object Translations {
@@ -50,7 +51,7 @@ object Translations {
         if (!src.isDirectory) return
         val ids = imageIds.toSet()
         val dst = dir(context, to)
-        for (id in ids) for (suffix in listOf(".jpg", ".t.jpg")) {
+        for (id in ids) for (suffix in listOf(".jpg", ".t.jpg", ".auto")) {
             val f = File(src, "$id$suffix")
             if (f.isFile) { dst.mkdirs(); if (!f.renameTo(File(dst, f.name))) { f.copyTo(File(dst, f.name), true); f.delete() } }
         }

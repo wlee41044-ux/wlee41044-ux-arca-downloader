@@ -54,6 +54,8 @@ coil-video = { group = "io.coil-kt", name = "coil-video", version.ref = "coil" }
 play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 mlkit-text-japanese = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-japanese", version = "16.0.1" }
 mlkit-text-korean = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-korean", version = "16.0.1" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version = "17.0.3" }
+onnxruntime = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version = "1.20.0" }
 kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "coroutines" }
 
 [plugins]

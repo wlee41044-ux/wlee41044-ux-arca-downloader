@@ -1,0 +1,124 @@
+package io.github.arcadownloader.core
+
+import io.github.arcadownloader.core.AutoTypeset.Box
+import io.github.arcadownloader.core.AutoTypeset.Item
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AutoTypesetTest {
+    private val white = 0xFFFFFFFF.toInt()
+    private val black = 0xFF000000.toInt()
+
+    /** 회색 바탕 위 타원 말풍선(검은 테두리) + 가운데 글자 획 2개 */
+    private fun page(gap: Boolean = false): AutoTypeset.Pixels {
+        val w = 200
+        val h = 240
+        val d = IntArray(w * h) { 0xFF909090.toInt() }
+        for (y in 0 until h) for (x in 0 until w) {
+            val e = Math.hypot((x - 100) / 80.0, (y - 120) / 100.0)
+            if (e < 1) d[y * w + x] = if (e > 0.96 && !(gap && y in 118..121 && x > 100)) black else white
+        }
+        for (y in 90..150) { for (x in 90..94) d[y * w + x] = black; for (x in 106..110) d[y * w + x] = black }
+        return AutoTypeset.Pixels(w, h, d)
+    }
+
+    private val text = Box(86f, 86f, 114f, 154f)
+
+    @Test fun `말풍선 글자만 지우고 테두리는 남김`() {
+        for (gap in listOf(false, true)) {
+            val p = page(gap)
+            val border = p.d.copyOf()
+            val e = AutoTypeset.erase(p, text, inBubble = true, shared = false, pageWidth = 800, artText = false)
+            assertNotNull("gap=$gap", e)
+            for (y in 86..154) for (x in 86..114) assertTrue((p.d[y * 200 + x] and 255) > 240)
+            // 테두리·바깥은 그대로
+            assertEquals(border[22 * 200 + 100], p.d[22 * 200 + 100])
+            assertEquals(0xFF909090.toInt(), p.d[5 * 200 + 5])
+            // 앉힐 자리: 가운데, 원래 글자보다 넓고 말풍선 안
+            val l = e!!.layout
+            assertEquals(100f, l.cx, 3f)
+            assertEquals(120f, l.cy, 3f)
+            assertTrue("w=${l.w}", l.w > 70 && l.w < 160)
+            assertFalse(e.darkBackground)
+        }
+    }
+
+    @Test fun `그림 위 글자는 원할 때만 지움`() {
+        val p = AutoTypeset.Pixels(100, 100, IntArray(10000) { if ((it % 100 / 6 + it / 100 / 6) % 2 == 0) white else black })
+        val t = Box(30f, 30f, 70f, 70f)
+        assertNull(AutoTypeset.erase(p, t, inBubble = false, shared = false, pageWidth = 800, artText = false))
+        assertTrue(AutoTypeset.erase(p, t, inBubble = false, shared = false, pageWidth = 800, artText = true)!!.outline)
+    }
+
+    @Test fun `겹친 상자 정리와 조각 좌표`() {
+        // 448 입력에서 (224,224) 가운데 100x50 글자
+        val out = FloatArray(16)
+        floatArrayOf(224f, 224f, 100f, 50f, 0.9f, 0.1f, 0.9f, 0.1f).copyInto(out)
+        val tile = AutoTypeset.Tile(0, 300, 896)
+        val b = AutoTypeset.decode(out, tile, 2f, 896, 1300).single()
+        assertEquals(AutoTypeset.TEXT_IN_BUBBLE, b.cls)
+        assertEquals(348f, b.l, 0.1f)
+        assertEquals(698f, b.t, 0.1f)
+        assertEquals(1, AutoTypeset.merge(listOf(b, b.copy(l = b.l + 5, score = 0.5f))).size)
+    }
+
+    @Test fun `긴 웹툰도 빈틈 없이 조각냄`() {
+        for ((w, h) in listOf(800 to 15000, 1200 to 1700, 2400 to 1700, 1000 to 1000)) {
+            val t = AutoTypeset.tiles(w, h)
+            assertEquals(0, t.first().x + t.first().y)
+            assertTrue(t.last().let { maxOf(it.x, it.y) + it.size } >= maxOf(w, h))
+            for ((a, b) in t.zipWithNext()) assertTrue(maxOf(b.x, b.y) < maxOf(a.x, a.y) + a.size)
+        }
+    }
+
+    @Test fun `읽는 순서는 오른쪽 위부터`() {
+        fun item(x: Float, y: Float) = Item(Box(x, y, x + 50, y + 80), null)
+        val a = item(300f, 10f)
+        val b = item(50f, 30f)
+        val c = item(310f, 400f)
+        val d = item(40f, 420f)
+        assertEquals(listOf(a, b, c, d), AutoTypeset.order(listOf(d, b, c, a), rtl = true))
+        assertEquals(listOf(b, a, d, c), AutoTypeset.order(listOf(d, b, c, a), rtl = false))
+    }
+
+    @Test fun `줄바꿈은 낱말 단위, 크기는 상자에 맞춤`() {
+        val f = AutoTypeset.fit("거기 누구야 대답해", 60f, 100f, 40f) { it.length.toFloat() }
+        assertEquals("거기 누구야 대답해", f.lines.joinToString(" "))
+        assertTrue(f.lines.all { it.length * f.size <= 60.01f })
+        assertTrue(f.lines.size * f.size * AutoTypeset.LINE <= 100.01f)
+        // 한 낱말이 아주 길면 쪼갬
+        assertTrue(AutoTypeset.fit("가".repeat(40), 60f, 100f, 40f) { it.length.toFloat() }.lines.size > 1)
+    }
+
+    @Test fun `글자 읽기 되풀이 막기와 글자 만들기`() {
+        val logits = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 9f, 5f)
+        assertEquals(6L, AutoTypeset.nextToken(logits, 0, 8, listOf(2)))
+        assertEquals(7L, AutoTypeset.nextToken(logits, 0, 8, listOf(2, 5, 5, 6, 5, 5)))
+        val vocab = listOf("[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "だ", "れ", "##？")
+        assertEquals("だれ？", AutoTypeset.detokenize(listOf(2, 5, 6, 7, 3), vocab))
+        assertFalse(AutoTypeset.worthTranslating("……！？ー"))
+        assertTrue(AutoTypeset.worthTranslating("だれ？"))
+    }
+
+    @Test fun `번역기 요청과 응답`() {
+        val body = MachineTranslate.deeplBody(listOf("誰\"だ"), "앞", MachineTranslate.Source.JA)
+        assertTrue(body.contains("\"context\":\"앞\"") && body.contains("誰\\\"だ") && body.contains("\"target_lang\":\"KO\""))
+        assertEquals(listOf("누구야?"), MachineTranslate.parseDeepl("""{"translations":[{"detected_source_language":"JA","text":"누구야?"}]}"""))
+        assertEquals(listOf("응", "그래"), MachineTranslate.parseAzure("""[{"translations":[{"text":"응","to":"ko"}]},{"translations":[{"text":"그래","to":"ko"}]}]"""))
+        assertEquals(12L to 1000000L, MachineTranslate.parseDeeplUsage("""{"character_count":12,"character_limit":1000000}"""))
+        assertEquals(MachineTranslate.Problem.QUOTA, MachineTranslate.problem(456))
+        assertEquals("https://api-free.deepl.com", MachineTranslate.deeplHosts("abc:fx").single())
+    }
+
+    @Test fun `Gemini 응답은 개수가 맞을 때만`() {
+        val ok = """{"candidates":[{"content":{"parts":[{"text":"[\"응\",\"그래\"]"}]}}]}"""
+        assertEquals(listOf("응", "그래"), MachineTranslate.parseGemini(ok, 2))
+        assertNull(MachineTranslate.parseGemini(ok, 3))
+        assertNull(MachineTranslate.parseGemini("""{"promptFeedback":{"blockReason":"OTHER"}}""", 2))
+        assertTrue(MachineTranslate.geminiBody(listOf("うん"), listOf("ね" to "저기"), "제목", MachineTranslate.Source.JA).contains("저기"))
+    }
+}

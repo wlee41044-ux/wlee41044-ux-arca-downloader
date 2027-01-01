@@ -137,6 +137,20 @@ data class MegaAccount(
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
+/** 자동 역식 설정. 키는 앱 전용 저장소에만 두고 로그·toString 에 안 찍음 */
+data class AutoTrConfig(
+    val deeplKey: String = "",
+    val azureKey: String = "",
+    val azureRegion: String = "",
+    val geminiKey: String = "",
+    /** 그림 위 글자(효과음)도 지우고 번역 */
+    val artText: Boolean = false,
+    /** true = 둥근 글꼴(주아), false = 굵은 고딕(나눔고딕) */
+    val roundFont: Boolean = false,
+) {
+    override fun toString() = "AutoTrConfig(deepl=${deeplKey.isNotBlank()}, azure=${azureKey.isNotBlank()}, gemini=${geminiKey.isNotBlank()})"
+}
+
 /**
  * 설정 저장소. 업데이트 후에도 설정이 유지되도록 **키 이름은 절대 바꾸지 않는다** (새 설정은 새 키로 추가만).
  */
@@ -158,6 +172,28 @@ class SettingsRepository(private val context: Context) {
         "gemini_api_key", "gemini_model", "mistral_api_key", "openrouter_api_key", "openrouter_model",
         "tr_provider", "local_ai_url", "local_ai_model",
     ).map { stringPreferencesKey(it) }
+    // 자동 역식(폰에서) — 예전 API 역식 키와 이름이 겹치지 않게 auto_tr_ 로 시작
+    private val keyAtDeepl = stringPreferencesKey("auto_tr_deepl_key")
+    private val keyAtAzure = stringPreferencesKey("auto_tr_azure_key")
+    private val keyAtAzureRegion = stringPreferencesKey("auto_tr_azure_region")
+    private val keyAtGemini = stringPreferencesKey("auto_tr_gemini_key")
+    private val keyAtArt = booleanPreferencesKey("auto_tr_art_text")
+    private val keyAtRound = booleanPreferencesKey("auto_tr_round_font")
+
+    val autoTr: Flow<AutoTrConfig> = context.dataStore.data.map { p ->
+        AutoTrConfig(
+            p[keyAtDeepl].orEmpty(), p[keyAtAzure].orEmpty(), p[keyAtAzureRegion].orEmpty(), p[keyAtGemini].orEmpty(),
+            p[keyAtArt] ?: false, p[keyAtRound] ?: false,
+        )
+    }
+
+    suspend fun setAutoTr(c: AutoTrConfig) {
+        context.dataStore.edit {
+            it[keyAtDeepl] = c.deeplKey.trim(); it[keyAtAzure] = c.azureKey.trim(); it[keyAtAzureRegion] = c.azureRegion.trim()
+            it[keyAtGemini] = c.geminiKey.trim(); it[keyAtArt] = c.artText; it[keyAtRound] = c.roundFont
+        }
+    }
+
     private val keyLoupe = intPreferencesKey("reader_loupe_dp")
     private val keyTgToken = stringPreferencesKey("telegram_token")
     private val keyTgChat = longPreferencesKey("telegram_chat_id")

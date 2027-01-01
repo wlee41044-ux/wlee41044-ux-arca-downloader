@@ -1,0 +1,500 @@
+package io.github.arcadownloader.core
+
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** 자동 역식(폰에서)의 계산 부분: 말풍선 찾기 결과 풀기, 읽는 순서, 원문 지우기, 글자 앉힐 자리·줄바꿈. 안드로이드 없이 테스트할 수 있게 여기 둠 */
+object AutoTypeset {
+    const val BUBBLE = 0
+    const val TEXT_IN_BUBBLE = 1
+    const val TEXT_FREE = 2
+
+    data class Box(val l: Float, val t: Float, val r: Float, val b: Float, val cls: Int = TEXT_IN_BUBBLE, val score: Float = 1f) {
+        val w get() = r - l
+        val h get() = b - t
+        val cx get() = (l + r) / 2
+        val cy get() = (t + b) / 2
+        val area get() = max(0f, w) * max(0f, h)
+        fun inter(o: Box) = max(0f, min(r, o.r) - max(l, o.l)) * max(0f, min(b, o.b) - max(t, o.t))
+    }
+
+    /** 번역할 글자 한 덩어리와 그것이 든 말풍선(없으면 null) */
+    data class Item(val text: Box, val bubble: Box?, /** 같은 말풍선에 다른 덩어리도 있음 */ val shared: Boolean = false)
+
+    data class Tile(val x: Int, val y: Int, val size: Int)
+
+    // ---- 말풍선 찾기 (YOLOX: 칸마다 cx, cy, w, h, objectness, 종류별 점수 3개) ----
+
+    /** 쪽을 짧은 변 크기의 정사각형 조각으로 (25% 겹침) */
+    fun tiles(w: Int, h: Int): List<Tile> {
+        val s = min(w, h)
+        val long = max(w, h)
+        if (long <= s * 1.1f) return listOf(Tile(0, 0, long))
+        val n = ceil((long - s) / (s * 0.75f)).toInt() + 1
+        return (0 until n).map { i ->
+            val p = ((long - s).toLong() * i / (n - 1)).toInt()
+            if (w >= h) Tile(p, 0, s) else Tile(0, p, s)
+        }
+    }
+
+    /** 모델 출력 [out](n×8)을 쪽 좌표의 상자로. [scale] = 쪽 픽셀 / 입력 픽셀. 조각 가장자리에 잘린 상자는 점수를 깎음 */
+    fun decode(out: FloatArray, tile: Tile, scale: Float, pageW: Int, pageH: Int, threshold: Float = 0.4f): List<Box> {
+        val res = mutableListOf<Box>()
+        for (i in 0 until out.size / 8) {
+            val o = i * 8
+            var cls = 0
+            for (c in 1..2) if (out[o + 5 + c] > out[o + 5 + cls]) cls = c
+            var score = out[o + 4] * out[o + 5 + cls]
+            if (score < threshold) continue
+            val l = tile.x + (out[o] - out[o + 2] / 2) * scale
+            val t = tile.y + (out[o + 1] - out[o + 3] / 2) * scale
+            val r = tile.x + (out[o] + out[o + 2] / 2) * scale
+            val b = tile.y + (out[o + 1] + out[o + 3] / 2) * scale
+            val m = tile.size * 0.01f
+            val cut = (tile.x > 0 && l < tile.x + m) || (tile.y > 0 && t < tile.y + m) ||
+                (tile.x + tile.size < pageW && r > tile.x + tile.size - m) || (tile.y + tile.size < pageH && b > tile.y + tile.size - m)
+            if (cut) score *= 0.5f
+            val box = Box(l.coerceIn(0f, pageW.toFloat()), t.coerceIn(0f, pageH.toFloat()), r.coerceIn(0f, pageW.toFloat()), b.coerceIn(0f, pageH.toFloat()), cls, score)
+            if (box.w >= 6 && box.h >= 6) res += box
+        }
+        return res
+    }
+
+    /** 겹친 상자 정리 (종류별: 말풍선끼리, 글자끼리) */
+    fun merge(boxes: List<Box>): List<Box> {
+        val out = mutableListOf<Box>()
+        for (group in listOf(boxes.filter { it.cls == BUBBLE }, boxes.filter { it.cls != BUBBLE })) {
+            val keep = mutableListOf<Box>()
+            for (b in group.sortedByDescending { it.score }) {
+                if (keep.none { k -> val i = k.inter(b); i / (k.area + b.area - i) > 0.45f || i / min(k.area, b.area) > 0.7f }) keep += b
+            }
+            out += keep
+        }
+        return out
+    }
+
+    /** 글자 덩어리마다 그것이 든 말풍선을 짝지음 */
+    fun items(boxes: List<Box>): List<Item> {
+        val bubbles = boxes.filter { it.cls == BUBBLE }
+        val pairs = boxes.filter { it.cls != BUBBLE }.map { t ->
+            t to bubbles.filter { it.inter(t) > t.area * 0.7f }.minByOrNull { it.area }
+        }
+        return pairs.map { (t, b) -> Item(t, b, shared = b != null && pairs.count { it.second === b } > 1) }
+    }
+
+    /**
+     * 읽는 순서: 위·아래로 빈 틈이 있으면 위부터, 없으면 좌우 빈 틈으로 나눠 [rtl] 이면 오른쪽부터. 더 못 나누면 가까운 구석부터.
+     */
+    fun order(items: List<Item>, rtl: Boolean): List<Item> {
+        fun box(i: Item) = i.bubble ?: i.text
+        fun split(list: List<Item>, lo: (Box) -> Float, hi: (Box) -> Float): List<List<Item>> {
+            val groups = mutableListOf<MutableList<Item>>()
+            var end = Float.NEGATIVE_INFINITY
+            for (i in list.sortedBy { lo(box(it)) }) {
+                val b = box(i)
+                // 조금(크기의 15%) 겹치는 건 나뉜 것으로 봄
+                if (groups.isEmpty() || lo(b) >= end - (hi(b) - lo(b)) * 0.15f) groups += mutableListOf(i) else groups.last() += i
+                end = max(end, hi(b))
+            }
+            return groups
+        }
+        fun go(list: List<Item>): List<Item> {
+            if (list.size < 2) return list
+            val rows = split(list, { it.t }, { it.b })
+            if (rows.size > 1) return rows.flatMap(::go)
+            val cols = split(list, { it.l }, { it.r }).let { if (rtl) it.reversed() else it }
+            if (cols.size > 1) return cols.flatMap(::go)
+            return list.sortedBy { box(it).let { b -> b.cy + (if (rtl) -b.cx else b.cx) } }
+        }
+        // 같은 말풍선의 덩어리는 글자 자리로 다시 정함
+        return go(items.distinctBy { it.bubble ?: it.text }).flatMap { first ->
+            if (first.bubble == null) listOf(first)
+            else items.filter { it.bubble === first.bubble }.sortedBy { it.text.cy * 0.7f + (if (rtl) -it.text.cx else it.text.cx) }
+        }
+    }
+
+    // ---- 원문 지우기 ----
+
+    /** 그림 조각 (ARGB) */
+    class Pixels(val w: Int, val h: Int, val d: IntArray)
+
+    /** [layout] = 한국어를 앉힐 자리(조각 좌표), [darkBackground] 면 흰 글자, [outline] 이면 외곽선을 둘러야 함 */
+    data class Erased(val layout: Box, val darkBackground: Boolean, val outline: Boolean)
+
+    private fun r(c: Int) = c shr 16 and 255
+    private fun g(c: Int) = c shr 8 and 255
+    private fun b(c: Int) = c and 255
+    private fun dist(a: Int, c: Int) = maxOf(abs(r(a) - r(c)), abs(g(a) - g(c)), abs(b(a) - b(c)))
+
+    /**
+     * 조각 [p] 에서 [text] 의 글자를 지우고 한국어를 앉힐 자리를 찾음. 말풍선 테두리·그림은 건드리지 않음.
+     * 그림 위 글자(바탕이 고르지 않음)는 [artText] 일 때만 지움. 안 지웠으면 null (원본 그대로 둠).
+     */
+    fun erase(p: Pixels, text: Box, inBubble: Boolean, shared: Boolean, pageWidth: Int, artText: Boolean): Erased? {
+        val w = p.w
+        val h = p.h
+        val unit = max(1f, pageWidth / 800f)
+        val bg = background(p, text)
+        val dark = (r(bg) * 299 + g(bg) * 587 + b(bg) * 114) / 1000 < 110
+        val wall = BooleanArray(w * h) { dist(p.d[it], bg) > 38 }
+        val full = if (inBubble) interior(wall, w, h, text, unit) else null
+        if (full == null && !uniformRing(p, text, bg)) {
+            if (!artText) return null
+            val pad = 2 * unit
+            val mask = BooleanArray(w * h)
+            fill(mask, w, h, Box(text.l - pad, text.t - pad, text.r + pad, text.b + pad))
+            inpaint(p, mask)
+            return Erased(text, dark, outline = true)
+        }
+        // 글자 = 글자 상자 안에 통째로 들어가는 획 덩어리들 (테두리·그림 선은 밖으로 이어져 있어 빠짐)
+        val ex = max(3 * unit, min(text.w, text.h) * 0.18f)
+        val zone = Box(text.l - ex, text.t - ex, text.r + ex, text.b + ex)
+        val strokes = componentsInside(wall, w, h, zone, full)
+        val mask = dilate(strokes, w, h, max(2, (2.5f * unit).roundToInt()))
+        if (full != null) for (i in mask.indices) if (!full[i]) mask[i] = false
+        if (mask.none { it }) return null
+        inpaint(p, mask)
+        val layout = if (full != null) inscribed(full, w, h, text, shared) else widen(p, text, bg)
+        return Erased(layout, dark, outline = false)
+    }
+
+    /** 글자 상자 안에서 가장 흔한 색 = 바탕색 */
+    private fun background(p: Pixels, t: Box): Int {
+        val n = HashMap<Int, IntArray>()
+        for (y in max(0, t.t.toInt() - 2) until min(p.h, t.b.toInt() + 2)) for (x in max(0, t.l.toInt() - 2) until min(p.w, t.r.toInt() + 2)) {
+            val c = p.d[y * p.w + x]
+            val a = n.getOrPut((r(c) shr 4 shl 8) or (g(c) shr 4 shl 4) or (b(c) shr 4)) { IntArray(4) }
+            a[0]++; a[1] += r(c); a[2] += g(c); a[3] += b(c)
+        }
+        val a = n.values.maxByOrNull { it[0] } ?: return 0xFFFFFF
+        return (a[1] / a[0] shl 16) or (a[2] / a[0] shl 8) or (a[3] / a[0])
+    }
+
+    private fun uniformRing(p: Pixels, t: Box, bg: Int): Boolean {
+        val pad = max(3f, min(t.w, t.h) * 0.08f)
+        var n = 0
+        var ok = 0
+        fun px(x: Float, y: Float) {
+            val ix = x.toInt()
+            val iy = y.toInt()
+            if (ix !in 0 until p.w || iy !in 0 until p.h) return
+            n++
+            if (dist(p.d[iy * p.w + ix], bg) <= 38) ok++
+        }
+        for (i in 0..40) {
+            val f = i / 40f
+            px(t.l - pad + (t.w + 2 * pad) * f, t.t - pad); px(t.l - pad + (t.w + 2 * pad) * f, t.b + pad)
+            px(t.l - pad, t.t - pad + (t.h + 2 * pad) * f); px(t.r + pad, t.t - pad + (t.h + 2 * pad) * f)
+        }
+        return n >= 20 && ok >= n * 0.8f
+    }
+
+    /** 말풍선 안쪽(글자 자리 포함). 테두리가 조금 뚫려 있으면 벽을 두껍게 해서 다시. 못 찾으면 null */
+    private fun interior(wall: BooleanArray, w: Int, h: Int, text: Box, unit: Float): BooleanArray? {
+        for (rad in listOf(0, (2 * unit).roundToInt(), (4 * unit).roundToInt())) {
+            val thick = dilate(wall, w, h, rad)
+            // 글자 획 안의 갇힌 흰 곳(ロ·口)이 아니라 가장 크게 이어진 곳을 씀
+            val label = IntArray(w * h)
+            val q = IntArray(w * h)
+            var best = 0
+            var size = 0
+            var next = 0
+            for (sy in text.t.toInt().coerceIn(0, h - 1)..text.b.toInt().coerceIn(0, h - 1)) for (sx in text.l.toInt().coerceIn(0, w - 1)..text.r.toInt().coerceIn(0, w - 1)) {
+                val s = sy * w + sx
+                if (thick[s] || label[s] != 0) continue
+                next++
+                var a = 0
+                var e = 0
+                fun add(i: Int) { if (!thick[i] && label[i] == 0) { label[i] = next; q[e++] = i } }
+                add(s)
+                while (a < e) {
+                    val i = q[a++]
+                    val x = i % w
+                    if (x > 0) add(i - 1)
+                    if (x < w - 1) add(i + 1)
+                    if (i >= w) add(i - w)
+                    if (i < w * (h - 1)) add(i + w)
+                }
+                if (e > size) { size = e; best = next }
+            }
+            var m = BooleanArray(w * h) { best != 0 && label[it] == best }
+            if (size == 0) continue
+            if (rad > 0) { m = dilate(m, w, h, rad); for (i in m.indices) if (wall[i]) m[i] = false }
+            // 조각 가장자리에 많이 닿으면 밖으로 샌 것
+            var edge = 0
+            for (x in 0 until w) { if (m[x]) edge++; if (m[(h - 1) * w + x]) edge++ }
+            for (y in 0 until h) { if (m[y * w]) edge++; if (m[y * w + w - 1]) edge++ }
+            if (edge > (w + h) * 2 * 0.06f) continue
+            // 바깥에서 닿지 않는 곳 = 안쪽 (글자 구멍까지)
+            val pw = w + 2
+            val block = BooleanArray(pw * (h + 2))
+            for (y in 0 until h) for (x in 0 until w) block[(y + 1) * pw + x + 1] = m[y * w + x]
+            val outside = flood(block, pw, h + 2, intArrayOf(0)).first
+            val full = BooleanArray(w * h) { !outside[(it / w + 1) * pw + it % w + 1] }
+            if (full.count { it } < text.area * 0.8f) continue
+            return full
+        }
+        return null
+    }
+
+    private fun fill(m: BooleanArray, w: Int, h: Int, b: Box) {
+        for (y in max(0, b.t.toInt()) until min(h, ceil(b.b).toInt())) for (x in max(0, b.l.toInt()) until min(w, ceil(b.r).toInt())) m[y * w + x] = true
+    }
+
+    private fun flood(wall: BooleanArray, w: Int, h: Int, seeds: IntArray): Pair<BooleanArray, Int> {
+        val m = BooleanArray(w * h)
+        val q = IntArray(w * h)
+        var a = 0
+        var e = 0
+        fun add(i: Int) { if (!wall[i] && !m[i]) { m[i] = true; q[e++] = i } }
+        for (s in seeds) add(s)
+        while (a < e) {
+            val i = q[a++]
+            val x = i % w
+            if (x > 0) add(i - 1)
+            if (x < w - 1) add(i + 1)
+            if (i >= w) add(i - w)
+            if (i < w * (h - 1)) add(i + w)
+        }
+        return m to e
+    }
+
+    /** [zone] 안에 통째로 들어가는 벽 덩어리(획)만 */
+    private fun componentsInside(wall: BooleanArray, w: Int, h: Int, zone: Box, full: BooleanArray?): BooleanArray {
+        val out = BooleanArray(w * h)
+        val seen = BooleanArray(w * h)
+        val q = IntArray(w * h)
+        for (sy in max(0, zone.t.toInt()) until min(h, zone.b.toInt() + 1)) for (sx in max(0, zone.l.toInt()) until min(w, zone.r.toInt() + 1)) {
+            val s = sy * w + sx
+            if (!wall[s] || seen[s]) continue
+            var a = 0
+            var e = 0
+            var ok = true
+            seen[s] = true; q[e++] = s
+            while (a < e) {
+                val i = q[a++]
+                val x = i % w
+                val y = i / w
+                if (x < zone.l - 1 || x > zone.r + 1 || y < zone.t - 1 || y > zone.b + 1 || (full != null && !full[i])) ok = false
+                for (dy in -1..1) for (dx in -1..1) {
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+                    val j = ny * w + nx
+                    if (wall[j] && !seen[j]) { seen[j] = true; q[e++] = j }
+                }
+            }
+            if (ok) for (k in 0 until e) out[q[k]] = true
+        }
+        return out
+    }
+
+    private fun dilate(m: BooleanArray, w: Int, h: Int, rad: Int): BooleanArray {
+        if (rad <= 0) return m.copyOf()
+        val t = BooleanArray(w * h)
+        val o = BooleanArray(w * h)
+        fun line(src: BooleanArray, dst: BooleanArray, start: Int, step: Int, n: Int) {
+            var last = -1_000_000
+            for (k in 0 until n) { if (src[start + k * step]) last = k; if (k - last <= rad) dst[start + k * step] = true }
+            last = 1_000_000
+            for (k in n - 1 downTo 0) { if (src[start + k * step]) last = k; if (last - k <= rad) dst[start + k * step] = true }
+        }
+        for (y in 0 until h) line(m, t, y * w, 1, w)
+        for (x in 0 until w) line(t, o, x, w, h)
+        return o
+    }
+
+    /** 말풍선 안쪽에 들어가는 큰 사각형. 글자가 하나면 말풍선 가운데, 여럿이면 저마다 원래 자리 가운데 */
+    private fun inscribed(full: BooleanArray, w: Int, h: Int, text: Box, shared: Boolean): Box {
+        var x0 = w; var x1 = 0; var y0 = h; var y1 = 0
+        var sx = 0L; var sy = 0L; var n = 0
+        for (i in full.indices) if (full[i]) {
+            val x = i % w
+            val y = i / w
+            x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+            sx += x; sy += y; n++
+        }
+        if (n == 0) return text
+        fun inside(x: Float, y: Float): Boolean { val ix = x.roundToInt(); val iy = y.roundToInt(); return ix in 0 until w && iy in 0 until h && full[iy * w + ix] }
+        fun fit(cx: Float, cy: Float, mw: Float, mh: Float): Box? {
+            var s = 0.97f
+            while (s > 0.3f) {
+                val bw = mw * s
+                val bh = mh * s
+                var ok = 0
+                for (k in 0..20) {
+                    val f = k / 20f
+                    if (inside(cx - bw / 2 + bw * f, cy - bh / 2)) ok++
+                    if (inside(cx - bw / 2 + bw * f, cy + bh / 2)) ok++
+                    if (inside(cx - bw / 2, cy - bh / 2 + bh * f)) ok++
+                    if (inside(cx + bw / 2, cy - bh / 2 + bh * f)) ok++
+                }
+                if (ok >= 80) return Box(cx - bw * 0.47f, cy - bh * 0.47f, cx + bw * 0.47f, cy + bh * 0.47f)
+                s -= 0.03f
+            }
+            return null
+        }
+        val bw = (x1 - x0 + 1).toFloat()
+        val bh = (y1 - y0 + 1).toFloat()
+        val mid = if (shared) null else fit(sx.toFloat() / n, sy.toFloat() / n, bw, bh)
+        val own = fit(text.cx, text.cy, min(bw, max(text.w * 1.3f, text.h * 0.8f)), min(bh, text.h * 1.15f))
+        return listOfNotNull(mid, own).maxByOrNull { it.area } ?: text
+    }
+
+    /** 말풍선 없는 세로쓰기 글은 좁아서, 바탕이 고른 만큼 옆으로 넓힘 */
+    private fun widen(p: Pixels, t: Box, bg: Int): Box {
+        var l = t.l
+        var r = t.r
+        val goal = t.h * 0.8f
+        fun clear(x: Int): Boolean {
+            if (x !in 0 until p.w) return false
+            var bad = 0
+            var n = 0
+            for (y in max(0, t.t.toInt()) until min(p.h, t.b.toInt())) { n++; if (dist(p.d[y * p.w + x], bg) > 38) bad++ }
+            return n > 0 && bad <= n * 0.02f
+        }
+        var goL = true
+        var goR = true
+        while (r - l < goal && (goL || goR)) {
+            if (goL) { if (clear(l.toInt() - 4)) l -= 1 else goL = false }
+            if (goR) { if (clear(r.toInt() + 4)) r += 1 else goR = false }
+        }
+        return Box(l, t.t, r, t.b)
+    }
+
+    /** 가려진 곳([mask])을 주변 색으로 메움: 점점 작은 그림으로 평균을 내고 다시 키우면서 채움 */
+    fun inpaint(p: Pixels, mask: BooleanArray) {
+        var l = p.w; var t = p.h; var rr = -1; var bb = -1
+        for (i in mask.indices) if (mask[i]) { l = min(l, i % p.w); rr = max(rr, i % p.w); t = min(t, i / p.w); bb = max(bb, i / p.w) }
+        if (rr < 0) return
+        val m = 24
+        l = max(0, l - m); t = max(0, t - m); rr = min(p.w - 1, rr + m); bb = min(p.h - 1, bb + m)
+        val w = rr - l + 1
+        val h = bb - t + 1
+        val sub = Pixels(w, h, IntArray(w * h) { p.d[(t + it / w) * p.w + l + it % w] })
+        fillFromAround(sub, BooleanArray(w * h) { mask[(t + it / w) * p.w + l + it % w] })
+        for (i in sub.d.indices) p.d[(t + i / w) * p.w + l + i % w] = sub.d[i]
+    }
+
+    private fun fillFromAround(p: Pixels, mask: BooleanArray) {
+        class Lv(val w: Int, val h: Int, val a: FloatArray)
+        val first = FloatArray(p.w * p.h * 4)
+        for (i in p.d.indices) if (!mask[i]) {
+            val c = p.d[i]
+            first[i * 4] = r(c).toFloat(); first[i * 4 + 1] = g(c).toFloat(); first[i * 4 + 2] = b(c).toFloat(); first[i * 4 + 3] = 1f
+        }
+        val lv = mutableListOf(Lv(p.w, p.h, first))
+        while (lv.last().w > 1 || lv.last().h > 1) {
+            val s = lv.last()
+            val nw = (s.w + 1) / 2
+            val nh = (s.h + 1) / 2
+            val a = FloatArray(nw * nh * 4)
+            for (y in 0 until s.h) for (x in 0 until s.w) {
+                val i = (y * s.w + x) * 4
+                val j = (y / 2 * nw + x / 2) * 4
+                for (c in 0..3) a[j + c] += s.a[i + c]
+            }
+            for (j in a.indices step 4) if (a[j + 3] > 1f) { val k = a[j + 3]; a[j] /= k; a[j + 1] /= k; a[j + 2] /= k; a[j + 3] = 1f }
+            lv += Lv(nw, nh, a)
+        }
+        for (l in lv.size - 2 downTo 0) {
+            val s = lv[l]
+            val q = lv[l + 1]
+            for (y in 0 until s.h) for (x in 0 until s.w) {
+                val i = (y * s.w + x) * 4
+                val k = s.a[i + 3]
+                if (k >= 1f) continue
+                val fx = max(0f, x / 2f - 0.25f)
+                val fy = max(0f, y / 2f - 0.25f)
+                val x0 = min(q.w - 1, fx.toInt())
+                val y0 = min(q.h - 1, fy.toInt())
+                val x1 = min(q.w - 1, x0 + 1)
+                val y1 = min(q.h - 1, y0 + 1)
+                val u = fx - fx.toInt()
+                val v = fy - fy.toInt()
+                for (c in 0..2) {
+                    val m = (q.a[(y0 * q.w + x0) * 4 + c] * (1 - u) + q.a[(y0 * q.w + x1) * 4 + c] * u) * (1 - v) +
+                        (q.a[(y1 * q.w + x0) * 4 + c] * (1 - u) + q.a[(y1 * q.w + x1) * 4 + c] * u) * v
+                    s.a[i + c] += (1 - k) * m
+                }
+                s.a[i + 3] = 1f
+            }
+        }
+        fun v(f: Float) = f.roundToInt().coerceIn(0, 255)
+        for (i in p.d.indices) if (mask[i]) p.d[i] = (255 shl 24) or (v(first[i * 4]) shl 16) or (v(first[i * 4 + 1]) shl 8) or v(first[i * 4 + 2])
+    }
+
+    // ---- 줄바꿈·글자 크기 ----
+
+    data class Fitted(val size: Float, val lines: List<String>)
+
+    const val LINE = 1.2f
+
+    /** [w]×[h] 에 들어가는 가장 큰 크기. [unit] = 글자 크기 1 일 때의 너비. 낱말은 되도록 안 쪼갬 */
+    fun fit(text: String, w: Float, h: Float, maxSize: Float, unit: (String) -> Float): Fitted {
+        fun find(breakWords: Boolean): Fitted? {
+            var lo = 4f
+            var hi = max(5f, maxSize)
+            var best: Fitted? = null
+            repeat(14) {
+                val s = (lo + hi) / 2
+                val l = wrap(text, w / s, breakWords, unit)
+                if (l != null && l.size * s * LINE <= h) { best = Fitted(s, l); lo = s } else hi = s
+            }
+            return best
+        }
+        val whole = find(false)
+        val cut = find(true)
+        return when {
+            whole != null && (cut == null || whole.size >= cut.size * 0.62f) -> whole
+            cut != null -> cut
+            else -> Fitted(4f, wrap(text, w / 4f, true, unit)!!)
+        }
+    }
+
+    private fun wrap(text: String, width: Float, breakWords: Boolean, unit: (String) -> Float): List<String>? {
+        val out = mutableListOf<String>()
+        for (para in text.split('\n')) {
+            var line = ""
+            for (word in para.split(' ').filter { it.isNotEmpty() }) {
+                val next = if (line.isEmpty()) word else "$line $word"
+                if (unit(next) <= width) { line = next; continue }
+                if (line.isNotEmpty()) out += line
+                line = word
+                if (unit(word) > width) {
+                    if (!breakWords) return null
+                    line = ""
+                    for (ch in word) { if (line.isNotEmpty() && unit(line + ch) > width) { out += line; line = "" }; line += ch }
+                }
+            }
+            if (line.isNotEmpty()) out += line
+        }
+        return out.ifEmpty { listOf("") }
+    }
+
+    // ---- 글자 읽기 (manga-ocr) ----
+
+    /** 다음 글자: 점수가 가장 높은 것. 같은 3글자 묶음을 되풀이하게 되는 글자는 뺌 (모델 설정 no_repeat_ngram_size = 3) */
+    fun nextToken(logits: FloatArray, offset: Int, size: Int, ids: List<Long>): Long {
+        val banned = HashSet<Int>()
+        if (ids.size >= 3) {
+            val a = ids[ids.size - 2]
+            val b = ids[ids.size - 1]
+            for (i in 0..ids.size - 3) if (ids[i] == a && ids[i + 1] == b) banned += ids[i + 2].toInt()
+        }
+        var best = -1
+        for (i in 0 until size) if (i !in banned && (best < 0 || logits[offset + i] > logits[offset + best])) best = i
+        return best.toLong()
+    }
+
+    /** 번호 → 글자 (0~4 는 특수 기호) */
+    fun detokenize(ids: List<Long>, vocab: List<String>): String =
+        ids.filter { it >= 5 }.joinToString("") { vocab.getOrElse(it.toInt()) { "" }.removePrefix("##") }
+            .replace(Regex("\\s+"), "").replace("．．．", "…").replace("...", "…").replace("・・・", "…")
+
+    /** 글자가 하나도 없는 것(「……」「！？」)은 번역하지 않고 원본 그대로 */
+    fun worthTranslating(s: String) = s.any { it.isLetter() && it != 'ー' }
+}

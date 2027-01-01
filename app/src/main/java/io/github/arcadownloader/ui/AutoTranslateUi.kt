@@ -1,0 +1,231 @@
+package io.github.arcadownloader.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.arcadownloader.ArcaApp
+import io.github.arcadownloader.core.MachineTranslate
+import io.github.arcadownloader.data.ArchiveImage
+import io.github.arcadownloader.data.AutoTrConfig
+import io.github.arcadownloader.viewer.AutoLine
+import io.github.arcadownloader.viewer.AutoModels
+import io.github.arcadownloader.viewer.AutoTranslate
+import io.github.arcadownloader.viewer.AutoTranslators
+import io.github.arcadownloader.viewer.Translations
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** [번역] 탭의 자동 역식 칸: 책 고르기, 번역기 설정, 진행 */
+@Composable
+internal fun AutoTranslateCard(onPick: () -> Unit) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    val cfg by app.settings.autoTr.collectAsState(AutoTrConfig())
+    val state by AutoTranslate.state.collectAsState()
+    var setup by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("자동 역식", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "책을 고르면 폰에서 말풍선을 찾아 글자를 읽고, 번역해서 말풍선에 넣어요. 그림은 어디에도 보내지 않고 대사 글자만 번역기로 보내요. 그림 위 효과음은 기본으로 원본 그대로 둬요.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            val names = listOfNotNull("Gemini".takeIf { cfg.geminiKey.isNotBlank() }, "DeepL".takeIf { cfg.deeplKey.isNotBlank() }, "Azure".takeIf { cfg.azureKey.isNotBlank() }, "폰 안 번역")
+            Text("번역기: " + names.joinToString(" → "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onPick) { Text("책 고르기") }
+                TextButton(onClick = { setup = true }) { Text("번역기 설정") }
+            }
+            state?.let { s ->
+                Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(s.message + if (s.total > 0) " (${s.done}/${s.total}쪽)" else "", style = MaterialTheme.typography.bodySmall)
+                if (!s.finished) {
+                    if (s.total > 0) LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                for (n in s.notes) Text("· $n", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { if (s.finished) AutoTranslate.state.value = null else AutoTranslate.cancel(context) }) { Text(if (s.finished) "닫기" else "멈추기") }
+            }
+        }
+    }
+    if (setup) AutoSetupDialog(cfg) { setup = false }
+}
+
+@Composable
+private fun AutoSetupDialog(cfg: AutoTrConfig, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    val scope = rememberCoroutineScope()
+    var c by remember { mutableStateOf(cfg) }
+    var check by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("번역기 설정") },
+        text = {
+            Column(Modifier.imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("키는 이 폰의 앱 저장소에만 둬요. DeepL 키 하나만 넣어도 돼요.", style = MaterialTheme.typography.bodySmall)
+                KeyField("DeepL 키", c.deeplKey) { c = c.copy(deeplKey = it) }
+                TextButton(enabled = c.deeplKey.isNotBlank() && check != "확인 중…", onClick = {
+                    check = "확인 중…"
+                    scope.launch {
+                        check = runCatching { AutoTranslators.deeplUsage(app.http, c.deeplKey) }.fold(
+                            { u -> if (u == null) "이 키로 연결되지 않아요" else "연결됐어요 · %,d / %,d자 씀".format(u.first, u.second) },
+                            { "확인하지 못했어요: ${it.message?.take(60)}" },
+                        )
+                    }
+                }) { Text("DeepL 키·남은 글자 확인") }
+                check?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                KeyField("Azure 번역 키 (선택, DeepL 다음)", c.azureKey) { c = c.copy(azureKey = it) }
+                if (c.azureKey.isNotBlank()) OutlinedTextField(c.azureRegion, { c = c.copy(azureRegion = it) }, label = { Text("Azure 지역 (예: koreacentral)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                KeyField("Gemini 키 (선택, 가장 먼저 씀)", c.geminiKey) { c = c.copy(geminiKey = it) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("그림 위 글자·효과음도 번역\n(지운 자리가 흐려져요)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(c.artText, { c = c.copy(artText = it) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !c.roundFont, onClick = { c = c.copy(roundFont = false) }, label = { Text("굵은 고딕") })
+                    FilterChip(selected = c.roundFont, onClick = { c = c.copy(roundFont = true) }, label = { Text("둥근 글꼴") })
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { scope.launch { app.settings.setAutoTr(c); onClose() } }) { Text("저장") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun KeyField(label: String, value: String, onChange: (String) -> Unit) =
+    OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+
+/** 시작 전 확인: 원문 언어, 처음 받는 모델 크기 */
+@Composable
+internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    val cfg by app.settings.autoTr.collectAsState(AutoTrConfig())
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("원문이 어느 언어예요?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!AutoModels.ready(app)) Text("처음 한 번 글자 읽기 모델(약 ${AutoModels.DOWNLOAD_MB}MB)을 받아요. 와이파이를 추천해요.", style = MaterialTheme.typography.bodySmall)
+                if (cfg.deeplKey.isBlank() && cfg.azureKey.isBlank() && cfg.geminiKey.isBlank()) {
+                    Text("번역기 키가 없어서 폰 안 번역으로 해요. 품질이 낮으니 [번역기 설정]에서 DeepL 키를 먼저 넣는 걸 추천해요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                for (s in MachineTranslate.Source.entries) {
+                    Text(s.label, modifier = Modifier.fillMaxWidth().clickable { AutoTranslate.start(context, ids, s); onClose() }.padding(vertical = 12.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("취소") } },
+    )
+}
+
+/** 대사 고치기: 쪽마다 원문과 번역을 보여 주고, 고친 쪽만 다시 식자 */
+@Composable
+internal fun AutoEditDialog(archiveId: Long, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    val scope = rememberCoroutineScope()
+    val version by Translations.version.collectAsState()
+    var pages by remember { mutableStateOf<List<ArchiveImage>?>(null) }
+    var at by remember { mutableStateOf(0) }
+    var lines by remember { mutableStateOf<List<AutoLine>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(archiveId) {
+        pages = withContext(Dispatchers.IO) {
+            val has = AutoTranslate.pagesWithLines(app, archiveId)
+            app.database.archiveDao().images(archiveId).filter { it.id in has }.sortedBy { it.idx }
+        }
+    }
+    val img = pages?.getOrNull(at)
+    LaunchedEffect(img?.id) {
+        message = null
+        lines = img?.let { withContext(Dispatchers.IO) { AutoTranslate.lines(app, archiveId, it.id) } }.orEmpty()
+    }
+    FullScreenDialog(onDismiss = onClose, background = MaterialTheme.colorScheme.surface, dismissOnClickOutside = false) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().imePadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("대사 고치기", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onClose) { Text("닫기") }
+                }
+                if (pages?.isEmpty() == true) Text("자동 역식으로 만든 쪽이 없어요.")
+                if (img != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { at-- }, enabled = at > 0 && !busy) { Text("이전 쪽") }
+                        Text("${img.idx}쪽", modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        TextButton(onClick = { at++ }, enabled = at < pages!!.lastIndex && !busy) { Text("다음 쪽") }
+                    }
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item {
+                            val pic = remember(img.id, version) { Translations.rendered(app, archiveId, img.id) ?: Translations.thumb(archiveId, img.id) }
+                            coil.compose.AsyncImage(
+                                model = coil.request.ImageRequest.Builder(context).data(pic).memoryCacheKey("auto-${img.id}-$version").build(),
+                                contentDescription = "번역본", modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                            )
+                        }
+                        itemsIndexed(lines) { i, l ->
+                            OutlinedTextField(
+                                l.ko, { v -> lines = lines.toMutableList().also { it[i] = l.copy(ko = v) } },
+                                label = { Text(l.source, maxLines = 2, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("비우면 원본 그대로 둬요", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.weight(1f))
+                        Button(enabled = !busy && lines.isNotEmpty(), onClick = {
+                            busy = true; message = "다시 식자하는 중…"
+                            scope.launch {
+                                message = try {
+                                    AutoTranslate.retypeset(app, archiveId, img.id, lines); "바꿨어요"
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "못 바꿨어요: ${e.message?.take(80)}" }
+                                busy = false
+                            }
+                        }) { Text("이 쪽 다시 식자") }
+                    }
+                }
+            }
+        }
+    }
+}
