@@ -19,30 +19,46 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?) : A
     /** 정해진 언어 (아직 모르면 null) */
     var source: Source? = fixed
         private set
-    private val samples = mutableListOf<String>()
+    private val manga = mutableListOf<String>()
+    private val chinese = mutableListOf<String>()
+    private val latin = mutableListOf<String>()
     private val opened = mutableMapOf<Source, TextRecognizer>()
 
     private fun client(s: Source) = opened.getOrPut(if (s == Source.ZH) Source.ZH else Source.JA) {
         TextRecognition.getClient(if (s == Source.ZH) ChineseTextRecognizerOptions.Builder().build() else JapaneseTextRecognizerOptions.Builder().build())
     }
 
-    /** 이 쪽을 읽을 언어. 자동이면 큰 글자 덩어리 몇 개를 읽어 봄 */
+    /** 이 쪽을 읽을 언어. 자동이면 큰 글자 덩어리 몇 개를 세 가지 인식으로 읽어 보고 정함 */
     suspend fun languageOf(page: Bitmap, items: List<AutoTypeset.Item>): Source {
         source?.let { return it }
-        for (i in items.sortedByDescending { it.text.area }.take(8)) {
-            val c = crop(page, i.text)
-            try { samples += mlkit(c, Source.JA) } finally { if (c !== page) c.recycle() }
+        for (i in items.sortedByDescending { it.text.area }.take(6)) {
+            val c = crop(page, i.text, 0.06f)
+            try {
+                manga += models.read(c).first
+                chinese += mlkit(c, Source.ZH)
+                latin += process(c, Source.EN)
+            } finally { if (c !== page) c.recycle() }
         }
-        return MachineTranslate.detect(samples)?.also { source = it } ?: Source.JA // 글자가 너무 적으면 다음 쪽에서 다시 봄
+        val guess = MachineTranslate.decide(manga, chinese, latin)
+        // 덩어리가 너무 적으면 다음 쪽까지 보고 정함
+        if (manga.size >= 4) source = guess
+        return guess
     }
 
     suspend fun read(page: Bitmap, text: AutoTypeset.Box, from: Source): String {
-        val c = crop(page, text)
-        try { return if (from == Source.JA) models.read(c) else mlkit(c, from) } finally { if (c !== page) c.recycle() }
+        suspend fun <T> cut(pad: Float, f: suspend (Bitmap) -> T): T { val c = crop(page, text, pad); try { return f(c) } finally { if (c !== page) c.recycle() } }
+        if (from != Source.JA) return cut(0.06f) { mlkit(it, from) }
+        // 확신이 낮으면 여백을 달리해 다시 읽고 가장 확실한 것을 씀
+        var best = cut(0.06f) { models.read(it) }
+        for (pad in listOf(0.18f, 0f)) if (best.second < 0.75f || best.first.isBlank()) {
+            val again = cut(pad) { models.read(it) }
+            if (again.first.isNotBlank() && (best.first.isBlank() || again.second > best.second)) best = again
+        }
+        return best.first
     }
 
-    private fun crop(page: Bitmap, t: AutoTypeset.Box): Bitmap {
-        val pad = maxOf(3f, minOf(t.w, t.h) * 0.06f)
+    private fun crop(page: Bitmap, t: AutoTypeset.Box, margin: Float): Bitmap {
+        val pad = if (margin == 0f) 0f else maxOf(3f, minOf(t.w, t.h) * margin)
         val x = (t.l - pad).toInt().coerceIn(0, page.width - 1)
         val y = (t.t - pad).toInt().coerceIn(0, page.height - 1)
         return Bitmap.createBitmap(page, x, y, (t.w + 2 * pad).toInt().coerceIn(1, page.width - x), (t.h + 2 * pad).toInt().coerceIn(1, page.height - y))

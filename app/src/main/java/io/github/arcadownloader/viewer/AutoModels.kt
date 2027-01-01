@@ -61,8 +61,10 @@ class AutoModels private constructor(private val detector: OrtSession, private v
         return boxes + extra
     }
 
-    /** 글자 한 덩어리 읽기 (세로·가로 모두) */
-    fun read(crop: Bitmap): String {
+    /** 글자 한 덩어리 읽기 (세로·가로 모두). 읽은 글자와 확신도(0~1) */
+    fun read(crop: Bitmap): Pair<String, Float> {
+        var logSum = 0.0
+        var steps = 0
         val small = Bitmap.createScaledBitmap(crop, OCR, OCR, true)
         val n = OCR * OCR
         val px = IntArray(n)
@@ -83,7 +85,7 @@ class AutoModels private constructor(private val detector: OrtSession, private v
                         decoder.run(mapOf("input_ids" to idt, "encoder_hidden_states" to hidden)).use { r ->
                             val l = floats(r)
                             val size = l.size / ids.size
-                            AutoTypeset.nextToken(l, l.size - size, size, ids)
+                            AutoTypeset.nextToken(l, l.size - size, size, ids).also { logSum += kotlin.math.ln(AutoTypeset.probability(l, l.size - size, size, it).toDouble() + 1e-9); steps++ }
                         }
                     }
                     if (next == 3L) break
@@ -91,7 +93,7 @@ class AutoModels private constructor(private val detector: OrtSession, private v
                 }
             }
         }
-        return AutoTypeset.detokenize(ids, vocab)
+        return AutoTypeset.detokenize(ids, vocab) to (if (steps == 0) 0f else kotlin.math.exp(logSum / steps).toFloat())
     }
 
     private fun floats(r: OrtSession.Result): FloatArray {

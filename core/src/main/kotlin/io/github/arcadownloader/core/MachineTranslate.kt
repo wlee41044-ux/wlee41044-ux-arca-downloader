@@ -18,19 +18,39 @@ object MachineTranslate {
         EN("영어", "EN", "en"),
     }
 
-    /** 읽힌 글자로 언어 알아보기. 가나가 꽤 있으면 일본어, 한자만이면 중국어. 글자가 너무 적으면 null */
+    /** 이미 읽어 둔 대사로 언어 알아보기. 가나가 꽤 있으면 일본어, 한자만이면 중국어. 글자가 너무 적으면 null */
     fun detect(samples: List<String>): Source? {
         val s = samples.joinToString("")
-        val kana = s.count { it in '\u3041'..'\u3096' || it in '\u30A1'..'\u30FA' }
+        val kana = s.count(::isKana)
         val han = s.count { it in '\u4E00'..'\u9FFF' }
         val latin = s.count { it in 'a'..'z' || it in 'A'..'Z' }
         return when {
             kana + han + latin < 8 -> null
             latin > (kana + han) * 2 -> Source.EN
-            // 일본어 대사는 보통 절반 넘게 가나. 중국어를 일본어 인식으로 읽으면 가나가 조금 섞여 나오기도 함
             kana * 4 >= kana + han -> Source.JA
             else -> Source.ZH
         }
+    }
+
+    private fun isKana(c: Char) = c in '\u3041'..'\u3096' || c in '\u30A1'..'\u30FA'
+    /** 일본어 글에는 거의 안 나오는 중국어 글자 */
+    private const val CHINESE_ONLY = "你妳们們这這吗嗎吧呢啊哪怎么麼她它给让讓还没说话对谁为爱过嘛啦咱俩跟您谢现样时"
+
+    /**
+     * 같은 글자들을 세 가지로 읽은 결과로 언어 정하기.
+     * 세로쓰기 일본어를 일반 글자 인식으로 읽으면 가나가 깨져 중국어·영어처럼 보이므로, **확실한 증거가 있을 때만** 중국어·영어로 보고 나머지는 일본어.
+     * [manga] = 일본어 만화 모델, [chinese] = 중국어 인식, [latin] = 로마자도 읽는 인식
+     */
+    fun decide(manga: List<String>, chinese: List<String>, latin: List<String>): Source {
+        val words = latin.flatMap { Regex("[A-Za-z']{3,}").findAll(it).map { m -> m.value } }
+        val letters = latin.sumOf { t -> t.count(Char::isLetter) }
+        if (words.size >= 4 && words.sumOf { it.length } >= letters * 0.6) return Source.EN
+        val m = manga.joinToString("").filter(Char::isLetter)
+        val kana = if (m.isEmpty()) 0f else m.count(::isKana).toFloat() / m.length
+        val z = chinese.joinToString("")
+        val marks = z.filter { it in CHINESE_ONLY }
+        val han = z.count { it in '\u4E00'..'\u9FFF' }
+        return if (kana < 0.5f && marks.length >= 3 && marks.toSet().size >= 2 && marks.length >= han * 0.06f) Source.ZH else Source.JA
     }
 
     enum class Problem { KEY, QUOTA, BUSY, OTHER }

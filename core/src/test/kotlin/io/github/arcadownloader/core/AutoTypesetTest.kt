@@ -178,4 +178,12 @@ class AutoTypesetTest {
         assertEquals(listOf("응", "그래"), MachineTranslate.splitLines("응\n\n 그래 ", 2))
         assertNull(MachineTranslate.splitLines("응 그래", 2))
     }
+
+    @Test fun `깨져 읽힌 일본어를 중국어나 영어로 보지 않음`() {
+        val ja = listOf("これでお母さん帰ってきても安心だよね？", "ありがとう")
+        assertEquals(MachineTranslate.Source.JA, MachineTranslate.decide(ja, listOf("5「去1《", "安心母帰"), listOf("y|<y></y>", "s")))
+        assertEquals(MachineTranslate.Source.JA, MachineTranslate.decide(listOf("大丈夫"), listOf("大丈夫"), listOf("")))
+        assertEquals(MachineTranslate.Source.ZH, MachineTranslate.decide(listOf("体悲会在反里", "我知道子"), listOf("你怎么会在这里？", "我知道了，走吧"), listOf("")))
+        assertEquals(MachineTranslate.Source.EN, MachineTranslate.decide(listOf("ＷＨ０"), listOf("WHO ARE YOU"), listOf("WHO ARE YOU?", "THANKS FOR EVERYTHING")))
+    }
 }

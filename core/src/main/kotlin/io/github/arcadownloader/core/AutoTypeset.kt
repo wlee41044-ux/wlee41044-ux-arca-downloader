@@ -605,6 +605,14 @@ object AutoTypeset {
         return best.toLong()
     }
 
+    /** 고른 글자의 확률 (모델이 얼마나 확신하는지) */
+    fun probability(logits: FloatArray, offset: Int, size: Int, id: Long): Float {
+        val top = logits[offset + id.toInt()]
+        var sum = 0.0
+        for (i in 0 until size) sum += kotlin.math.exp((logits[offset + i] - top).toDouble())
+        return (1 / sum).toFloat()
+    }
+
     /** 번호 → 글자 (0~4 는 특수 기호) */
     fun detokenize(ids: List<Long>, vocab: List<String>): String =
         ids.filter { it >= 5 }.joinToString("") { vocab.getOrElse(it.toInt()) { "" }.removePrefix("##") }

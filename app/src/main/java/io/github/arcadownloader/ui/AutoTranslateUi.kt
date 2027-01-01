@@ -204,6 +204,8 @@ private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Un
     val context = LocalContext.current
     val app = ArcaApp.from(context)
     var memo by remember { mutableStateOf("") }
+    var reread by remember { mutableStateOf(false) }
+    var from by remember { mutableStateOf<MachineTranslate.Source?>(null) }
     LaunchedEffect(archiveId) { memo = withContext(Dispatchers.IO) { AutoTranslate.memo(app, archiveId) } }
     AlertDialog(
         onDismissRequest = onClose,
@@ -211,10 +213,18 @@ private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Un
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("읽어 둔 원문을 새로 번역해서 다시 넣어요. 직접 고친 대사도 새 번역으로 바뀌고, 번역기 글자 수를 다시 써요.", style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("글자도 다시 읽기\n(엉뚱하게 읽혔거나 빠진 대사가 있을 때)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(reread, { reread = it })
+                }
+                if (reread) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = from == null, onClick = { from = null }, label = { Text("자동") })
+                    for (s in MachineTranslate.Source.entries) FilterChip(selected = from == s, onClick = { from = s }, label = { Text(s.label) })
+                }
                 MemoField(memo) { memo = it }
             }
         },
-        confirmButton = { Button(onClick = { AutoTranslate.setMemo(app, archiveId, memo); AutoTranslate.start(context, listOf(archiveId), null, redo = true); onStarted() }) { Text("다시 번역") } },
+        confirmButton = { Button(onClick = { AutoTranslate.setMemo(app, archiveId, memo); AutoTranslate.start(context, listOf(archiveId), from, redo = true, reread = reread); onStarted() }) { Text("다시 번역") } },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
 }
@@ -272,7 +282,7 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
                                 l.ko, { v -> lines = lines.toMutableList().also { it[i] = l.copy(ko = v) } },
                                 label = { Text(l.source, maxLines = 2, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(),
                             )
-                            if (!l.drawn) Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!l.drawn && l.source != AutoTranslate.UNREAD) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("그림 위 글자라 안 넣었어요. 넣을까요?", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                                 Switch(l.force, { v -> lines = lines.toMutableList().also { it[i] = l.copy(force = v) } })
                             }
