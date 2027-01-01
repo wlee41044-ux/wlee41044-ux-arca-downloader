@@ -34,6 +34,8 @@ data class ArchiveFilter(
     val accountEmail: String? = null,
     /** null=전체, [ArchiveViewModel.UNCATEGORIZED]=미분류, 그 외 분류 ID */
     val categoryId: Long? = null,
+    /** 번역 경로: null=전체, [ArchiveViewModel.TR_AUTO] 등 */
+    val translation: String? = null,
 )
 
 data class ArchiveRow(
@@ -228,9 +230,25 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     val emails: StateFlow<List<String>> = dao.observeDone().map { list -> list.mapNotNull { it.accountEmail }.distinct().sorted() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val rows: StateFlow<List<ArchiveRow>> = combine(all, filter) { list, f ->
+    /** 책마다 번역 경로: 자동 역식(폰에서 읽고 번역해 그려 넣음) / AI 번역본(AI 앱에서 번역해 가져옴). 번역본이 없는 책은 빠짐 */
+    val translationOf: StateFlow<Map<Long, String>> = io.github.arcadownloader.viewer.Translations.version.map {
+        withContext(Dispatchers.IO) {
+            java.io.File(app.filesDir, "translations").listFiles()?.mapNotNull { d ->
+                val id = d.name.removePrefix("a").toLongOrNull() ?: return@mapNotNull null
+                when {
+                    io.github.arcadownloader.viewer.AutoTranslate.pagesWithLines(app, id).isNotEmpty() -> id to TR_AUTO
+                    (io.github.arcadownloader.viewer.Translations.localIds(app, id) + io.github.arcadownloader.viewer.Translations.originals(app, id).keys).isNotEmpty() -> id to TR_AI
+                    else -> null
+                }
+            }?.toMap().orEmpty()
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val rows: StateFlow<List<ArchiveRow>> = combine(all, filter, translationOf, io.github.arcadownloader.viewer.NoTranslate.ids) { list, f, tr, korean ->
         list.filter { r ->
             val p = r.post
+            val route = tr[p.id] ?: if (p.id in korean) TR_KOREAN else TR_NONE
+            (f.translation == null || f.translation == route) &&
             (f.query.isBlank() || p.title.contains(f.query.trim(), ignoreCase = true)) &&
                 (f.kind == null || f.kind == kindOf(p.storage)) &&
                 (f.channel == null || p.channel == f.channel) &&
@@ -454,6 +472,11 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             !video && (io.github.arcadownloader.data.ArchiveStorage.isDrive(p.storage) || p.storage == io.github.arcadownloader.data.ArchiveStorage.CLOUD)
 
         const val UNCATEGORIZED = 0L
+        /** 번역 경로 필터 */
+        const val TR_AUTO = "AUTO"
+        const val TR_AI = "AI"
+        const val TR_NONE = "NONE"
+        const val TR_KOREAN = "KOREAN"
         const val KIND_DRIVE = "DRIVE"
         const val KIND_DEVICE = "DEVICE"
         const val KIND_CLOUD = "CLOUD"

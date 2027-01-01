@@ -160,6 +160,16 @@ fun ArchiveScreen(
             )
         }
     }
+    run {
+        ChipRow {
+            Text("번역", style = MaterialTheme.typography.labelMedium)
+            FilterChip(selected = filter.translation == null, onClick = { vm.filter.value = filter.copy(translation = null) }, label = { Text("전체") })
+            for ((key, name) in listOf(
+                ArchiveViewModel.TR_AUTO to "자동 역식", ArchiveViewModel.TR_AI to "AI 번역본",
+                ArchiveViewModel.TR_NONE to "번역 안 함", ArchiveViewModel.TR_KOREAN to "한국어 책",
+            )) FilterChip(selected = filter.translation == key, onClick = { vm.filter.value = filter.copy(translation = key) }, label = { Text(name) })
+        }
+    }
     if (categories.isNotEmpty() || filter.categoryId != null) run {
         ChipRow {
             Text("분류", style = MaterialTheme.typography.labelMedium)

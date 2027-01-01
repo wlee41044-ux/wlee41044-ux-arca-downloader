@@ -37,6 +37,8 @@ class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrCon
             MachineTranslate.Source.EN -> TranslateLanguage.ENGLISH
             MachineTranslate.Source.ZH -> TranslateLanguage.CHINESE
             MachineTranslate.Source.JA -> TranslateLanguage.JAPANESE
+            MachineTranslate.Source.RU -> TranslateLanguage.RUSSIAN
+            MachineTranslate.Source.TH -> TranslateLanguage.THAI
         }).setTargetLanguage(TranslateLanguage.KOREAN).build())
     }
 

@@ -15,13 +15,17 @@ import kotlinx.coroutines.tasks.await
 import java.io.IOException
 
 /** 글자 읽기: 일본어는 만화 전용 모델, 중국어·영어는 ML Kit. 언어를 모르면([fixed] = null) 첫 쪽들의 글자로 알아봄 */
-class AutoReader(private val models: AutoModels, private val fixed: Source?) : AutoCloseable {
+class AutoReader(private val models: AutoModels, private val fixed: Source?, private val tess: AutoTess) : AutoCloseable {
     /** 정해진 언어 (아직 모르면 null) */
     var source: Source? = fixed
         private set
     private val manga = mutableListOf<String>()
     private val chinese = mutableListOf<String>()
     private val latin = mutableListOf<String>()
+    private val rus = mutableListOf<Pair<String, Int>>()
+    private val tha = mutableListOf<Pair<String, Int>>()
+    /** Tesseract 를 못 받았으면 러시아어·태국어 알아보기는 건너뜀 */
+    private var tessOk = true
     private val opened = mutableMapOf<Source, TextRecognizer>()
 
     private fun client(s: Source) = opened.getOrPut(if (s == Source.ZH) Source.ZH else Source.JA) {
@@ -37,9 +41,15 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?) : A
                 manga += models.read(c).first
                 chinese += mlkit(c, Source.ZH)
                 latin += process(c, Source.EN)
+                if (tessOk) try {
+                    rus += tess.read(c, "rus")
+                    tha += tess.read(c, "tha")
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                    android.util.Log.w("AutoReader", "Tesseract 못 씀", e); tessOk = false
+                }
             } finally { if (c !== page) c.recycle() }
         }
-        val guess = MachineTranslate.decide(manga, chinese, latin)
+        val guess = MachineTranslate.otherScript(latin, rus, tha) ?: MachineTranslate.decide(manga, chinese, latin)
         // 덩어리가 너무 적으면 다음 쪽까지 보고 정함
         if (manga.size >= 4) source = guess
         return guess
@@ -47,6 +57,7 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?) : A
 
     suspend fun read(page: Bitmap, text: AutoTypeset.Box, from: Source): String {
         suspend fun <T> cut(pad: Float, f: suspend (Bitmap) -> T): T { val c = crop(page, text, pad); try { return f(c) } finally { if (c !== page) c.recycle() } }
+        if (from == Source.RU || from == Source.TH) return cut(0.06f) { tess.read(it, if (from == Source.RU) "rus" else "tha").first }
         if (from != Source.JA) return cut(0.06f) { mlkit(it, from) }
         // 확신이 낮으면 여백을 달리해 다시 읽고 가장 확실한 것을 씀
         var best = cut(0.06f) { models.read(it) }
@@ -96,5 +107,5 @@ class AutoReader(private val models: AutoModels, private val fixed: Source?) : A
         } finally { if (big !== src) big.recycle() }
     }
 
-    override fun close() { opened.values.forEach { it.close() } }
+    override fun close() { opened.values.forEach { it.close() }; tess.close() }
 }

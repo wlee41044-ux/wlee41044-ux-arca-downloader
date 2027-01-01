@@ -16,6 +16,33 @@ object MachineTranslate {
         JA("일본어", "JA", "ja"),
         ZH("중국어", "ZH", ""),
         EN("영어", "EN", "en"),
+        RU("러시아어", "RU", "ru"),
+        TH("태국어", "TH", "th"),
+    }
+
+    /** 가로로 읽는 언어 (일본어·중국어 말고는 줄을 띄어서 이어 붙임) */
+    val Source.spaced get() = this != Source.JA && this != Source.ZH
+
+    private fun isCyrillic(c: Char) = c in '\u0400'..'\u04FF'
+    private fun isThai(c: Char) = c in '\u0E00'..'\u0E7F'
+    private val ENGLISH = setOf("the", "you", "and", "to", "is", "it", "what", "this", "that", "are", "i'm", "don't", "me", "my", "your", "of", "in", "no", "yes", "oh", "just", "so", "we", "he", "she", "do", "not", "can", "be", "have")
+
+    /**
+     * 러시아어·태국어 알아보기. ML Kit 은 키릴·태국 문자를 못 읽어서 Tesseract(러시아어 [rus], 태국어 [tha]: 글자, 확신 0~100)로 읽은 것으로 봄.
+     * 흔한 영어 단어가 보이면 영어로 두고(null), 확신 높은 키릴·태국 글자가 충분할 때만.
+     */
+    fun otherScript(latin: List<String>, rus: List<Pair<String, Int>>, tha: List<Pair<String, Int>>): Source? {
+        val sureRus = rus.filter { it.second >= 65 }.joinToString("") { it.first }
+        val cyr = sureRus.count(::isCyrillic)
+        val sureTha = tha.filter { it.second >= 55 }.joinToString("") { it.first }
+        val thai = sureTha.count(::isThai)
+        val english = latin.joinToString(" ").lowercase().split(Regex("[^a-z']+")).count { it in ENGLISH }
+        return when {
+            thai >= 10 && thai >= sureTha.count(Char::isLetter) * 0.7f -> Source.TH
+            english >= 3 -> null
+            cyr >= 10 && cyr >= sureRus.count(Char::isLetter) * 0.8f -> Source.RU
+            else -> null
+        }
     }
 
     /** 이미 읽어 둔 대사로 언어 알아보기. 가나가 꽤 있으면 일본어, 한자만이면 중국어. 글자가 너무 적으면 null */
@@ -24,7 +51,11 @@ object MachineTranslate {
         val kana = s.count(::isKana)
         val han = s.count { it in '\u4E00'..'\u9FFF' }
         val latin = s.count { it in 'a'..'z' || it in 'A'..'Z' }
+        val cyr = s.count(::isCyrillic)
+        val thai = s.count(::isThai)
         return when {
+            thai >= 8 && thai > kana + han + latin -> Source.TH
+            cyr >= 8 && cyr > kana + han + latin -> Source.RU
             kana + han + latin < 8 -> null
             latin > (kana + han) * 2 -> Source.EN
             kana * 4 >= kana + han -> Source.JA
@@ -130,7 +161,7 @@ object MachineTranslate {
 
     fun geminiBody(texts: List<String>, previous: List<Pair<String, String>>, title: String, from: Source, memo: String = ""): String {
         val prompt = buildString {
-            append("만화 대사를 ${from.label}에서 한국어로 번역해 줘. 작품 제목: $title\n")
+            append("만화 대사를 ${from.label}에서 한국어로 번역해 줘. 결과는 반드시 한국어(영어 등 다른 언어 금지). 작품 제목: $title\n")
             append("- 말풍선을 읽는 순서대로 줬어. 앞뒤 흐름을 보고 인물마다 말투(반말·존댓말)와 호칭, 이름 표기를 일정하게.\n")
             append("- 한 문장이 여러 말풍선에 나뉘면 번역도 이어지게. 말끝을 다양하게(~할게, ~할래, ~잖아, ~거든, ~지, ~네), \"~할 거야\" 를 되풀이하지 말 것.\n")
             append("- 자연스러운 구어체로, 원문의 뜻과 세기를 그대로, 말풍선에 들어가게 짧게. 설명·주석 금지.\n")

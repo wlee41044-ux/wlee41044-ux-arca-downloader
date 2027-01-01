@@ -128,6 +128,7 @@ dependencies {
     implementation(libs.mlkit.text.japanese)
     // 자동 역식: 말풍선 찾기·만화 글자 읽기 모델 실행, 번역기 키가 없을 때 쓰는 폰 안 번역
     implementation(libs.onnxruntime)
+    implementation(libs.tesseract4android)
     implementation(libs.mlkit.translate)
     implementation(libs.mlkit.text.chinese)
     implementation(libs.kotlinx.coroutines.android)

@@ -210,7 +210,7 @@ object AutoTranslate {
         var drawn: Long? = null
         val work = File(app.cacheDir, "auto-typeset").apply { deleteRecursively(); mkdirs() }
         val fetch = PageFetch(app, post)
-        val reader = AutoReader(models, from)
+        val reader = AutoReader(models, from, AutoTess(app))
         var told = from != null
         val previous = mutableListOf<Pair<String, String>>()
         var done = 0
@@ -296,7 +296,7 @@ object AutoTranslate {
             val rtl = page.height < page.width * 3 && when (from) {
                 MachineTranslate.Source.JA -> true
                 MachineTranslate.Source.ZH -> items.count { it.text.h > it.text.w * 1.2f } * 2 > items.size
-                MachineTranslate.Source.EN -> false
+                MachineTranslate.Source.EN, MachineTranslate.Source.RU, MachineTranslate.Source.TH -> false
             }
             val read = AutoTypeset.order(items, rtl).mapNotNull { item ->
                 coroutineContext.ensureActive()
@@ -312,7 +312,7 @@ object AutoTranslate {
                 if (k < 0) { out += l; continue }
                 val a = out[k]
                 val rest = read.count { it.item.bubble === l.item.bubble } > 2
-                out[k] = a.copy(item = a.item.copy(text = AutoTypeset.union(a.item.text, l.item.text), shared = rest), source = if (from == MachineTranslate.Source.EN) "${a.source} ${l.source}" else a.source + l.source)
+                out[k] = a.copy(item = a.item.copy(text = AutoTypeset.union(a.item.text, l.item.text), shared = rest), source = if (with(MachineTranslate) { from.spaced }) "${a.source} ${l.source}" else a.source + l.source)
             }
             out
         } finally { page.recycle() }
