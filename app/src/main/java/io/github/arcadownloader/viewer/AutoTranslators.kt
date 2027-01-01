@@ -6,7 +6,7 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import io.github.arcadownloader.core.MachineTranslate
 import io.github.arcadownloader.core.MachineTranslate.Problem
 import io.github.arcadownloader.core.MachineTranslate.Source
-import io.github.arcadownloader.core.Tone
+import io.github.arcadownloader.core.Plain
 import io.github.arcadownloader.core.TranslateFlow
 import io.github.arcadownloader.core.TranslateFlow.Done
 import io.github.arcadownloader.core.TranslateFlow.Failed
