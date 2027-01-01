@@ -41,8 +41,28 @@ object MachineTranslate {
     /** 무료 키는 `:fx` 로 끝남. 키 모양만으로 모를 수 있어 나머지 주소도 차례로 */
     fun deeplHosts(key: String) = if (key.trim().endsWith(":fx")) listOf(FREE) else listOf(PRO, FREE)
 
-    /** [context] = 앞뒤 대사 (번역되지 않고 글자 수에도 안 들어감) */
-    fun deeplBody(texts: List<String>, context: String, from: Source): String = JsonObject(buildMap {
+    /** 만화 대사용 말투 지시 (DeepL custom_instructions: 10개, 하나에 300자까지) */
+    private val tone = listOf(
+        "These lines are consecutive speech bubbles from one manga page, in reading order. Translate them as one flowing conversation, so each reply connects naturally to the line before it.",
+        "Write natural spoken Korean, the way a professional Korean manga translator would. Avoid stiff, literal, textbook or machine-like phrasing.",
+        "Use casual speech (반말) by default. Use polite speech (존댓말) only when the speaker is clearly being polite in the original. Do not mix the two in one speaker's lines.",
+        "Drop pronouns that Korean would leave out. Avoid 당신, 그녀 and 그; use the name, a title or nothing.",
+        "Keep the strength and emotion of the original, including rough, blunt or excited speech. Do not soften it and do not explain it.",
+        "Keep each line short enough for a speech bubble. Render interjections and gasps as Korean readers expect.",
+    )
+
+    /** 사용자가 적은 인물·말투 메모를 지시로 (줄마다, 너무 길면 나눔. 최대 4개) */
+    fun instructions(memo: String): List<String> {
+        val notes = mutableListOf<String>()
+        for (line in memo.lines().map(::clean).filter { it.isNotEmpty() }.flatMap { it.chunked(240) }) {
+            if (notes.isNotEmpty() && notes.last().length + line.length < 240) notes[notes.size - 1] += " / $line" else notes += line
+        }
+        return tone + notes.take(4).map { "Characters, names and tone to follow: $it" }
+    }
+
+    /** [context] = 앞뒤 대사 (번역되지 않고 글자 수에도 안 들어감). [instructions] 가 비면 지시 없이 */
+    fun deeplBody(texts: List<String>, context: String, from: Source, instructions: List<String> = emptyList()): String = JsonObject(buildMap {
+        if (instructions.isNotEmpty()) put("custom_instructions", JsonArray(instructions.take(10).map { JsonPrimitive(it.take(300)) }))
         put("text", JsonArray(texts.map { JsonPrimitive(it) }))
         put("source_lang", JsonPrimitive(from.deepl))
         put("target_lang", JsonPrimitive("KO"))
@@ -50,7 +70,11 @@ object MachineTranslate {
     }).toString()
 
     fun parseDeepl(body: String): List<String> =
-        Json.parseToJsonElement(body).jsonObject.getValue("translations").jsonArray.map { clean(it.jsonObject.getValue("text").jsonPrimitive.content) }
+        Json.parseToJsonElement(body).jsonObject.getValue("translations").jsonArray.map { it.jsonObject.getValue("text").jsonPrimitive.content.trim() }
+
+    /** 대화를 한 덩어리로(한 줄 = 말풍선 하나) 보낸 답을 말풍선별로. 줄 수가 다르면 null (→ 하나씩 다시) */
+    fun splitLines(text: String, count: Int): List<String>? =
+        text.lines().map(::clean).filter { it.isNotEmpty() }.takeIf { it.size == count }
 
     /** 쓴 글자 수 / 한도 */
     fun parseDeeplUsage(body: String): Pair<Long, Long>? = runCatching {
@@ -84,12 +108,13 @@ object MachineTranslate {
 
     fun geminiUrl(model: String) = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
 
-    fun geminiBody(texts: List<String>, previous: List<Pair<String, String>>, title: String, from: Source): String {
+    fun geminiBody(texts: List<String>, previous: List<Pair<String, String>>, title: String, from: Source, memo: String = ""): String {
         val prompt = buildString {
             append("만화 대사를 ${from.label}에서 한국어로 번역해 줘. 작품 제목: $title\n")
             append("- 말풍선을 읽는 순서대로 줬어. 앞뒤 흐름을 보고 인물마다 말투(반말·존댓말)와 호칭, 이름 표기를 일정하게.\n")
             append("- 자연스러운 구어체로, 원문의 뜻과 세기를 그대로, 말풍선에 들어가게 짧게. 설명·주석 금지.\n")
             append("- 입력과 개수·순서가 같은 JSON 문자열 배열만 돌려줘.\n")
+            if (memo.isNotBlank()) append("- 인물·말투 메모: ${memo.trim()}\n")
             if (previous.isNotEmpty()) append("앞 대사(번역하지 말고 참고):\n" + previous.takeLast(20).joinToString("\n") { "${it.first} → ${it.second}" } + "\n")
             append("번역할 대사:\n" + JsonArray(texts.map { JsonPrimitive(it) }))
         }

@@ -169,4 +169,13 @@ class AutoTypesetTest {
         for (row in 0..1) for (i in 0..2) for (yy in 0 until 20) for (xx in 0 until 20) r[(10 + row * 40 + yy) * w + 10 + i * 24 + xx] = black
         assertNull(AutoTypeset.horizontal(AutoTypeset.Pixels(w, 100, r)))
     }
+
+    @Test fun `DeepL 말투 지시와 줄 나누기`() {
+        val ins = MachineTranslate.instructions("유이: 여고생, 반말\n" + "가".repeat(3000))
+        assertTrue(ins.size <= 10 && ins.all { it.length <= 300 } && ins.any { it.contains("유이") })
+        assertTrue(MachineTranslate.deeplBody(listOf("a"), "", MachineTranslate.Source.JA, ins).contains("custom_instructions"))
+        assertFalse(MachineTranslate.deeplBody(listOf("a"), "", MachineTranslate.Source.JA).contains("custom_instructions"))
+        assertEquals(listOf("응", "그래"), MachineTranslate.splitLines("응\n\n 그래 ", 2))
+        assertNull(MachineTranslate.splitLines("응 그래", 2))
+    }
 }

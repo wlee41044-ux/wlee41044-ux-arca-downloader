@@ -23,6 +23,10 @@ class AutoKeyError(message: String) : IOException(message)
 class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrConfig, private val note: (String) -> Unit) : AutoCloseable {
     private class Failed(val problem: Problem, message: String) : IOException(message)
 
+    /** 이 책의 인물·말투 메모 */
+    var memo = ""
+    /** 이 키로 말투 지시를 못 쓰면 false (요금제·언어 제한) */
+    private var canInstruct = true
     private val dead = mutableSetOf<String>()
     private var deeplHost: String? = null
     /** 지금 책의 원문 언어 (자동이면 책마다 바뀜) */
@@ -72,18 +76,37 @@ class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrCon
         http.newCall(req.build()).execute().use { it.code to it.body?.string().orEmpty() }
     }
 
-    private suspend fun deepl(texts: List<String>, previous: List<String>): List<String> = texts.chunked(50).flatMap { part ->
+    /**
+     * 대사 12개 안팎씩 한 덩어리(한 줄 = 말풍선 하나)로 보내 대화 흐름을 살림.
+     * 돌아온 줄 수가 다르면 그 덩어리만 말풍선 하나씩 다시.
+     */
+    private suspend fun deepl(texts: List<String>, previous: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        texts.chunked(12).forEachIndexed { i, part ->
+            val context = MachineTranslate.context(previous + texts.take(i * 12), emptyList())
+            val whole = if (part.size == 1) null else deeplSend(listOf(part.joinToString("\n") { MachineTranslate.clean(it) }), context).firstOrNull()?.let { MachineTranslate.splitLines(it, part.size) }
+            out += whole ?: deeplSend(part, MachineTranslate.context(previous + texts.take(i * 12), part)).map(MachineTranslate::clean)
+        }
+        return out
+    }
+
+    private suspend fun deeplSend(part: List<String>, context: String): List<String> {
         var last = 403
-        for (host in deeplHost?.let(::listOf) ?: MachineTranslate.deeplHosts(cfg.deeplKey)) {
-            val (code, body) = post("$host/v2/translate", MachineTranslate.deeplBody(part, MachineTranslate.context(previous, texts), from), mapOf("Authorization" to "DeepL-Auth-Key ${cfg.deeplKey}"))
-            last = code
-            if (code == 200) {
-                deeplHost = host
-                val r = MachineTranslate.parseDeepl(body)
-                if (r.size != part.size) throw Failed(Problem.OTHER, "개수가 안 맞음")
-                return@flatMap r
+        for (instruct in if (canInstruct) listOf(true, false) else listOf(false)) {
+            for (host in deeplHost?.let(::listOf) ?: MachineTranslate.deeplHosts(cfg.deeplKey)) {
+                val json = MachineTranslate.deeplBody(part, context, from, if (instruct) MachineTranslate.instructions(memo) else emptyList())
+                val (code, body) = post("$host/v2/translate", json, mapOf("Authorization" to "DeepL-Auth-Key ${cfg.deeplKey}"))
+                last = code
+                if (code == 200) {
+                    deeplHost = host
+                    // 지시를 빼야 됐으면 이 키로는 못 쓰는 것
+                    if (!instruct && canInstruct) { canInstruct = false; note("이 DeepL 키로는 말투 지시를 못 써서 기본 말투로 번역해요") }
+                    return MachineTranslate.parseDeepl(body).also { if (it.size != part.size) throw Failed(Problem.OTHER, "개수가 안 맞음") }
+                }
+                if (MachineTranslate.problem(code) != Problem.KEY) break
             }
-            if (MachineTranslate.problem(code) != Problem.KEY) break
+            // 요청이 잘못됨(400)·권한 없음(403)일 때만 지시 없이 다시
+            if (last != 400 && last != 403) break
         }
         throw Failed(MachineTranslate.problem(last), "HTTP $last")
     }
@@ -99,7 +122,7 @@ class AutoTranslators(private val http: OkHttpClient, private val cfg: AutoTrCon
     }
 
     private suspend fun gemini(texts: List<String>, previous: List<Pair<String, String>>, title: String): List<String> {
-        val (code, body) = post(MachineTranslate.geminiUrl(GEMINI_MODEL), MachineTranslate.geminiBody(texts, previous, title, from), mapOf("x-goog-api-key" to cfg.geminiKey))
+        val (code, body) = post(MachineTranslate.geminiUrl(GEMINI_MODEL), MachineTranslate.geminiBody(texts, previous, title, from, memo), mapOf("x-goog-api-key" to cfg.geminiKey))
         if (code != 200) throw Failed(if (code == 400 && body.contains("API_KEY_INVALID")) Problem.KEY else MachineTranslate.problem(code), "HTTP $code")
         return MachineTranslate.parseGemini(body, texts.size) ?: throw Failed(Problem.OTHER, "답이 비었음")
     }

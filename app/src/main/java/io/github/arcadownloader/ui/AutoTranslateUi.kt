@@ -154,12 +154,14 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
         }
     }
     var from by remember { mutableStateOf<MachineTranslate.Source?>(null) }
+    var memo by remember { mutableStateOf("") }
+    LaunchedEffect(ids) { if (ids.size == 1) memo = withContext(Dispatchers.IO) { AutoTranslate.memo(app, ids[0]) } }
     val pageNo = page.toIntOrNull()?.takeIf { it in 1..count }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("자동 역식") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!AutoModels.ready(app)) Text("처음 한 번 글자 읽기 모델(약 ${AutoModels.DOWNLOAD_MB}MB)을 받아요. 와이파이를 추천해요.", style = MaterialTheme.typography.bodySmall)
                 if (cfg.deeplKey.isBlank() && cfg.azureKey.isBlank() && cfg.geminiKey.isBlank()) {
                     Text("번역기 키가 없어서 폰 안 번역으로 해요. 품질이 낮으니 [번역기 설정]에서 DeepL 키를 먼저 넣는 걸 추천해요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -175,6 +177,7 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                if (ids.size == 1) MemoField(memo) { memo = it }
                 Text("원문 언어", style = MaterialTheme.typography.titleSmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = from == null, onClick = { from = null }, label = { Text("자동") })
@@ -183,8 +186,35 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(enabled = !one || pageNo != null, onClick = { AutoTranslate.start(context, ids, from, if (one) pageNo ?: 0 else 0); onClose() }) { Text("시작") }
+            Button(enabled = !one || pageNo != null, onClick = { if (ids.size == 1) AutoTranslate.setMemo(app, ids[0], memo); AutoTranslate.start(context, ids, from, if (one) pageNo ?: 0 else 0); onClose() }) { Text("시작") }
         },
+        dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun MemoField(value: String, onChange: (String) -> Unit) = OutlinedTextField(
+    value, onChange, label = { Text("인물·말투 메모 (선택)") }, placeholder = { Text("예) 유이: 여고생, 반말\n선생님에게는 존댓말\n悠真 = 유마") },
+    minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth(),
+)
+
+/** 읽어 둔 대사를 새로 번역 (글자 읽기는 다시 안 함) */
+@Composable
+private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Unit) {
+    val context = LocalContext.current
+    val app = ArcaApp.from(context)
+    var memo by remember { mutableStateOf("") }
+    LaunchedEffect(archiveId) { memo = withContext(Dispatchers.IO) { AutoTranslate.memo(app, archiveId) } }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("이 책 대사를 다시 번역할까요?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("읽어 둔 원문을 새로 번역해서 다시 넣어요. 직접 고친 대사도 새 번역으로 바뀌고, 번역기 글자 수를 다시 써요.", style = MaterialTheme.typography.bodySmall)
+                MemoField(memo) { memo = it }
+            }
+        },
+        confirmButton = { Button(onClick = { AutoTranslate.setMemo(app, archiveId, memo); AutoTranslate.start(context, listOf(archiveId), null, redo = true); onStarted() }) { Text("다시 번역") } },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
 }
@@ -201,6 +231,8 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
     var lines by remember { mutableStateOf<List<AutoLine>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var redo by remember { mutableStateOf(false) }
+    if (redo) RedoDialog(archiveId, onClose = { redo = false }, onStarted = onClose)
     LaunchedEffect(archiveId) {
         pages = withContext(Dispatchers.IO) {
             val has = AutoTranslate.pagesWithLines(app, archiveId) + Translations.localIds(app, archiveId) + Translations.originals(app, archiveId).keys
@@ -217,6 +249,7 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
             Column(Modifier.fillMaxSize().imePadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("쪽마다 보기", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { redo = true }, enabled = !busy) { Text("책 전체 다시 번역") }
                     TextButton(onClick = onClose) { Text("닫기") }
                 }
                 if (pages?.isEmpty() == true) Text("번역본이 있는 쪽이 없어요.")

@@ -86,12 +86,12 @@ object AutoTranslate {
         return next
     }
 
-    /** [from] = 원문 언어 (null = 책마다 자동 감지). [onlyPage] = 그 순서(1부터)의 쪽만 새로 해 봄 (0 = 책 전체) */
-    fun start(context: Context, ids: List<Long>, from: MachineTranslate.Source?, onlyPage: Int = 0) {
+    /** [from] = 원문 언어 (null = 책마다 자동 감지). [onlyPage] = 그 순서(1부터)의 쪽만 새로 해 봄 (0 = 책 전체). [redo] = 읽어 둔 대사를 새로 번역해 다시 식자 */
+    fun start(context: Context, ids: List<Long>, from: MachineTranslate.Source?, onlyPage: Int = 0, redo: Boolean = false) {
         if (ids.isEmpty()) return
         if (state.value?.finished != false) state.value = State("${ids.size}권")
         val req = OneTimeWorkRequestBuilder<AutoTranslateWorker>()
-            .setInputData(workDataOf("ids" to ids.toLongArray(), "from" to from?.name, "page" to onlyPage))
+            .setInputData(workDataOf("ids" to ids.toLongArray(), "from" to from?.name, "page" to onlyPage, "redo" to redo))
             .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
@@ -100,6 +100,15 @@ object AutoTranslate {
     fun cancel(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(WORK)
         state.value = null
+    }
+
+    // ---- 책마다 적어 두는 인물·말투 메모 (번역을 지워도 남음): filesDir/auto-notes/<책ID>.txt ----
+
+    private fun memoFile(context: Context, archiveId: Long) = File(context.filesDir, "auto-notes/$archiveId.txt")
+    fun memo(context: Context, archiveId: Long): String = memoFile(context, archiveId).takeIf { it.isFile }?.readText().orEmpty()
+    fun setMemo(context: Context, archiveId: Long, text: String) {
+        val f = memoFile(context, archiveId)
+        if (text.isBlank()) f.delete() else { f.parentFile?.mkdirs(); f.writeText(text.trim()) }
     }
 
     // ---- 대사 기록 ----
@@ -156,7 +165,7 @@ object AutoTranslate {
 
     internal suspend fun book(
         app: ArcaApp, post: ArchivePost, from: MachineTranslate.Source?, models: AutoModels, translators: AutoTranslators, cfg: AutoTrConfig,
-        onlyPage: Int, note: (String) -> Unit, report: suspend (Int, Int, String) -> Unit,
+        onlyPage: Int, redo: Boolean, note: (String) -> Unit, report: suspend (Int, Int, String) -> Unit,
     ): Long? {
         if (!ArchiveStorage.isDrive(post.storage) && post.storage != ArchiveStorage.CLOUD) throw IOException("폰에만 저장한 책은 아직 안 돼요")
         val pages = app.database.archiveDao().images(post.id).filter { !FileNames.isVideo(it.fileName) }.sortedBy { it.idx }
@@ -173,12 +182,13 @@ object AutoTranslate {
         var silent = 0
         try {
             // 한 쪽만 해 볼 때는 이미 한 쪽이어도 처음부터 다시 (번역기를 바꿔 비교할 수 있게)
-            val finished = if (onlyPage > 0) emptySet() else (Translations.localIds(app, post.id) + Translations.originals(app, post.id).keys).toSet()
+            val finished = if (onlyPage > 0) emptySet() else
+                (Translations.localIds(app, post.id) + Translations.originals(app, post.id).keys).toSet() - (if (redo) pagesWithLines(app, post.id) else emptySet())
             for (chunk in pages.chunked(CHUNK)) {
                 val ready = mutableListOf<Page>()
                 for (img in chunk) {
                     coroutineContext.ensureActive()
-                    val known = if (onlyPage > 0) null else lines(app, post.id, img.id)
+                    val known = if (onlyPage > 0) null else lines(app, post.id, img.id)?.let { l -> if (redo && img.id !in finished) l.map { it.copy(ko = "") } else l }
                     // 이미 번역본이 있거나 대사가 없는 쪽은 건너뜀
                     if (img.id in finished || known?.isEmpty() == true) { known?.forEach { previous += it.source to it.ko }; done++; continue }
                     try {
@@ -193,7 +203,9 @@ object AutoTranslate {
                         failed++; note("${img.idx}쪽 실패: ${e.message?.take(80) ?: e.javaClass.simpleName}")
                     }
                 }
-                translators.from = reader.source ?: MachineTranslate.Source.JA
+                // 읽어 둔 대사만 다시 번역할 때는 그 대사로 언어를 알아봄
+                translators.from = reader.source ?: MachineTranslate.detect(ready.flatMap { p -> p.lines.map { it.source } }) ?: MachineTranslate.Source.JA
+                translators.memo = memo(app, post.id)
                 val todo = ready.flatMap { p -> p.lines.filter { it.ko.isBlank() }.map { it.source } }
                 val ko = if (todo.isEmpty()) emptyList() else {
                     report(done, pages.size, "대사 ${todo.size}개 번역 중")
@@ -319,7 +331,7 @@ class AutoTranslateWorker(context: Context, params: WorkerParameters) : Coroutin
                         val title = (if (ids.size > 1) "[${i + 1}/${ids.size}] " else "") + post.title + if (onlyPage > 0) " · ${onlyPage}쪽만" else ""
                         set(st.copy(title = title, done = 0, total = 0))
                         try {
-                            val drawn = AutoTranslate.book(app, post, from, models, translators, cfg, onlyPage, note) { done, total, message ->
+                            val drawn = AutoTranslate.book(app, post, from, models, translators, cfg, onlyPage, inputData.getBoolean("redo", false), note) { done, total, message ->
                                 set(st.copy(done = done, total = total, message = message))
                                 val now = System.currentTimeMillis()
                                 if (now - notifiedAt > 1500) { notifiedAt = now; runCatching { setForeground(foreground("자동 역식 $done/$total", done, total, message)) } }
