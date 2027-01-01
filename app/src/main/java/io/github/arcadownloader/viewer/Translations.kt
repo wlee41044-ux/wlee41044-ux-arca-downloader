@@ -89,6 +89,17 @@ object Translations {
         originalsFile(context, archiveId).appendText("$imageId\t$ref\t$size\n")
     }
 
+    /** 한 쪽만 원본으로: 번역본 그림·썸네일과 원래 파일 기록을 지움 (대사 기록 .auto 는 남겨 다시 식자할 수 있게) */
+    fun clearPage(context: Context, archiveId: Long, imageId: Long) {
+        for (suffix in listOf(".jpg", ".t.jpg")) File(dir(context, archiveId), "$imageId$suffix").delete()
+        val f = originalsFile(context, archiveId)
+        if (f.isFile) {
+            val kept = f.readLines().filter { it.isNotBlank() && it.substringBefore('\t').toLongOrNull() != imageId }
+            if (kept.isEmpty()) f.delete() else f.writeText(kept.joinToString("\n", postfix = "\n"))
+        }
+        version.value++
+    }
+
     /** 폰에만 있는(아직 안 올린) 번역본 쪽 ID */
     fun localIds(context: Context, archiveId: Long): List<Long> =
         dir(context, archiveId).list()?.filter { it.endsWith(".jpg") && it.removeSuffix(".jpg").all(Char::isDigit) }

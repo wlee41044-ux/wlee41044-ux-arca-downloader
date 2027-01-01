@@ -12,7 +12,7 @@ object AutoTypeset {
     const val TEXT_IN_BUBBLE = 1
     const val TEXT_FREE = 2
 
-    data class Box(val l: Float, val t: Float, val r: Float, val b: Float, val cls: Int = TEXT_IN_BUBBLE, val score: Float = 1f) {
+    data class Box(val l: Float, val t: Float, val r: Float, val b: Float, val cls: Int = TEXT_IN_BUBBLE, val score: Float = 1f, /** 조각 가장자리에 잘림 */ val cut: Boolean = false) {
         val w get() = r - l
         val h get() = b - t
         val cx get() = (l + r) / 2
@@ -28,26 +28,32 @@ object AutoTypeset {
 
     // ---- 말풍선 찾기 (YOLOX: 칸마다 cx, cy, w, h, objectness, 종류별 점수 3개) ----
 
-    /** 쪽을 짧은 변 크기의 정사각형 조각으로 (25% 겹침) */
+    /** 쪽을 여러 배율로 훑음: 통째로(아주 길지 않으면) + 짧은 변 크기 조각 + 작은 글씨용 절반 남짓 조각 (모두 25% 넘게 겹침) */
     fun tiles(w: Int, h: Int): List<Tile> {
         val s = min(w, h)
         val long = max(w, h)
-        if (long <= s * 1.1f) return listOf(Tile(0, 0, long))
-        val n = ceil((long - s) / (s * 0.75f)).toInt() + 1
-        return (0 until n).map { i ->
-            val p = ((long - s).toLong() * i / (n - 1)).toInt()
-            if (w >= h) Tile(p, 0, s) else Tile(0, p, s)
+        val out = mutableListOf<Tile>()
+        if (long <= s * 2) out += Tile(0, 0, long)
+        for (size in listOf(s, (s * 0.58f).toInt())) {
+            if (size < 200) continue
+            fun steps(len: Int): List<Int> {
+                if (len <= size) return listOf(0)
+                val n = ceil((len - size) / (size * 0.72f)).toInt() + 1
+                return (0 until n).map { ((len - size).toLong() * it / (n - 1)).toInt() }
+            }
+            for (y in steps(h)) for (x in steps(w)) out += Tile(x, y, size)
         }
+        return out.distinct().ifEmpty { listOf(Tile(0, 0, long)) }
     }
 
-    /** 모델 출력 [out](n×8)을 쪽 좌표의 상자로. [scale] = 쪽 픽셀 / 입력 픽셀. 조각 가장자리에 잘린 상자는 점수를 깎음 */
-    fun decode(out: FloatArray, tile: Tile, scale: Float, pageW: Int, pageH: Int, threshold: Float = 0.4f): List<Box> {
+    /** 모델 출력 [out](n×8)을 쪽 좌표의 상자로. [scale] = 쪽 픽셀 / 입력 픽셀. 조각 가장자리에 잘린 상자는 표시해 둠 */
+    fun decode(out: FloatArray, tile: Tile, scale: Float, pageW: Int, pageH: Int, threshold: Float = 0.25f): List<Box> {
         val res = mutableListOf<Box>()
         for (i in 0 until out.size / 8) {
             val o = i * 8
             var cls = 0
             for (c in 1..2) if (out[o + 5 + c] > out[o + 5 + cls]) cls = c
-            var score = out[o + 4] * out[o + 5 + cls]
+            val score = out[o + 4] * out[o + 5 + cls]
             if (score < threshold) continue
             val l = tile.x + (out[o] - out[o + 2] / 2) * scale
             val t = tile.y + (out[o + 1] - out[o + 3] / 2) * scale
@@ -56,24 +62,58 @@ object AutoTypeset {
             val m = tile.size * 0.01f
             val cut = (tile.x > 0 && l < tile.x + m) || (tile.y > 0 && t < tile.y + m) ||
                 (tile.x + tile.size < pageW && r > tile.x + tile.size - m) || (tile.y + tile.size < pageH && b > tile.y + tile.size - m)
-            if (cut) score *= 0.5f
-            val box = Box(l.coerceIn(0f, pageW.toFloat()), t.coerceIn(0f, pageH.toFloat()), r.coerceIn(0f, pageW.toFloat()), b.coerceIn(0f, pageH.toFloat()), cls, score)
+            val box = Box(l.coerceIn(0f, pageW.toFloat()), t.coerceIn(0f, pageH.toFloat()), r.coerceIn(0f, pageW.toFloat()), b.coerceIn(0f, pageH.toFloat()), cls, score, cut)
             if (box.w >= 6 && box.h >= 6) res += box
         }
         return res
     }
 
-    /** 겹친 상자 정리 (종류별: 말풍선끼리, 글자끼리) */
+    /**
+     * 겹친 상자 정리. 안 잘린 것 먼저, 점수 높은 것 먼저.
+     * 말풍선은 하나만 남기고, 글자는 한쪽이 다른 쪽에 들어가면 **합침**(글줄 일부만 남아 나머지를 놓치지 않게).
+     * 단, 서로 다른 말풍선의 글자를 묶는 큰 상자는 버림.
+     */
     fun merge(boxes: List<Box>): List<Box> {
-        val out = mutableListOf<Box>()
-        for (group in listOf(boxes.filter { it.cls == BUBBLE }, boxes.filter { it.cls != BUBBLE })) {
-            val keep = mutableListOf<Box>()
-            for (b in group.sortedByDescending { it.score }) {
-                if (keep.none { k -> val i = k.inter(b); i / (k.area + b.area - i) > 0.45f || i / min(k.area, b.area) > 0.7f }) keep += b
-            }
-            out += keep
+        val sorted = boxes.sortedWith(compareBy<Box> { it.cut }.thenByDescending { it.score })
+        fun same(a: Box, b: Box): Boolean { val i = a.inter(b); return i / (a.area + b.area - i) > 0.45f || i / min(a.area, b.area) > 0.7f }
+        val bubbles = mutableListOf<Box>()
+        for (b in sorted) if (b.cls == BUBBLE && b.score >= 0.3f && bubbles.none { same(it, b) }) bubbles += b
+        fun home(t: Box) = bubbles.filter { it.inter(t) > t.area * 0.7f }.minByOrNull { it.area }
+        val texts = mutableListOf<Box>()
+        for (b in sorted) {
+            if (b.cls == BUBBLE) continue
+            val hit = texts.filter { same(it, b) }
+            if (hit.isEmpty()) { texts += b; continue }
+            if (hit.map(::home).distinct().size > 1 || (b.cut && hit.none { it.cut })) continue
+            val all = hit + b
+            // 말풍선 밖으로 크게 삐져나가는 상자와는 합치지 않음
+            val u = Box(all.minOf { it.l }, all.minOf { it.t }, all.maxOf { it.r }, all.maxOf { it.b }, hit[0].cls, all.maxOf { it.score }, all.all { it.cut })
+            if (home(hit[0]) != null && home(u) != home(hit[0])) continue
+            texts -= hit.toSet()
+            texts += u
         }
-        return out
+        return bubbles + texts
+    }
+
+    /** 글자를 하나도 못 찾은 말풍선들 */
+    fun emptyBubbles(boxes: List<Box>): List<Box> {
+        val texts = boxes.filter { it.cls != BUBBLE }
+        return boxes.filter { b -> b.cls == BUBBLE && texts.none { it.inter(b) > min(it.area, b.area) * 0.3f } }
+    }
+
+    /** 글자를 못 찾은 말풍선 [bubble] 안의 먹(획) 자리. 글자로 보기엔 너무 적거나 많으면 null */
+    fun ink(p: Pixels, bubble: Box, pageWidth: Int, pageEdge: Edges = Edges()): Box? {
+        val mid = Box(bubble.cx - bubble.w * 0.3f, bubble.cy - bubble.h * 0.3f, bubble.cx + bubble.w * 0.3f, bubble.cy + bubble.h * 0.3f)
+        val bg = background(p, mid)
+        val wall = BooleanArray(p.w * p.h) { dist(p.d[it], bg) > 38 }
+        val full = interior(wall, p.w, p.h, mid, max(1f, pageWidth / 800f), pageEdge) ?: return null
+        val strokes = componentsInside(wall, p.w, p.h, bubble, full)
+        var l = p.w; var t = p.h; var rr = -1; var bb = -1; var n = 0
+        for (i in strokes.indices) if (strokes[i]) { n++; l = min(l, i % p.w); rr = max(rr, i % p.w); t = min(t, i / p.w); bb = max(bb, i / p.w) }
+        if (rr < 0) return null
+        val box = Box(l.toFloat(), t.toFloat(), rr + 1f, bb + 1f)
+        val share = n / box.area
+        return box.takeIf { share in 0.05f..0.5f && min(it.w, it.h) >= pageWidth * 0.012f && it.area < bubble.area * 0.85f }
     }
 
     /** 글자 덩어리마다 그것이 든 말풍선을 짝지음 */
@@ -124,6 +164,9 @@ object AutoTypeset {
     /** [layout] = 한국어를 앉힐 자리(조각 좌표), [darkBackground] 면 흰 글자, [outline] 이면 외곽선을 둘러야 함 */
     data class Erased(val layout: Box, val darkBackground: Boolean, val outline: Boolean)
 
+    /** 조각의 어느 변이 쪽의 가장자리인지 (쪽 밖으로 잘린 말풍선을 샌 것으로 보지 않게) */
+    data class Edges(val l: Boolean = false, val t: Boolean = false, val r: Boolean = false, val b: Boolean = false)
+
     private fun r(c: Int) = c shr 16 and 255
     private fun g(c: Int) = c shr 8 and 255
     private fun b(c: Int) = c and 255
@@ -131,18 +174,29 @@ object AutoTypeset {
 
     /**
      * 조각 [p] 에서 [text] 의 글자를 지우고 한국어를 앉힐 자리를 찾음. 말풍선 테두리·그림은 건드리지 않음.
-     * 그림 위 글자(바탕이 고르지 않음)는 [artText] 일 때만 지움. 안 지웠으면 null (원본 그대로 둠).
+     * [dialogue] = 대사로 찾은 글자(말풍선을 먼저 찾고, 못 찾아도 꼭 넣음). 아니면 바탕이 고를 때나 [artText] 일 때만.
+     * 안 지웠으면 null (원본 그대로 둠).
      */
-    fun erase(p: Pixels, text: Box, inBubble: Boolean, shared: Boolean, pageWidth: Int, artText: Boolean): Erased? {
+    fun erase(p: Pixels, text: Box, dialogue: Boolean, shared: Boolean, pageWidth: Int, artText: Boolean, pageEdge: Edges = Edges()): Erased? {
         val w = p.w
         val h = p.h
         val unit = max(1f, pageWidth / 800f)
         val bg = background(p, text)
         val dark = (r(bg) * 299 + g(bg) * 587 + b(bg) * 114) / 1000 < 110
         val wall = BooleanArray(w * h) { dist(p.d[it], bg) > 38 }
-        val full = if (inBubble) interior(wall, w, h, text, unit) else null
+        val full = if (dialogue) interior(wall, w, h, text, unit, pageEdge) else null
         if (full == null && !uniformRing(p, text, bg)) {
-            if (!artText) return null
+            if (!artText && !dialogue) return null
+            // 바탕이 대체로 한 색이면 획만 지움 (테두리에 바싹 붙은 대사·일부만 그림에 걸친 글)
+            val z = Box(text.l - 3 * unit, text.t - 3 * unit, text.r + 3 * unit, text.b + 3 * unit)
+            val own = componentsInside(wall, w, h, z, null)
+            val inBox = BooleanArray(w * h).also { fill(it, w, h, text) }
+            val walls = inBox.indices.count { inBox[it] && wall[it] }
+            val kept = inBox.indices.count { inBox[it] && own[it] }
+            if (walls > 0 && walls < text.area * 0.5f && kept >= walls * 0.8f) {
+                inpaint(p, dilate(own, w, h, max(2, (2.5f * unit).roundToInt())))
+                return Erased(widen(p, text, bg), dark, outline = true)
+            }
             val pad = 2 * unit
             val mask = BooleanArray(w * h)
             fill(mask, w, h, Box(text.l - pad, text.t - pad, text.r + pad, text.b + pad))
@@ -200,7 +254,7 @@ object AutoTypeset {
     }
 
     /** 말풍선 안쪽(글자 자리 포함). 테두리가 조금 뚫려 있으면 벽을 두껍게 해서 다시. 못 찾으면 null */
-    private fun interior(wall: BooleanArray, w: Int, h: Int, text: Box, unit: Float): BooleanArray? {
+    private fun interior(wall: BooleanArray, w: Int, h: Int, text: Box, unit: Float, page: Edges): BooleanArray? {
         for (rad in listOf(0, (2 * unit).roundToInt(), (4 * unit).roundToInt())) {
             val thick = dilate(wall, w, h, rad)
             // 글자 획 안의 갇힌 흰 곳(ロ·口)이 아니라 가장 크게 이어진 곳을 씀
@@ -232,8 +286,8 @@ object AutoTypeset {
             if (rad > 0) { m = dilate(m, w, h, rad); for (i in m.indices) if (wall[i]) m[i] = false }
             // 조각 가장자리에 많이 닿으면 밖으로 샌 것
             var edge = 0
-            for (x in 0 until w) { if (m[x]) edge++; if (m[(h - 1) * w + x]) edge++ }
-            for (y in 0 until h) { if (m[y * w]) edge++; if (m[y * w + w - 1]) edge++ }
+            for (x in 0 until w) { if (!page.t && m[x]) edge++; if (!page.b && m[(h - 1) * w + x]) edge++ }
+            for (y in 0 until h) { if (!page.l && m[y * w]) edge++; if (!page.r && m[y * w + w - 1]) edge++ }
             if (edge > (w + h) * 2 * 0.06f) continue
             // 바깥에서 닿지 않는 곳 = 안쪽 (글자 구멍까지)
             val pw = w + 2

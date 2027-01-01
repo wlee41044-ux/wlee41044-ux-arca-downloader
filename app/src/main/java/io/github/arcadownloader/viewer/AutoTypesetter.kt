@@ -14,7 +14,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** 번역할 대사 하나: 자리 + 원문 + 번역 (번역이 비면 원본 그대로 둠) */
-data class AutoLine(val item: AutoTypeset.Item, val source: String, val ko: String = "")
+data class AutoLine(val item: AutoTypeset.Item, val source: String, val ko: String = "", /** 그림에 그려 넣었는지 */ val drawn: Boolean = false, /** 그림 위 글자여도 넣기 */ val force: Boolean = false) {
+    /** 대사(말풍선 안 글자)인지. 아니면 나레이션·그림 위 글자 */
+    val dialogue get() = item.bubble != null || item.text.cls == AutoTypeset.TEXT_IN_BUBBLE
+}
 
 /** 원문을 지우고 한국어를 그려 넣음 (바탕·자리 계산은 core AutoTypeset) */
 object AutoTypesetter {
@@ -30,31 +33,43 @@ object AutoTypesetter {
             ?: throw IOException("그림을 읽을 수 없어요")
     }
 
-    /** 그려 넣은 대사 수 */
-    fun render(context: Context, page: Bitmap, lines: List<AutoLine>, artText: Boolean, round: Boolean): Int {
+    /** 쪽에서 잘라 낸 조각과 좌표 바꾸기 */
+    class Crop(val x: Int, val y: Int, val pixels: AutoTypeset.Pixels, val edges: AutoTypeset.Edges) {
+        fun local(b: AutoTypeset.Box) = b.copy(l = b.l - x, t = b.t - y, r = b.r - x, b = b.b - y)
+        fun global(b: AutoTypeset.Box) = b.copy(l = b.l + x, t = b.t + y, r = b.r + x, b = b.b + y)
+    }
+
+    fun crop(page: Bitmap, b: AutoTypeset.Box, margin: Float): Crop? {
+        val x = max(0f, b.l - margin).toInt()
+        val y = max(0f, b.t - margin).toInt()
+        val w = min(page.width.toFloat(), b.r + margin).toInt() - x
+        val h = min(page.height.toFloat(), b.b + margin).toInt() - y
+        if (w < 8 || h < 8) return null
+        val px = IntArray(w * h)
+        page.getPixels(px, 0, w, x, y, w, h)
+        return Crop(x, y, AutoTypeset.Pixels(w, h, px), AutoTypeset.Edges(x == 0, y == 0, x + w == page.width, y + h == page.height))
+    }
+
+    /** 그려 넣고, 어느 대사를 넣었는지 표시해 돌려줌 */
+    fun render(context: Context, page: Bitmap, lines: List<AutoLine>, artText: Boolean, round: Boolean): List<AutoLine> {
         val face = Typeface.createFromAsset(context.assets, if (round) "fonts/jua.ttf" else "fonts/nanum.ttf")
         val canvas = Canvas(page)
         // 먼저 모두 지우고 그다음 씀 (붙어 있는 말풍선끼리 새 글자를 지우지 않게)
-        val jobs = lines.filter { it.ko.isNotBlank() }.mapNotNull { line ->
+        class Job(val index: Int, val e: AutoTypeset.Erased, val box: AutoTypeset.Box)
+        val jobs = lines.withIndex().filter { it.value.ko.isNotBlank() }.mapNotNull { (i, line) ->
             val t = line.item.text
-            val b = line.item.bubble ?: t
-            val m = max(12f, max(b.w, b.h) * 0.12f)
-            val x = max(0f, min(b.l, t.l) - m).toInt()
-            val y = max(0f, min(b.t, t.t) - m).toInt()
-            val w = min(page.width.toFloat(), max(b.r, t.r) + m).toInt() - x
-            val h = min(page.height.toFloat(), max(b.b, t.b) + m).toInt() - y
-            if (w < 8 || h < 8) return@mapNotNull null
-            val px = IntArray(w * h)
-            page.getPixels(px, 0, w, x, y, w, h)
-            val p = AutoTypeset.Pixels(w, h, px)
-            val e = AutoTypeset.erase(p, t.copy(l = t.l - x, t = t.t - y, r = t.r - x, b = t.b - y), line.item.bubble != null, line.item.shared, page.width, artText)
-                ?: return@mapNotNull null
-            page.setPixels(px, 0, w, x, y, w, h)
-            val l = e.layout
-            Triple(line.ko, e, l.copy(l = l.l + x, t = l.t + y, r = l.r + x, b = l.b + y))
+            val b = line.item.bubble
+            val around = if (b == null) t else t.copy(l = min(b.l, t.l), t = min(b.t, t.t), r = max(b.r, t.r), b = max(b.b, t.b))
+            // 말풍선 상자를 못 찾은 대사는 넓게 잘라 말풍선 테두리를 직접 찾음
+            val margin = if (b == null && line.dialogue) max(t.w, t.h) * 0.9f else max(12f, max(around.w, around.h) * 0.12f)
+            val c = crop(page, around, margin) ?: return@mapNotNull null
+            val e = AutoTypeset.erase(c.pixels, c.local(t), line.dialogue, line.item.shared || b == null, page.width, artText || line.force, c.edges) ?: return@mapNotNull null
+            page.setPixels(c.pixels.d, 0, c.pixels.w, c.x, c.y, c.pixels.w, c.pixels.h)
+            Job(i, e, c.global(e.layout))
         }
-        for ((ko, e, box) in jobs) write(canvas, ko, e, box, face, page.width)
-        return jobs.size
+        for (j in jobs) write(canvas, lines[j.index].ko, j.e, j.box, face, page.width)
+        val drawn = jobs.map { it.index }.toSet()
+        return lines.mapIndexed { i, l -> l.copy(drawn = i in drawn) }
     }
 
     private fun write(canvas: Canvas, ko: String, e: AutoTypeset.Erased, box: AutoTypeset.Box, face: Typeface, pageWidth: Int) {

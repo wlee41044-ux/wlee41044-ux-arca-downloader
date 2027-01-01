@@ -279,8 +279,7 @@ fun TranslateScreen(
                         TextButton(onClick = { chunkFor = listOf(b.id) }, enabled = exportState?.finished != false) { Text("ZIP 다시") }
                         TextButton(onClick = { removing = b.id }) { Text("번역 지우기") }
                     }
-                    val hasLines = remember(b.id, trVersion) { io.github.arcadownloader.viewer.AutoTranslate.pagesWithLines(context, b.id).isNotEmpty() }
-                    if (hasLines) TextButton(onClick = { editing = b.id }) { Text("대사 고치기") }
+                    TextButton(onClick = { editing = b.id }) { Text("쪽마다 보기 · 대사 고치기 · 원본으로") }
                 }
             }
         }

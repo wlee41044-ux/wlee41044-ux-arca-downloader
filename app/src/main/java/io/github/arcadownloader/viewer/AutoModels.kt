@@ -52,7 +52,13 @@ class AutoModels private constructor(private val detector: OrtSession, private v
                 }
             }
         } finally { input.recycle() }
-        return AutoTypeset.merge(found)
+        val boxes = AutoTypeset.merge(found)
+        // 말풍선은 찾았는데 글자를 못 찾은 곳: 안쪽 먹 자리를 글자로 봄
+        val extra = AutoTypeset.emptyBubbles(boxes).mapNotNull { b ->
+            val c = AutoTypesetter.crop(page, b, maxOf(12f, maxOf(b.w, b.h) * 0.12f)) ?: return@mapNotNull null
+            AutoTypeset.ink(c.pixels, c.local(b), page.width, c.edges)?.let(c::global)?.copy(cls = AutoTypeset.TEXT_IN_BUBBLE, score = 0.25f)
+        }
+        return boxes + extra
     }
 
     /** 글자 한 덩어리 읽기 (세로·가로 모두) */

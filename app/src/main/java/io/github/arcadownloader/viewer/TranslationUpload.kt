@@ -78,6 +78,16 @@ object TranslationUpload {
         if (done > 0) OfflineSaver.start(app)
     }
 
+    /** 한 쪽만 원본으로 되돌리기 (올리는 중이면 끝난 뒤에) */
+    suspend fun restorePage(app: ArcaApp, archiveId: Long, imageId: Long) = lock.withLock {
+        val dao = app.database.archiveDao()
+        Translations.originals(app, archiveId)[imageId]?.let { orig ->
+            dao.replaceFile(imageId, orig.first, orig.second)
+            dao.images(archiveId).firstOrNull { it.id == imageId }?.let { File(ViewCache.dir(app, archiveId), it.fileName).delete() }
+        }
+        Translations.clearPage(app, archiveId, imageId)
+    }
+
     /** [번역 지우기]: 텔레그램으로 바꾼 쪽을 원래 파일로 되돌리고 번역 폴더를 지움 */
     suspend fun restore(app: ArcaApp, archiveId: Long) {
         val dao = app.database.archiveDao()

@@ -199,7 +199,7 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(archiveId) {
         pages = withContext(Dispatchers.IO) {
-            val has = AutoTranslate.pagesWithLines(app, archiveId)
+            val has = AutoTranslate.pagesWithLines(app, archiveId) + Translations.localIds(app, archiveId) + Translations.originals(app, archiveId).keys
             app.database.archiveDao().images(archiveId).filter { it.id in has }.sortedBy { it.idx }
         }.also { list -> at = list.indexOfFirst { it.id == firstPage }.coerceAtLeast(0) }
     }
@@ -212,10 +212,10 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().imePadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("대사 고치기", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text("쪽마다 보기", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     TextButton(onClick = onClose) { Text("닫기") }
                 }
-                if (pages?.isEmpty() == true) Text("자동 역식으로 만든 쪽이 없어요.")
+                if (pages?.isEmpty() == true) Text("번역본이 있는 쪽이 없어요.")
                 if (img != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { at-- }, enabled = at > 0 && !busy) { Text("이전 쪽") }
@@ -224,7 +224,7 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
                     }
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         item {
-                            val pic = remember(img.id, version) { Translations.rendered(app, archiveId, img.id) ?: Translations.thumb(archiveId, img.id) }
+                            val pic = remember(img.id, version) { Translations.rendered(app, archiveId, img.id) ?: Translations.thumb(archiveId, img.id) ?: img.thumbPath?.let { java.io.File(it) } }
                             coil.compose.AsyncImage(
                                 model = coil.request.ImageRequest.Builder(context).data(pic).memoryCacheKey("auto-${img.id}-$version").build(),
                                 contentDescription = "번역본", modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
@@ -235,21 +235,37 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
                                 l.ko, { v -> lines = lines.toMutableList().also { it[i] = l.copy(ko = v) } },
                                 label = { Text(l.source, maxLines = 2, overflow = TextOverflow.Ellipsis) }, modifier = Modifier.fillMaxWidth(),
                             )
+                            if (!l.drawn) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("그림 위 글자라 안 넣었어요. 넣을까요?", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Switch(l.force, { v -> lines = lines.toMutableList().also { it[i] = l.copy(force = v) } })
+                            }
                         }
                     }
+                    if (lines.isNotEmpty()) Text("칸을 비우면 그 대사는 원본 그대로 둬요", style = MaterialTheme.typography.bodySmall)
                     message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("비우면 원본 그대로 둬요", style = MaterialTheme.typography.bodySmall)
+                        androidx.compose.material3.OutlinedButton(enabled = !busy, onClick = {
+                            busy = true
+                            scope.launch {
+                                message = try {
+                                    withContext(Dispatchers.IO) { io.github.arcadownloader.viewer.TranslationUpload.restorePage(app, archiveId, img.id) }
+                                    "이 쪽을 원본으로 돌렸어요"
+                                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "못 돌렸어요: ${e.message?.take(80)}" }
+                                busy = false
+                            }
+                        }) { Text("원본으로") }
                         Spacer(Modifier.weight(1f))
                         Button(enabled = !busy && lines.isNotEmpty(), onClick = {
                             busy = true; message = "다시 식자하는 중…"
                             scope.launch {
                                 message = try {
-                                    AutoTranslate.retypeset(app, archiveId, img.id, lines); "바꿨어요"
+                                    AutoTranslate.retypeset(app, archiveId, img.id, lines)
+                                    lines = withContext(Dispatchers.IO) { AutoTranslate.lines(app, archiveId, img.id) }.orEmpty()
+                                    "바꿨어요"
                                 } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "못 바꿨어요: ${e.message?.take(80)}" }
                                 busy = false
                             }
-                        }) { Text("이 쪽 다시 식자") }
+                        }) { Text("다시 식자") }
                     }
                 }
             }

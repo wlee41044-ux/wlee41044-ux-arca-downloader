@@ -32,7 +32,7 @@ class AutoTypesetTest {
         for (gap in listOf(false, true)) {
             val p = page(gap)
             val border = p.d.copyOf()
-            val e = AutoTypeset.erase(p, text, inBubble = true, shared = false, pageWidth = 800, artText = false)
+            val e = AutoTypeset.erase(p, text, dialogue = true, shared = false, pageWidth = 800, artText = false)
             assertNotNull("gap=$gap", e)
             for (y in 86..154) for (x in 86..114) assertTrue((p.d[y * 200 + x] and 255) > 240)
             // 테두리·바깥은 그대로
@@ -50,8 +50,8 @@ class AutoTypesetTest {
     @Test fun `그림 위 글자는 원할 때만 지움`() {
         val p = AutoTypeset.Pixels(100, 100, IntArray(10000) { if ((it % 100 / 6 + it / 100 / 6) % 2 == 0) white else black })
         val t = Box(30f, 30f, 70f, 70f)
-        assertNull(AutoTypeset.erase(p, t, inBubble = false, shared = false, pageWidth = 800, artText = false))
-        assertTrue(AutoTypeset.erase(p, t, inBubble = false, shared = false, pageWidth = 800, artText = true)!!.outline)
+        assertNull(AutoTypeset.erase(p, t, dialogue = false, shared = false, pageWidth = 800, artText = false))
+        assertTrue(AutoTypeset.erase(p, t, dialogue = false, shared = false, pageWidth = 800, artText = true)!!.outline)
     }
 
     @Test fun `겹친 상자 정리와 조각 좌표`() {
@@ -66,13 +66,37 @@ class AutoTypesetTest {
         assertEquals(1, AutoTypeset.merge(listOf(b, b.copy(l = b.l + 5, score = 0.5f))).size)
     }
 
-    @Test fun `긴 웹툰도 빈틈 없이 조각냄`() {
+    @Test fun `여러 배율로 쪽 전체를 빈틈 없이 훑음`() {
         for ((w, h) in listOf(800 to 15000, 1200 to 1700, 2400 to 1700, 1000 to 1000)) {
             val t = AutoTypeset.tiles(w, h)
-            assertEquals(0, t.first().x + t.first().y)
-            assertTrue(t.last().let { maxOf(it.x, it.y) + it.size } >= maxOf(w, h))
-            for ((a, b) in t.zipWithNext()) assertTrue(maxOf(b.x, b.y) < maxOf(a.x, a.y) + a.size)
+            for (size in t.map { it.size }.distinct()) for (y in 0 until h step 97) for (x in 0 until w step 97) {
+                assertTrue("$w $h $size $x $y", t.any { it.size == size && x >= it.x && x < it.x + size && y >= it.y && y < it.y + size })
+            }
         }
+    }
+
+    @Test fun `글자 상자 일부만 남지 않게 합치고 다른 말풍선끼리는 안 합침`() {
+        val bubble = Box(0f, 0f, 200f, 200f, AutoTypeset.BUBBLE, 0.9f)
+        val other = Box(300f, 0f, 500f, 200f, AutoTypeset.BUBBLE, 0.9f)
+        val column = Box(100f, 40f, 130f, 160f, score = 0.9f)
+        val whole = Box(50f, 40f, 130f, 160f, score = 0.5f)
+        val second = Box(350f, 40f, 450f, 160f, score = 0.8f)
+        val huge = Box(50f, 40f, 450f, 160f, score = 0.3f)
+        val texts = AutoTypeset.merge(listOf(bubble, other, column, whole, second, huge)).filter { it.cls != AutoTypeset.BUBBLE }
+        assertEquals(setOf(50f, 350f), texts.map { it.l }.toSet())
+        assertEquals(listOf(other), AutoTypeset.emptyBubbles(listOf(bubble, other, column)))
+    }
+
+    @Test fun `못 찾은 말풍선 안의 먹 자리`() {
+        val ink = AutoTypeset.ink(page(), Box(20f, 20f, 180f, 220f), 800)!!
+        assertEquals(90f, ink.l, 2f)
+        assertEquals(111f, ink.r, 2f)
+        assertEquals(90f, ink.t, 2f)
+    }
+
+    @Test fun `대사는 말풍선을 못 찾아도 꼭 넣음`() {
+        val p = AutoTypeset.Pixels(100, 100, IntArray(10000) { if ((it % 100 / 6 + it / 100 / 6) % 2 == 0) white else black })
+        assertNotNull(AutoTypeset.erase(p, Box(30f, 30f, 70f, 70f), dialogue = true, shared = false, pageWidth = 800, artText = false))
     }
 
     @Test fun `읽는 순서는 오른쪽 위부터`() {

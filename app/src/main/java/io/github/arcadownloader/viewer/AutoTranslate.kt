@@ -83,14 +83,15 @@ object AutoTranslate {
         fun box(o: JSONArray) = AutoTypeset.Box(o.getDouble(0).toFloat(), o.getDouble(1).toFloat(), o.getDouble(2).toFloat(), o.getDouble(3).toFloat())
         (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
-            AutoLine(AutoTypeset.Item(box(o.getJSONArray("text")), o.optJSONArray("bubble")?.let(::box), o.optBoolean("shared")), o.getString("src"), o.getString("ko"))
+            AutoLine(AutoTypeset.Item(box(o.getJSONArray("text")).copy(cls = o.optInt("cls", AutoTypeset.TEXT_IN_BUBBLE)), o.optJSONArray("bubble")?.let(::box), o.optBoolean("shared")), o.getString("src"), o.getString("ko"), o.optBoolean("drawn", true), o.optBoolean("force"))
         }
     }.getOrNull()
 
     private fun saveLines(context: Context, archiveId: Long, imageId: Long, lines: List<AutoLine>) {
         fun arr(b: AutoTypeset.Box) = JSONArray(listOf(b.l.toDouble(), b.t.toDouble(), b.r.toDouble(), b.b.toDouble()))
         val a = JSONArray()
-        for (l in lines) a.put(JSONObject().put("text", arr(l.item.text)).apply { l.item.bubble?.let { put("bubble", arr(it)) } }.put("shared", l.item.shared).put("src", l.source).put("ko", l.ko))
+        for (l in lines) a.put(JSONObject().put("text", arr(l.item.text)).apply { l.item.bubble?.let { put("bubble", arr(it)) } }.put("shared", l.item.shared).put("src", l.source).put("ko", l.ko)
+            .put("cls", l.item.text.cls).put("drawn", l.drawn).put("force", l.force))
         lineFile(context, archiveId, imageId).apply { parentFile?.mkdirs() }.writeText(a.toString())
     }
 
@@ -104,18 +105,18 @@ object AutoTranslate {
         return File(ViewCache.dir(app, post.id), img.fileName).takeIf { it.isFile && it.length() > 0 } ?: fetch.get(img, work)
     }
 
-    /** 식자해서 번역본으로 저장. 그려 넣은 대사 수 */
-    private fun typeset(app: ArcaApp, archiveId: Long, imageId: Long, src: File, lines: List<AutoLine>, cfg: AutoTrConfig): Int {
+    /** 식자해서 번역본으로 저장 (넣은 대사가 없으면 저장 안 함). 어느 대사를 넣었는지 표시해 돌려줌 */
+    private fun typeset(app: ArcaApp, archiveId: Long, imageId: Long, src: File, lines: List<AutoLine>, cfg: AutoTrConfig): List<AutoLine> {
         val page = AutoTypesetter.load(src)
         try {
-            val n = AutoTypesetter.render(app, page, lines, cfg.artText, cfg.roundFont)
-            if (n == 0) return 0
+            val result = AutoTypesetter.render(app, page, lines, cfg.artText, cfg.roundFont)
+            if (result.none { it.drawn }) return result
             val out = File(Translations.dir(app, archiveId).apply { mkdirs() }, "$imageId.jpg")
             val part = File(out.path + ".part")
             part.outputStream().use { page.compress(Bitmap.CompressFormat.JPEG, 92, it) }
             if (!part.renameTo(out)) { part.delete(); throw IOException("저장 실패") }
             runCatching { Translations.makeThumb(app, archiveId, imageId) }
-            return n
+            return result
         } finally { page.recycle() }
     }
 
@@ -171,7 +172,14 @@ object AutoTranslate {
                     saveLines(app, post.id, p.img.id, lines)
                     try {
                         report(done, pages.size, "${p.img.idx}쪽 식자 중")
-                        if (lines.isEmpty() || typeset(app, post.id, p.img.id, p.file, lines, cfg) == 0) silent++ else drawn = p.img.id
+                        val result = if (lines.isEmpty()) lines else typeset(app, post.id, p.img.id, p.file, lines, cfg)
+                        saveLines(app, post.id, p.img.id, result)
+                        if (result.none { it.drawn }) silent++
+                        if (onlyPage > 0 && result.isNotEmpty()) {
+                            drawn = p.img.id
+                            val left = result.count { !it.drawn }
+                            note("찾은 글자 ${result.size}개 중 ${result.size - left}개를 넣었어요" + if (left > 0) " · 그림 위 글자 ${left}개는 원본 그대로([결과 보기]에서 넣을 수 있어요)" else "")
+                        }
                         done++
                         Translations.version.value++
                     } catch (e: Exception) {
@@ -224,8 +232,9 @@ object AutoTranslate {
         val work = File(app.cacheDir, "auto-edit").apply { deleteRecursively(); mkdirs() }
         try {
             val src = original(app, post, img, PageFetch(app, post), work)
-            if (typeset(app, archiveId, imageId, src, lines, app.settings.autoTr.first()) == 0) throw IOException("넣을 대사가 없어요")
-            saveLines(app, archiveId, imageId, lines)
+            val result = typeset(app, archiveId, imageId, src, lines, app.settings.autoTr.first())
+            if (result.none { it.drawn }) throw IOException("넣을 대사가 없어요")
+            saveLines(app, archiveId, imageId, result)
             Translations.version.value++
             TranslationUpload.start(app, listOf(archiveId))
         } finally { work.deleteRecursively() }
