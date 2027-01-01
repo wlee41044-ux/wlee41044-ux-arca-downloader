@@ -314,7 +314,7 @@ object AutoTranslate {
                 }
                 translators.memo = memo(app, post.id)
                 val fallback = from ?: told ?: MachineTranslate.detect(ready.flatMap { p -> p.lines.map { it.source } }) ?: MachineTranslate.Source.JA
-                val todo = ready.flatMap { p -> p.lines.filter(::needs).map { TranslateFlow.Line(it.source, it.from ?: fallback) } }
+                val todo = ready.flatMap { p -> p.lines.filter(::needs).map { TranslateFlow.Line(it.source, it.from ?: fallback, p.img.idx) } }
                 val answers = if (todo.isEmpty() || only.isNotEmpty()) emptyList<String>().iterator() else {
                     report(done, pages.size, "대사 ${todo.size}개 번역 중")
                     translators.translate(todo, previous, post.title).also { if (onlyPage > 0) note("${translators.used.joinToString("·").ifEmpty { "번역기" }} 로 대사 ${todo.size}개 번역") }.iterator()

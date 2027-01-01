@@ -105,15 +105,19 @@ class AutoTranslators(http: OkHttpClient, private val cfg: AutoTrConfig, /** 이
 
     private inner class Azure : TranslateFlow.Engine {
         override val name = "Azure"
-        override suspend fun ask(lines: List<Line>, previous: List<Done>, title: String, alone: Boolean): List<String?> = lines.chunked(100).flatMap { part ->
-            val headers = buildMap {
-                put("Ocp-Apim-Subscription-Key", cfg.azureKey)
-                if (cfg.azureRegion.isNotBlank()) put("Ocp-Apim-Subscription-Region", cfg.azureRegion)
+        // 무료 Azure 는 앞뒤 대사도 말투도 못 받음 → 잇기·말투·이름은 Plain 이 챙김
+        override suspend fun ask(lines: List<Line>, previous: List<Done>, title: String, alone: Boolean): List<String?> =
+            Plain(memo, markup = true).translate(lines, alone) { texts, from, html ->
+                texts.chunked(100).flatMap { part ->
+                    val (code, body) = post(MachineTranslate.azureUrl(from, html), MachineTranslate.azureBody(part), azureHeaders(cfg.azureKey, cfg.azureRegion))
+                    if (code != 200) throw Failed(
+                        if (code == 403 && body.contains("quota", ignoreCase = true)) Problem.QUOTA else MachineTranslate.problem(code), "HTTP $code",
+                        // 무료는 1분에 약 3만 3천 자 → 잠깐 쉬면 풀림
+                        if (code == 429) 25_000 else 0,
+                    )
+                    MachineTranslate.parseAzure(body)
+                }
             }
-            val (code, body) = post(MachineTranslate.azureUrl(part.first().from), MachineTranslate.azureBody(part.map { it.text }), headers)
-            if (code != 200) throw Failed(if (code == 403 && body.contains("quota", ignoreCase = true)) Problem.QUOTA else MachineTranslate.problem(code), "HTTP $code")
-            MachineTranslate.parseAzure(body)
-        }
     }
 
     private inner class Gemini(override val name: String, private val model: String) : TranslateFlow.Engine {
@@ -132,13 +136,12 @@ class AutoTranslators(http: OkHttpClient, private val cfg: AutoTrConfig, /** 이
     private inner class Local : TranslateFlow.Engine {
         override val name = "ML Kit"
         override val local = true
-        override suspend fun ask(lines: List<Line>, previous: List<Done>, title: String, alone: Boolean): List<String?> {
-            val from = lines.first().from
+        override suspend fun ask(lines: List<Line>, previous: List<Done>, title: String, alone: Boolean): List<String?> = Plain(memo).translate(lines, alone) { texts, from, _ ->
             val code = TranslateLanguage.fromLanguageTag(from.code.ifEmpty { "zh" }) ?: throw Failed(Problem.GONE, "${from.label} 없음")
             val t = mlkit.getOrPut(from) { Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(code).setTargetLanguage(TranslateLanguage.KOREAN).build()) }
-            return try {
+            try {
                 t.downloadModelIfNeeded().await()
-                lines.map { Tone.apply(it.text, MachineTranslate.clean(t.translate(it.text).await()), from) }
+                texts.map { MachineTranslate.clean(t.translate(it).await()) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { throw Failed(Problem.GONE, e.message?.take(60) ?: e.javaClass.simpleName) }
         }
     }
@@ -146,6 +149,18 @@ class AutoTranslators(http: OkHttpClient, private val cfg: AutoTrConfig, /** 이
     override fun close() { mlkit.values.forEach { it.close() } }
 
     companion object {
+        private fun azureHeaders(key: String, region: String) = buildMap {
+            put("Ocp-Apim-Subscription-Key", key.trim())
+            MachineTranslate.azureRegion(region).let { if (it.isNotEmpty()) put("Ocp-Apim-Subscription-Region", it) }
+        }
+
+        /** Azure 키·지역이 맞는지 한마디 번역해 봄. 응답 코드 (200 = 됨) */
+        suspend fun azureCheck(http: OkHttpClient, key: String, region: String): Int = withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(MachineTranslate.azureUrl(Source.JA)).post(MachineTranslate.azureBody(listOf("猫")).toRequestBody("application/json; charset=utf-8".toMediaType()))
+            azureHeaders(key, region).forEach { (k, v) -> req.header(k, v) }
+            http.newCall(req.build()).execute().use { it.code }
+        }
+
         /** DeepL 쓴 글자 / 한도 (키 확인용) */
         suspend fun deeplUsage(http: OkHttpClient, key: String): Pair<Long, Long>? = withContext(Dispatchers.IO) {
             for (host in MachineTranslate.deeplHosts(key)) {

@@ -157,9 +157,12 @@ object MachineTranslate {
         o.getValue("character_count").jsonPrimitive.longOrNull!! to o.getValue("character_limit").jsonPrimitive.longOrNull!!
     }.getOrNull()
 
-    fun azureUrl(from: Source) = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=ko" +
+    fun azureUrl(from: Source, html: Boolean = false) = "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=ko" +
         // 중국어는 간체·번체를 알아서 알아보게 안 적음
-        (if (from.code.isEmpty()) "" else "&from=${from.code}")
+        (if (from.code.isEmpty()) "" else "&from=${from.code}") + if (html) "&textType=html" else ""
+
+    /** 포털에 적힌 「Korea Central」도 받게 */
+    fun azureRegion(s: String) = s.filter { it.isLetterOrDigit() }.lowercase()
 
     fun azureBody(texts: List<String>): String = JsonArray(texts.map { JsonObject(mapOf("Text" to JsonPrimitive(it))) }).toString()
 

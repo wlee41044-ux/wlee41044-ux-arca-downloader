@@ -99,6 +99,7 @@ private fun AutoSetupDialog(cfg: AutoTrConfig, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var c by remember { mutableStateOf(cfg) }
     var check by remember { mutableStateOf<String?>(null) }
+    var azure by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("번역기 설정") },
@@ -117,7 +118,19 @@ private fun AutoSetupDialog(cfg: AutoTrConfig, onClose: () -> Unit) {
                 }) { Text("DeepL 키·남은 글자 확인") }
                 check?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 KeyField("Azure 번역 키 (선택, DeepL 다음)", c.azureKey) { c = c.copy(azureKey = it) }
-                if (c.azureKey.isNotBlank()) OutlinedTextField(c.azureRegion, { c = c.copy(azureRegion = it) }, label = { Text("Azure 지역 (예: koreacentral)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (c.azureKey.isNotBlank()) {
+                    OutlinedTextField(c.azureRegion, { c = c.copy(azureRegion = it) }, label = { Text("Azure 지역 (예: koreacentral)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    TextButton(enabled = azure != "확인 중…", onClick = {
+                        azure = "확인 중…"
+                        scope.launch {
+                            azure = runCatching { AutoTranslators.azureCheck(app.http, c.azureKey, c.azureRegion) }.fold(
+                                { code -> when (code) { 200 -> "연결됐어요"; 401 -> "키나 지역이 맞지 않아요. Azure 포털의 [키 및 엔드포인트]에서 키 1과 위치/지역을 그대로 넣어 주세요"; 403 -> "이번 달 무료 한도를 다 썼거나 막힌 키예요"; else -> "확인하지 못했어요 (HTTP $code)" } },
+                                { "확인하지 못했어요: ${it.javaClass.simpleName}" },
+                            )
+                        }
+                    }) { Text("Azure 키 확인") }
+                    azure?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                }
                 KeyField("Gemini 키 (선택, 가장 먼저 씀)", c.geminiKey) { c = c.copy(geminiKey = it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("그림 위 글자·효과음도 번역\n(지운 자리가 흐려져요)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))

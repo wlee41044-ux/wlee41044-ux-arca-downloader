@@ -15,7 +15,7 @@ class TranslateFlow(
     private val replacing: Boolean = false,
     private val wait: suspend (Long) -> Unit,
 ) {
-    data class Line(val text: String, val from: Source)
+    data class Line(val text: String, val from: Source, /** 같은 쪽의 대사끼리만 한 문장으로 이음 */ val page: Int = 0)
     data class Done(val line: Line, val ko: String)
 
     /** [waitMs] = 번역기가 기다리라고 한 시간 (모르면 0) */
