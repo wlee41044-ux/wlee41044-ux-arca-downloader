@@ -201,6 +201,8 @@ fun TranslateScreen(
     val list = androidx.compose.runtime.key(part) { androidx.compose.foundation.lazy.rememberLazyListState() }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (part != Job.SCAN) uploadStatus?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) } }
+        // 돌려받은 ZIP 을 방금 자동으로 적용했으면 어느 카드에서든 알려 줌 (AI 번역은 아래 칸에)
+        if (part != Job.AI && autoMsgs.isNotEmpty()) item { Text(autoMsgs.joinToString("\n") { "· $it" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         if (part == Job.AUTO) item {
                 AutoTranslateCard(
                     onPick = { picking = PickMode.AUTO },
