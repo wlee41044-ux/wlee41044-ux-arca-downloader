@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import io.github.arcadownloader.R
 
 private val Blue = Color(0xFF2D5BD7)
@@ -35,6 +36,9 @@ private val StudioFont = FontFamily(
     Font(R.font.studio_medium, FontWeight.Medium), Font(R.font.studio_semibold, FontWeight.SemiBold), Font(R.font.studio_extrabold, FontWeight.ExtraBold),
 )
 
+/** 낱말 가운데에서 줄이 바뀌지 않게 (안드로이드 13 부터 됨, 그 아래는 글자 단위 그대로) */
+private val ByWord = LineBreak(LineBreak.Strategy.Simple, LineBreak.Strictness.Normal, LineBreak.WordBreak.Phrase)
+
 /** 작업실·설정의 그림체 */
 @Composable
-internal fun AppStudioTheme(content: @Composable () -> Unit) = StudioTheme(StudioFont, content = content)
+internal fun AppStudioTheme(content: @Composable () -> Unit) = StudioTheme(StudioFont, wrap = ByWord, content = content)

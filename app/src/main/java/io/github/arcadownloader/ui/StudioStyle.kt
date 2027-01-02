@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,10 +90,10 @@ internal val nightLook @Composable get() = MaterialTheme.colorScheme.background.
 internal val floatCard @Composable get() = if (nightLook) Color(0xFF282A30) else Color.White
 
 @Composable
-internal fun StudioTheme(font: FontFamily, dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val type = remember(font) {
+internal fun StudioTheme(font: FontFamily, dark: Boolean = isSystemInDarkTheme(), wrap: LineBreak = LineBreak.Simple, content: @Composable () -> Unit) {
+    val type = remember(font, wrap) {
         val d = Typography()
-        fun TextStyle.f(w: FontWeight, tight: Float = -0.01f) = copy(fontFamily = font, fontWeight = w, letterSpacing = (tight * fontSize.value).sp)
+        fun TextStyle.f(w: FontWeight, tight: Float = -0.01f) = copy(fontFamily = font, fontWeight = w, letterSpacing = (tight * fontSize.value).sp, lineBreak = wrap)
         Typography(
             d.displayLarge.f(FontWeight.ExtraBold, -0.03f), d.displayMedium.f(FontWeight.ExtraBold, -0.03f), d.displaySmall.f(FontWeight.ExtraBold, -0.03f),
             d.headlineLarge.f(FontWeight.ExtraBold, -0.03f), d.headlineMedium.f(FontWeight.ExtraBold, -0.03f), d.headlineSmall.f(FontWeight.ExtraBold, -0.03f),

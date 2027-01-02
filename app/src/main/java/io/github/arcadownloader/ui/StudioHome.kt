@@ -421,9 +421,10 @@ internal fun NowCard(glyph: Glyph, tone: Tone, title: String, line: String, modi
 internal fun RecentRow(books: List<Pair<Long, String>>, onPick: (Long) -> Unit, cover: @Composable (Long) -> Unit) {
     LazyRow(contentPadding = PaddingValues(horizontal = PAD), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(books, key = { it.first }) { (id, name) ->
-            Column(Modifier.width(100.dp).clip(RoundedCornerShape(15.dp)).clickable(role = Role.Button) { onPick(id) }) {
+            // 아래 모서리를 크게 둥글리면 제목 첫 글자("[" 등)가 잘림
+            Column(Modifier.width(100.dp).clip(RoundedCornerShape(15.dp, 15.dp, 5.dp, 5.dp)).clickable(role = Role.Button) { onPick(id) }) {
                 Box(Modifier.fillMaxWidth().height(138.dp).clip(RoundedCornerShape(15.dp)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, Color.Black.copy(alpha = 0.08f), RoundedCornerShape(15.dp))) { cover(id) }
-                Text(name, style = MaterialTheme.typography.labelMedium, fontSize = cardText(13f), color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp, start = 2.dp, end = 2.dp))
+                Text(name, style = MaterialTheme.typography.labelMedium, fontSize = cardText(13f), color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp, start = 3.dp, end = 3.dp, bottom = 3.dp))
             }
         }
     }
@@ -453,6 +454,8 @@ internal fun ToolPage(
     var origin by remember { mutableStateOf(Offset.Zero) }
     /** 색 띠에서 아이콘이 앉을 자리 */
     var seat by remember { mutableStateOf<Rect?>(null) }
+    /** 아이콘이 아직 내려와 있는 만큼 내용도 그 아래에 둠 (글자와 겹치지 않게) */
+    fun below(): Float { val s = spot ?: return 0f; val to = seat ?: return 0f; return maxOf(0f, (s.center.y - to.center.y) * (1 - part(grow.value))) }
     Column(
         Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
@@ -489,7 +492,7 @@ internal fun ToolPage(
         }
         Box(
             Modifier.weight(1f).fillMaxWidth().graphicsLayer {
-                val q = out(part((grow.value - 0.3f) / 0.7f)); translationY = (1 - q) * 220.dp.toPx(); alpha = part((grow.value - 0.25f) * 3)
+                val q = out(part((grow.value - 0.3f) / 0.7f)); translationY = maxOf((1 - q) * 220.dp.toPx(), below()); alpha = part((grow.value - 0.4f) * 2.5f)
                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp); clip = true
             }.background(colors.background),
         ) { content() }
