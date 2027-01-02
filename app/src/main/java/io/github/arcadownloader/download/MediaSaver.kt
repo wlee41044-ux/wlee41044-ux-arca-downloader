@@ -23,8 +23,8 @@ import kotlin.coroutines.resume
 
 /** 갤러리(Pictures/<루트>/<앨범>/)에 파일 저장. */
 interface MediaSaver {
-    /** 같은 이름의 "완성된" 파일이 있으면 그 주소, 없으면 null */
-    suspend fun findComplete(album: String, name: String): Uri?
+    /** 같은 이름의 "완성된" 파일이 있으면 그 주소, 없으면 null. [size] 를 주면 크기도 같아야 함 (내용이 바뀐 쪽은 새로 쓰게) */
+    suspend fun findComplete(album: String, name: String, size: Long? = null): Uri?
 
     /** 파일을 쓴다. 중간에 실패/취소되면 쓰다 만 파일은 지운다. */
     suspend fun write(album: String, name: String, block: suspend (OutputStream) -> Unit): Uri
@@ -89,8 +89,8 @@ class MediaStoreSaver(private val context: Context, private val rootFolder: Stri
         return rows
     }
 
-    override suspend fun findComplete(album: String, name: String): Uri? = withContext(Dispatchers.IO) {
-        query(album, name).firstOrNull { !it.pending && it.size > 0 }?.uri
+    override suspend fun findComplete(album: String, name: String, size: Long?): Uri? = withContext(Dispatchers.IO) {
+        query(album, name).firstOrNull { !it.pending && it.size > 0 && (size == null || it.size == size) }?.uri
     }
 
     override suspend fun write(album: String, name: String, block: suspend (OutputStream) -> Unit): Uri =
@@ -126,9 +126,9 @@ class LegacyFileSaver(private val context: Context, private val rootFolder: Stri
     private fun dir(album: String) =
         File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "$rootFolder/$album")
 
-    override suspend fun findComplete(album: String, name: String): Uri? = withContext(Dispatchers.IO) {
+    override suspend fun findComplete(album: String, name: String, size: Long?): Uri? = withContext(Dispatchers.IO) {
         val f = File(dir(album), name)
-        if (f.isFile && f.length() > 0) scan(f) else null
+        if (f.isFile && f.length() > 0 && (size == null || f.length() == size)) scan(f) else null
     }
 
     override suspend fun write(album: String, name: String, block: suspend (OutputStream) -> Unit): Uri =

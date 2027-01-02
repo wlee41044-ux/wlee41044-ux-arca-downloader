@@ -74,7 +74,7 @@ object TranslationUpload {
             Translations.version.value++
         }
         status.value = if (done > 0) "번역본 ${done}쪽을 텔레그램에 올리고 원본 대신 쓰게 했어요" else null
-        // 폰에 받아 둔 책이면 바뀐 쪽(번역본)을 다시 받아 둠
+        // 앱에 받아 둔 책이면 바뀐 쪽(번역본)을 다시 받아 둠
         if (done > 0) OfflineSaver.start(app)
     }
 

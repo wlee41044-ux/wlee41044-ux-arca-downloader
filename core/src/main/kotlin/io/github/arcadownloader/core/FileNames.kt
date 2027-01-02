@@ -32,6 +32,17 @@ object FileNames {
     fun timestampName(now: Date = Date()): String =
         SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
 
+    /** 보관함 책을 갤러리로 보낼 때의 앨범. 번역본은 원본 앨범과 섞이거나 덮어쓰지 않게 따로 */
+    fun exportAlbum(title: String?, translated: Boolean, now: Date = Date()): String =
+        albumName(title, now).let { if (translated) "$it (번역)" else it }
+
+    /** 번역본·워터마크를 지운 그림은 늘 JPG 라 이름도 맞춤: 003.png → 003.jpg */
+    fun asJpg(name: String): String = when {
+        name.substringAfterLast('.', "").lowercase() in setOf("jpg", "jpeg") -> name
+        name.contains('.') -> name.substringBeforeLast('.') + ".jpg"
+        else -> "$name.jpg"
+    }
+
     /** 게시글 순서대로 001.jpg, 002.png ... (전체가 1000장 이상이면 자릿수 늘림). */
     fun fileName(index: Int, total: Int, url: String): String {
         val width = maxOf(3, total.toString().length)

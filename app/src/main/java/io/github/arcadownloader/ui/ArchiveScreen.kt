@@ -114,6 +114,7 @@ fun ArchiveScreen(
     /** 재번역할 책들(자동 역식한 것)과, 고른 책 중 빠지는 수 */
     var again by remember { mutableStateOf<Pair<List<Long>, Int>?>(null) }
     var more by remember { mutableStateOf(false) }
+    val toGallery = rememberGalleryExport()
     val catNames = categories.associate { it.id to it.name }
     BackHandler(enabled = selected.isNotEmpty()) { selected = emptySet() }
     BackHandler(enabled = shelf && selected.isEmpty()) { onExit() }
@@ -265,12 +266,13 @@ fun ArchiveScreen(
                                 Item("분류 이동") { moving = selectedPosts }
                                 if (selectedPosts.size == 1) Item("이름 바꾸기") { renaming = selectedPosts[0] }
                                 if (selectedPosts.size == 1 && rows.any { it.post.id == selectedPosts[0].id && ArchiveViewModel.canTranslate(it.post, it.video) }) Item("워터마크 지우기") { unmarking = selectedPosts[0] }
-                                // 폰에 받아 두기: 인터넷 없이 고화질로 (드라이브·텔레그램/메가 책만)
+                                // 갤러리에 저장 / 앱에 받아 두기(인터넷 없이 고화질로). 드라이브·텔레그램/메가 책만
                                 val saveable = selectedPosts.filter { io.github.arcadownloader.viewer.OfflineSaver.canSave(it.storage) }
                                 if (saveable.isNotEmpty()) {
                                     val app = io.github.arcadownloader.ArcaApp.from(LocalContext.current)
                                     val allPinned = saveable.all { io.github.arcadownloader.viewer.ViewCache.isOffline(app, it.id) }
-                                    Item(if (allPinned) "받은 것 지우기" else "폰에 받기") {
+                                    Item("갤러리에 저장") { toGallery(saveable.map { it.id }); selected = emptySet() }
+                                    Item(if (allPinned) "앱에 받은 것 지우기" else "앱에 받아 두기") {
                                         if (allPinned) io.github.arcadownloader.viewer.OfflineSaver.unpin(app, saveable.map { it.id })
                                         else io.github.arcadownloader.viewer.OfflineSaver.pin(app, saveable.map { it.id })
                                         selected = emptySet()

@@ -22,6 +22,8 @@ object Notifications {
     const val CHANNEL_UPDATE = "update"
     const val ID_UPDATE = 3
     const val ID_SAVE_BASE = 20000
+    const val ID_GALLERY_BASE = 30000
+    private const val ID_GALLERY_DONE_BASE = 40000
     const val ID_DRIVE_SWITCH = 5
     private const val ID_REVIEW_BASE = 10000
     const val EXTRA_SHOW_UPDATE = "show_update"
@@ -187,8 +189,8 @@ object Notifications {
         notify(context, ID_RESULT_BASE + postId.toInt(), n)
     }
 
-    /** 저장(WorkManager) 진행 알림 */
-    fun saveProgress(context: Context, title: String, done: Int, total: Int, text: String?): Notification =
+    /** 저장(WorkManager) 진행 알림. [stop] 이 있으면 [멈추기] 버튼 */
+    fun saveProgress(context: Context, title: String, done: Int, total: Int, text: String?, stop: PendingIntent? = null): Notification =
         NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title)
@@ -198,7 +200,34 @@ object Notifications {
             .setSilent(true)
             .setProgress(total, done, total == 0)
             .setContentIntent(openAppIntent(context))
+            .apply { if (stop != null) addAction(0, "멈추기", stop) }
             .build()
+
+    /** 보관함 책을 갤러리로 보낸 결과. 누르면 갤러리에서 첫 장 */
+    fun galleryDone(context: Context, archiveId: Long, title: String, saved: Int, missed: Int, album: String?, openUri: Uri?, why: String?) {
+        val content = openSavedIntent(context, io.github.arcadownloader.data.SaveMode.GALLERY.name, openUri)?.let { view ->
+            PendingIntent.getActivity(context, ID_GALLERY_DONE_BASE + archiveId.toInt(), view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        } ?: openAppIntent(context)
+        val head = when {
+            saved == 0 -> "갤러리에 저장하지 못했어요"
+            missed == 0 -> "갤러리에 저장했어요 · ${saved}장"
+            else -> "갤러리에 ${saved}장 저장 · ${missed}장은 못 받았어요"
+        }
+        val text = when {
+            saved == 0 -> listOfNotNull(title, why).joinToString("\n")
+            missed == 0 -> "앨범 「$album」 — 눌러서 보기"
+            else -> listOfNotNull("앨범 「$album」", why, "다시 저장하면 빠진 것만 채워요").joinToString("\n")
+        }
+        val n = NotificationCompat.Builder(context, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle(head)
+            .setContentText(text.replace("\n", " · "))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(content)
+            .build()
+        notify(context, ID_GALLERY_DONE_BASE + archiveId.toInt(), n)
+    }
 
     /** 저장 위치 열기: ZIP 이면 다운로드 폴더, 갤러리면 첫 사진 */
     fun openSavedIntent(context: Context, mode: String?, uri: Uri?): Intent? = when {

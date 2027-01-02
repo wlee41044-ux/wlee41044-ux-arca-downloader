@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 폰에 받아 두기 (추가 요청: 인터넷이 안 되면 고화질을 못 봄).
+ * 앱에 받아 두기 (추가 요청: 인터넷이 안 되면 고화질을 못 봄). 갤러리로 보내는 것은 save/GalleryExport.
  * 고른 책(드라이브·텔레그램/메가)의 원본을 모두 filesDir/offline/<ID> 에 받아 둠 → 뷰어가 그걸 먼저 씀.
  * 받다 끊기면 다음에 앱을 열 때 남은 쪽만 이어 받음.
  */
@@ -41,7 +41,7 @@ object OfflineSaver {
             ViewCache.setOffline(app, ids, false)
             runCatching { ViewCache.trim(app, app.settings.current().viewCacheMb) }
             version.value++
-            status.value = "폰에 받아 둔 것을 지웠어요 (${ids.size}권)"
+            status.value = "앱에 받아 둔 것을 지웠어요 (${ids.size}권)"
             start(app)
         }
     }
@@ -80,7 +80,7 @@ object OfflineSaver {
             var miss = 0
             for ((k, img) in todo.withIndex()) {
                 if (File(dir, img.fileName).isFile) continue // ZIP 은 한 번에 풀림
-                status.value = "폰에 받는 중… 「${post.title.take(20)}」 ${k + 1}/${todo.size}"
+                status.value = "앱에 받는 중… 「${post.title.take(20)}」 ${k + 1}/${todo.size}"
                 try {
                     fetch.get(img, dir)
                 } catch (e: CancellationException) {
@@ -101,8 +101,8 @@ object OfflineSaver {
             version.value++
         }
         status.value = when {
-            failed > 0 -> "폰에 받기: ${failed}권에서 못 받은 쪽이 있어요 ($lastError). 다시 누르면 남은 쪽만 받아요"
-            books > 0 -> "폰에 받아 둔 책 ${books}권 — 인터넷 없이 고화질로 볼 수 있어요"
+            failed > 0 -> "앱에 받아 두기: ${failed}권에서 못 받은 쪽이 있어요 ($lastError). 다시 누르면 남은 쪽만 받아요"
+            books > 0 -> "앱에 받아 둔 책 ${books}권 — 인터넷 없이 고화질로 볼 수 있어요"
             else -> null
         }
     }

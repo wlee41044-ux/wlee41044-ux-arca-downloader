@@ -181,7 +181,10 @@ fun ArchiveDetailScreen(
                     Text(storageLabel(p), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     val catName = p.categoryId?.let { id -> categories.firstOrNull { it.id == id }?.name }
                     Text("분류: ${catName ?: "미분류"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
-                    if (io.github.arcadownloader.viewer.OfflineSaver.canSave(p.storage)) OfflineRow(p.id)
+                    if (io.github.arcadownloader.viewer.OfflineSaver.canSave(p.storage)) {
+                        GalleryRow(p.id)
+                        OfflineRow(p.id)
+                    }
                     if (ArchiveViewModel.canTranslate(p, images.isNotEmpty() && images.all { io.github.arcadownloader.core.FileNames.isVideo(it.fileName) })) {
                         OutlinedButton(onClick = {
                             ArchiveViewModel.translateRequest.value = listOf(p.id)
@@ -339,7 +342,65 @@ private fun openDeviceLocation(context: Context, p: ArchivePost) {
     }
 }
 
-/** 폰에 받아 두기 (인터넷 없이 고화질로 보기) */
+/** 갤러리로 보내기 (필요하면 권한부터). 책 정보 화면과 보관함 고르기 메뉴가 같이 씀 */
+@Composable
+internal fun rememberGalleryExport(): (List<Long>) -> Unit {
+    val context = LocalContext.current
+    val app = remember { io.github.arcadownloader.ArcaApp.from(context) }
+    var waiting by remember { mutableStateOf(emptyList<Long>()) }
+    fun start(ids: List<Long>) {
+        io.github.arcadownloader.save.GalleryExportWorker.start(app, ids)
+        val what = if (ids.size > 1) "${ids.size}권을 갤러리에 저장해요" else "갤러리에 저장해요"
+        Toast.makeText(context, if (Permissions.needsNotification(context)) what else "$what. 진행은 알림에서 보여요", Toast.LENGTH_SHORT).show()
+    }
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) start(waiting) else Toast.makeText(context, "저장소 권한이 있어야 갤러리에 넣을 수 있어요", Toast.LENGTH_SHORT).show()
+    }
+    return { ids ->
+        if (Permissions.needsStorage(context)) {
+            waiting = ids
+            ask.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else start(ids)
+    }
+}
+
+/** 갤러리에 저장 (갤러리 앱에서 보기). 번역한 책은 번역본으로 */
+@Composable
+private fun GalleryRow(archiveId: Long) {
+    val context = LocalContext.current
+    val worker = io.github.arcadownloader.save.GalleryExportWorker
+    val state by remember(archiveId) { worker.observe(context, archiveId) }.collectAsState(initial = null)
+    val send = rememberGalleryExport()
+    val s = state
+    val saved = s != null && !s.working && s.done > 0
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            when {
+                s == null -> "갤러리 앱에서 보려면"
+                s.working -> if (s.total > 0) "갤러리에 저장하는 중… ${s.done}/${s.total}장" else "갤러리에 저장하려고 기다리는 중…"
+                s.done == 0 -> "갤러리에 저장하지 못했어요" + (s.why?.let { "\n$it" } ?: "")
+                s.done < s.total -> "갤러리에 ${s.done}장 저장, ${s.total - s.done}장은 못 받았어요"
+                else -> "✓ 갤러리에 저장했어요\n앨범 「${s.album}」"
+            },
+            style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
+        )
+        when {
+            s?.working == true -> TextButton(onClick = { worker.stop(context) }) { Text("멈추기") }
+            saved -> {
+                TextButton(onClick = { send(listOf(archiveId)) }) { Text("다시 저장") }
+                s?.first?.let { uri -> TextButton(onClick = { openGallery(context, uri) }) { Text("보기") } }
+            }
+            else -> OutlinedButton(onClick = { send(listOf(archiveId)) }) { Text("갤러리에 저장") }
+        }
+    }
+}
+
+private fun openGallery(context: Context, uri: String) {
+    val intent = Notifications.openSavedIntent(context, io.github.arcadownloader.data.SaveMode.GALLERY.name, Uri.parse(uri))
+    runCatching { context.startActivity(intent) }.onFailure { Toast.makeText(context, "갤러리 앱에서 책 제목 앨범을 찾아 주세요", Toast.LENGTH_SHORT).show() }
+}
+
+/** 앱에 받아 두기 (인터넷 없이 이 앱에서 고화질로 보기). 갤러리에는 안 보임 */
 @Composable
 private fun OfflineRow(archiveId: Long) {
     val context = LocalContext.current
@@ -353,14 +414,14 @@ private fun OfflineRow(archiveId: Long) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (on) {
             Text(
-                if (missing == 0) "✓ 폰에 받아 둠 (인터넷 없이 고화질)" else "폰에 받는 중… 남은 ${missing ?: "?"}쪽",
+                if (missing == 0) "✓ 앱에 받아 뒀어요 (인터넷 없이 고화질)" else "앱에 받는 중… 남은 ${missing ?: "?"}쪽",
                 style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
             )
             if (missing != 0) TextButton(onClick = { saver.start(app) }) { Text("이어 받기") }
             TextButton(onClick = { saver.unpin(app, listOf(archiveId)) }) { Text("받은 것 지우기") }
         } else {
-            Text("인터넷 없이도 고화질로 보려면", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { saver.pin(app, listOf(archiveId)) }) { Text("폰에 받기") }
+            Text("인터넷 없이 이 앱에서 보려면", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { saver.pin(app, listOf(archiveId)) }) { Text("앱에 받아 두기") }
         }
     }
     if (on && status != null && missing != 0) Text(status!!, style = MaterialTheme.typography.bodySmall)

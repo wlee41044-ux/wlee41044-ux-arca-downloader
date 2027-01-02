@@ -11,7 +11,7 @@ object ViewCache {
 
     fun root(context: Context) = File(context.cacheDir, "view")
 
-    /** 이 글의 원본이 있는 곳: 폰에 받아 둔 책이면 filesDir/offline/<ID> (지워지지 않음), 아니면 임시 저장소 */
+    /** 이 글의 원본이 있는 곳: 앱에 받아 둔 책이면 filesDir/offline/<ID> (지워지지 않음), 아니면 임시 저장소 */
     fun dir(context: Context, archiveId: Long) =
         if (isOffline(context, archiveId)) offlineDir(context, archiveId) else File(root(context), archiveId.toString())
 
@@ -19,7 +19,7 @@ object ViewCache {
     private fun offlineDir(context: Context, archiveId: Long) = File(context.filesDir, "offline/$archiveId")
 
     /**
-     * 글 원본 지우기. [keepOffline] 이면 폰에 받아 둔 책은 그대로 둠 (뷰어 임시 저장소를 0MB 로 했을 때 등).
+     * 글 원본 지우기. [keepOffline] 이면 앱에 받아 둔 책은 그대로 둠 (뷰어 임시 저장소를 0MB 로 했을 때 등).
      * 보관함에서 글을 지우는 경우엔 받아 둔 것도 지우고 목록에서 뺌.
      */
     fun delete(context: Context, archiveId: Long, keepOffline: Boolean = false) {
@@ -29,7 +29,7 @@ object ViewCache {
         offlineDir(context, archiveId).deleteRecursively()
     }
 
-    // ---- 폰에 받아 두기 (인터넷 없이 고화질로 보기). filesDir/offline.txt = 책 ID 한 줄씩 ----
+    // ---- 앱에 받아 두기 (인터넷 없이 고화질로 보기). filesDir/offline.txt = 책 ID 한 줄씩 ----
     private val offlineLock = Any()
     @Volatile private var offline: Set<Long>? = null
 

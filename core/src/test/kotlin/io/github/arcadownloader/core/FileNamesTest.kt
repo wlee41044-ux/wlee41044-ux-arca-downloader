@@ -47,4 +47,14 @@ class FileNamesTest {
         assertEquals(listOf("https://arca.live/b/genshin/123456789?p=1"), UrlExtractor.extractArcaUrls(text))
         assertEquals(emptyList<String>(), UrlExtractor.extractArcaUrls("https://arca.live/b/genshin"))
     }
+
+    @Test
+    fun `갤러리로 보내는 이름`() {
+        assertEquals("나의 책", FileNames.exportAlbum("나의 책", translated = false))
+        assertEquals("나의 책_ 1화 (번역)", FileNames.exportAlbum("나의 책: 1화", translated = true))
+        assertEquals("003.jpg", FileNames.asJpg("003.png"))
+        assertEquals("003.JPG", FileNames.asJpg("003.JPG"))
+        assertEquals("표지.v2.jpg", FileNames.asJpg("표지.v2.webp"))
+        assertEquals("표지.jpg", FileNames.asJpg("표지"))
+    }
 }
