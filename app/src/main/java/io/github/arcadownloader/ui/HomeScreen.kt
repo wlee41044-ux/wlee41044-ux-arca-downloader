@@ -1,5 +1,7 @@
 package io.github.arcadownloader.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -46,28 +48,34 @@ fun HomeScreen(
     val shelf by archiveVm.shelf.collectAsStateWithLifecycle()
     // 서재 모드는 강제 전체화면: 아래 탭도 숨김 (뒤로 가기 / [← 작업실] 로 나감)
     val roomMode = tab == 1 && shelf
-    // 상태 막대 뒤까지 나무 서랍·탁자 색이 이어지게
+    // 펼친 작업·설정의 색 띠가 상태 막대 뒤까지 이어지게
     val dark = isSystemInDarkTheme()
+    val studio = if (dark) Studio.dark else Studio.light
+    var settingTone by remember { mutableStateOf<Tone?>(null) }
+    val top by animateColorAsState((if (tab == 2) settingTone else job?.tone)?.tile(dark) ?: studio.background, label = "바탕")
+    /** 작업 칸들을 펼쳐 둔 채로 다른 탭·책을 보고 와도 그대로 */
+    val tray = rememberSaveable(saver = TrayState.Saver) { TrayState() }
     Scaffold(
-        containerColor = when (tab) { 0 -> Game.wood(dark); 2 -> (if (dark) Game.dark else Game.light).background; else -> MaterialTheme.colorScheme.background },
+        containerColor = if (tab == 1) MaterialTheme.colorScheme.background else top,
+        contentColor = if (tab == 1) MaterialTheme.colorScheme.onBackground else studio.onBackground,
         bottomBar = {
-            if (!roomMode) AppGameTheme {
-                Box(Modifier.woodPlankTop().navigationBarsPadding()) {
-                    GameTabs(listOf(Triple("작업실", GameIcons.Brush, Game.yellow), Triple("독서실", GameIcons.Book, Game.green), Triple("설정", GameIcons.Gear, Game.blue)), tab, { tab = it })
+            if (!roomMode) AppStudioTheme {
+                Box(Modifier.background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
+                    StudioTabs(listOf("작업실" to StudioIcons.Pencil, "독서실" to StudioIcons.Book, "설정" to StudioIcons.Gear), tab, { if (it == tab && it == 0) job = null; tab = it })
                 }
             }
         },
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
-                0 -> AppGameTheme {
+                0 -> AppStudioTheme {
                     WorkshopScreen(
-                        vm, archiveVm, job, onJob = { job = it }, onOpenReview = onOpenReview, onOpenSite = onOpenSite, onRead = onReadArchive,
-                        request = toTranslate, onRequestTaken = { toTranslate = null },
+                        vm, archiveVm, tray, job, onJob = { job = it }, onOpenReview = onOpenReview, onOpenSite = onOpenSite, onRead = onReadArchive,
+                        onOpenBook = onOpenArchive, onShelf = { tab = 1 }, request = toTranslate, onRequestTaken = { toTranslate = null },
                     )
                 }
-                2 -> AppGameTheme {
-                    SettingsScreen(vm, onOpenAccounts = onOpenAccounts, onTeraBoxLogin = onTeraBoxLogin, onArcaLogin = onArcaLogin)
+                2 -> AppStudioTheme {
+                    SettingsScreen(vm, onOpenAccounts = onOpenAccounts, onTeraBoxLogin = onTeraBoxLogin, onArcaLogin = onArcaLogin, onTone = { settingTone = it })
                 }
                 // 독서실은 예전 보관함 그대로
                 else -> ArchiveScreen(

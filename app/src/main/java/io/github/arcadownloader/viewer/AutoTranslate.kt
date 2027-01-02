@@ -48,6 +48,8 @@ object AutoTranslate {
         val notes: List<String> = emptyList(), val finished: Boolean = false,
         /** 한 쪽만 해 본 결과: 책 ID 와 쪽 ID ([결과 보기]) */
         val result: Pair<Long, Long>? = null,
+        /** 지금(마지막으로) 한 책 — 작업실 큰 그림에 보여 줌 */
+        val archiveId: Long? = null,
     )
 
     val state = MutableStateFlow<State?>(null)
@@ -437,7 +439,7 @@ class AutoTranslateWorker(context: Context, params: WorkerParameters) : Coroutin
                     for ((i, id) in ids.withIndex()) {
                         val post = app.database.archiveDao().get(id) ?: continue
                         val title = (if (ids.size > 1) "[${i + 1}/${ids.size}] " else "") + post.title + if (onlyPage > 0) " · ${onlyPage}쪽만" else ""
-                        set(st.copy(title = title, done = 0, total = 0))
+                        set(st.copy(title = title, done = 0, total = 0, archiveId = id))
                         try {
                             val drawn = AutoTranslate.book(app, post, from, models, translators, cfg, onlyPage, inputData.getBoolean("redo", false), inputData.getBoolean("reread", false), inputData.getLongArray("only")?.toSet().orEmpty(), again, note) { done, total, message ->
                                 set(st.copy(done = done, total = total, message = message))

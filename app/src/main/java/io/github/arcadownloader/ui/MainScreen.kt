@@ -73,7 +73,7 @@ internal fun ReceivePanel(vm: MainViewModel, onOpenReview: (Long) -> Unit, onOpe
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { PasteBox(onAdd = { vm.addFromText(it, toast, onSite = onOpenSite) }) }
@@ -190,21 +190,20 @@ private fun PermissionItem(title: String, desc: String, button: String, onClick:
     }
 }
 
+/** 링크 넣는 막대. 비어 있을 때 누르면 복사해 둔 링크를 넣고, 들어 있으면 받기 */
 @Composable
-private fun PasteBox(onAdd: (String) -> Unit) {
+internal fun PasteBox(onAdd: (String) -> Unit) {
+    val context = LocalContext.current
     var text by rememberSaveable { mutableStateOf("") }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            label = { Text("링크 붙여넣기") },
-            placeholder = { Text("아카라이브 / 트위터(X) / 테라박스 / 다른 사이트 링크") },
-        )
-        Spacer(Modifier.width(8.dp))
-        Button(onClick = { onAdd(text); text = "" }, enabled = text.isNotBlank()) { Text("추가") }
-    }
+    LinkBar(text, { text = it }, onGo = {
+        if (text.isNotBlank()) { onAdd(text); text = "" } else {
+            val copied = runCatching {
+                context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+            }.getOrNull().orEmpty().replace('\n', ' ').trim()
+            if (copied.isEmpty()) Toast.makeText(context, "복사한 링크가 없어요", Toast.LENGTH_SHORT).show()
+            text = copied.take(4000)
+        }
+    })
 }
 
 /**

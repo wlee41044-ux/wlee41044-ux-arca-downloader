@@ -257,6 +257,10 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** 작업실에 보일 최근 책 (받았거나 읽은 차례) */
+    val recent: StateFlow<List<ArchivePost>?> = dao.observeDone().map { list -> list.sortedByDescending { maxOf(it.createdAt, it.lastViewedAt ?: 0) }.take(12) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     /** 번역 맡길 수 있는 책 (드라이브·텔레그램/메가에 올린 것) */
     val translatable: StateFlow<List<ArchivePost>> = dao.observeDone().map { list ->
         list.filter { ArchiveStorage.isDrive(it.storage) || it.storage == ArchiveStorage.CLOUD }

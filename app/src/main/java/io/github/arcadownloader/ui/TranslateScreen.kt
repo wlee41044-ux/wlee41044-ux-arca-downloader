@@ -46,14 +46,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * 작업실의 번역 카드들(자동 역식·AI 번역·번역본·외국어 찾기)이 같이 쓰는 내용. 다른 AI 앱(ChatGPT·Gemini·Claude 등)으로 번역.
+ * 작업실의 번역 작업들(자동 역식·AI 번역·번역본·외국어 찾기)이 같이 쓰는 내용. 다른 AI 앱(ChatGPT·Gemini·Claude 등)으로 번역.
  * 책을 ZIP(쪽 그림 + 작업 지시서)으로 만들어 보내고, 돌려받은 ZIP 을 가져와 원본과 비교한 뒤 적용.
  * [한국어 없는 만화 찾기]로 번역할 책을 골라 한꺼번에 ZIP 으로. 적용한 번역본은 책 읽기 위 [번역본]/[원본] 으로 전환.
  */
 @Composable
 fun TranslateScreen(
     archiveVm: ArchiveViewModel,
-    /** 작업실에서 고른 카드: 자동 역식 / AI 번역(ZIP) / 번역본 / 외국어 찾기 */
+    /** 작업실에서 고른 작업: 자동 역식 / AI 번역(ZIP) / 번역본 / 외국어 찾기 */
     part: Job,
     onPart: (Job) -> Unit,
     onRead: (Long) -> Unit,
@@ -199,9 +199,9 @@ fun TranslateScreen(
     val rows = books.filter { (doneCounts[it.id] ?: 0) > 0 }
 
     val list = androidx.compose.runtime.key(part) { androidx.compose.foundation.lazy.rememberLazyListState() }
-    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (part != Job.SCAN) uploadStatus?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) } }
-        // 돌려받은 ZIP 을 방금 자동으로 적용했으면 어느 카드에서든 알려 줌 (AI 번역은 아래 칸에)
+        // 돌려받은 ZIP 을 방금 자동으로 적용했으면 어느 작업에서든 알려 줌 (AI 번역은 아래 칸에)
         if (part != Job.AI && autoMsgs.isNotEmpty()) item { Text(autoMsgs.joinToString("\n") { "· $it" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
         if (part == Job.AUTO) item {
                 AutoTranslateCard(
@@ -242,7 +242,7 @@ fun TranslateScreen(
                             }) { Text("허용하기") }
                         } else {
                             Text(
-                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "번역 카드를 열 때마다 다운로드 폴더에서 번역 코드(예 0001[MGTL])가 붙은 ZIP 을 찾아 바로 적용해요.",
+                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "번역 화면을 열 때마다 다운로드 폴더에서 번역 코드(예 0001[MGTL])가 붙은 ZIP 을 찾아 바로 적용해요.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             for (m in autoMsgs) Text("· $m", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
