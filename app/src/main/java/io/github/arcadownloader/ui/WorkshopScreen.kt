@@ -170,7 +170,7 @@ internal fun WorkshopScreen(
                 val post = book?.first
                 Box(Modifier.padding(horizontal = 20.dp)) {
                     Stage(
-                        post?.title ?: "링크를 넣으면 여기에 책이 보여요", post?.let { "${it.imageCount}쪽" } ?: "이렇게 번역해 드려요",
+                        post?.title ?: "여기에 책이 보여요", post?.let { "${it.imageCount}쪽" } ?: "링크부터 넣어요",
                         if (post != null) book?.second else remember { StagePages("견본", sample.first, sample.second, true, Tint.plain(1)) }.takeIf { book != null },
                         now?.book != null && job == null, Modifier.padding(bottom = 24.dp), onClick = post?.let { p -> fun() { onOpenBook(p.id) } },
                     )
@@ -196,7 +196,7 @@ internal fun WorkshopScreen(
             }
         }
         shown?.let { j ->
-            ToolPage(grow, job != null, { tray.spots[j.name] }, j.tone, { shown = null }, { ToolHeader(j.glyph, j.tone, j.title, j.hint, { onJob(null) }) }) {
+            ToolPage(grow, job != null, { tray.spots[j.name] }, j.glyph, j.tone, j.title, j.hint, { onJob(null) }, { shown = null }) {
                 Box(Modifier.fillMaxSize().imePadding()) {
                     when {
                         j.translating -> TranslateScreen(archiveVm, j, onPart = onJob, onRead = onRead, request = request, onRequestTaken = onRequestTaken)

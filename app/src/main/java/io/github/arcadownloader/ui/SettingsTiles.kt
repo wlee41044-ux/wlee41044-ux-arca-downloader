@@ -29,29 +29,30 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 
 /** 설정 한 줄: [what] = 무슨 기능인지, [now] = 지금 값, [alert] = 손봐야 할 것 */
 internal data class SettingTile(val key: String, val title: String, val what: String, val glyph: Glyph, val tone: Tone, val now: String, val alert: Boolean = false)
 
 /** 묶음 이름 + 아이콘 · 이름 · 하는 일 · 지금 값 */
 @Composable
-internal fun TileGroup(title: String, tiles: List<SettingTile>, /** 줄마다 화면에서의 자리 (누른 줄이 커지게) */ spots: MutableMap<String, Rect>? = null, onPick: (String) -> Unit) {
+internal fun TileGroup(title: String, tiles: List<SettingTile>, /** 아이콘 칸마다 화면에서의 자리 (누른 칸이 커지게) */ spots: MutableMap<String, Rect>? = null, onPick: (String) -> Unit) {
     if (tiles.isEmpty()) return
     Column {
         Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 24.dp, bottom = 4.dp))
         for (t in tiles) Row(
-            Modifier.padding(horizontal = 12.dp).onGloballyPositioned { if (it.isAttached) spots?.put(t.key, it.boundsInRoot()) }.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { onPick(t.key) }.padding(horizontal = 12.dp, vertical = 9.dp),
+            Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(role = Role.Button) { onPick(t.key) }.padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphTile(t.glyph, t.tone, 50.dp)
+            GlyphTile(t.glyph, t.tone, 50.dp, Modifier.onGloballyPositioned { spots?.put(t.key, Rect(it.positionInRoot(), it.size.toSize())) })
             Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                 Text(t.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
                 Text(t.what, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

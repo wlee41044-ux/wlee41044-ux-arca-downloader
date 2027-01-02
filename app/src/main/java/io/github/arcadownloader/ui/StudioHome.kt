@@ -86,7 +86,6 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
@@ -102,6 +101,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.toSize
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -181,7 +181,7 @@ private fun Cells(cards: List<JobCard>, state: TrayState, enter: () -> Float, vi
     fun grow(i: Int) = smooth(part(state.pull.value * 1.3f - 0.3f * i / (n - 1).coerceAtLeast(1)))
     Layout(content = {
         cards.forEachIndexed { i, card -> key(card.key) {
-            Cell(card, { grow(i) }, Modifier.onGloballyPositioned { if (it.isAttached) state.spots[card.key] = it.boundsInRoot() }) { onPick(card.key) }
+            Cell(card, { grow(i) }, Modifier.onGloballyPositioned { state.spots[card.key] = Rect(it.positionInRoot(), it.size.toSize()) }) { onPick(card.key) }
             Text(
                 card.title, style = MaterialTheme.typography.labelMedium, fontSize = cardText(12.5f), color = MaterialTheme.colorScheme.onBackground, maxLines = 1, softWrap = false,
                 overflow = TextOverflow.Visible, textAlign = TextAlign.Center, modifier = Modifier.clearAndSetSemantics { },
@@ -431,34 +431,28 @@ internal fun RecentRow(books: List<Pair<Long, String>>, onPick: (Long) -> Unit, 
 
 // ---- 작업 화면 ----
 
-/** 화면 위쪽 색 띠: 뒤로 + 아이콘 + 이름과 하는 일 */
+/**
+ * 누른 칸([from], 화면 기준)이 그대로 커져서 작업 화면이 됨. 닫으면 그 칸으로 돌아감. [grow] = 0(칸) ~ 1(화면).
+ * 위쪽 색 띠 = 뒤로 + 아이콘 + 이름과 하는 일. 아이콘은 칸에서 제자리까지 이어서 움직임.
+ */
 @Composable
-internal fun ToolHeader(glyph: Glyph, tone: Tone, title: String, hint: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val dark = nightLook
-    Row(modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack), contentAlignment = Alignment.Center) { Icon(StudioIcons.Back, contentDescription = "뒤로", tint = MaterialTheme.colorScheme.onBackground) }
-        Canvas(Modifier.padding(start = 4.dp).size(42.dp)) { glyph(glyph, tone.ink(dark), tone.tile(dark), Offset.Zero, size.width) }
-        Column(Modifier.weight(1f).padding(start = 13.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/** 누른 칸([from], 화면 기준)이 그대로 커져서 작업 화면이 됨. 닫으면 그 칸으로 돌아감. [grow] = 0(칸) ~ 1(화면) */
-@Composable
-internal fun ToolPage(grow: Animatable<Float, AnimationVector1D>, open: Boolean, from: () -> Rect?, tone: Tone, onClosed: () -> Unit, header: @Composable () -> Unit, content: @Composable () -> Unit) {
+internal fun ToolPage(
+    grow: Animatable<Float, AnimationVector1D>, open: Boolean, from: () -> Rect?, glyph: Glyph, tone: Tone, title: String, hint: String,
+    onBack: () -> Unit, onClosed: () -> Unit, content: @Composable () -> Unit,
+) {
     // 커지는 도중에 자리가 바뀌어 튀지 않게, 열고 닫기 시작할 때의 자리만 씀
-    val spot = remember(open) { from() }
+    val spot = remember(open) { from()?.takeIf { it.width > 1 && it.height > 1 } }
     LaunchedEffect(open) {
         grow.animateTo(if (open) 1f else 0f, if (open) spring(dampingRatio = 0.92f, stiffness = 330f) else tween(240))
         if (!open) onClosed()
     }
-    val paper = MaterialTheme.colorScheme.background
-    val dark = nightLook
-    val fill by animateColorAsState(tone.tile(dark), label = "색")
+    val colors = MaterialTheme.colorScheme
+    val dark = nightLook; val ink = tone.ink(dark); val tile = tone.tile(dark)
+    val fill by animateColorAsState(tile, label = "색")
     val path = remember { Path() }
     var origin by remember { mutableStateOf(Offset.Zero) }
+    /** 색 띠에서 아이콘이 앉을 자리 */
+    var seat by remember { mutableStateOf<Rect?>(null) }
     Column(
         Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
@@ -466,18 +460,38 @@ internal fun ToolPage(grow: Animatable<Float, AnimationVector1D>, open: Boolean,
                 val e = part(grow.value)
                 if (e <= 0f) return@drawWithContent
                 if (e >= 0.999f) { drawRect(fill); drawContent(); return@drawWithContent }
-                val s = spot?.takeIf { it.width > 1 && it.height > 1 }?.translate(-origin) ?: Rect(size.width * 0.3f, size.height * 0.7f, size.width * 0.7f, size.height * 0.8f)
+                val s = spot?.translate(-origin) ?: Rect(size.width * 0.3f, size.height * 0.7f, size.width * 0.7f, size.height * 0.8f)
                 val k = 24.dp.toPx() * (1 - e)
                 path.reset(); path.addRoundRect(RoundRect(mix(s.left, 0f, e), mix(s.top, 0f, e), mix(s.right, size.width, e), mix(s.bottom, size.height, e), CornerRadius(k)))
-                clipPath(path) { drawRect(fill); this@drawWithContent.drawContent() }
+                clipPath(path) {
+                    drawRect(fill); this@drawWithContent.drawContent()
+                    val to = seat?.translate(-origin)
+                    if (spot != null && to != null) {
+                        // 작은 칸은 가운데, 펼친 카드는 왼쪽 위에 아이콘이 있음
+                        val small = s.width < 80.dp.toPx(); val z = if (s.width < 60.dp.toPx()) s.width * 0.58f else 38.dp.toPx()
+                        val at = if (small) Offset(s.center.x - z / 2, s.center.y - z / 2) else Offset(s.left + 15.dp.toPx(), s.top + 13.dp.toPx())
+                        glyph(glyph, ink, tile, Offset(mix(at.x, to.left, e), mix(at.y, to.top, e)), mix(z, to.width, e))
+                    }
+                }
             },
     ) {
-        Box(Modifier.graphicsLayer { alpha = part((grow.value - 0.35f) * 2) }) { header() }
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            val late = Modifier.graphicsLayer { alpha = part((grow.value - 0.45f) * 2.2f) }
+            Box(late.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack), contentAlignment = Alignment.Center) { Icon(StudioIcons.Back, contentDescription = "뒤로", tint = colors.onBackground) }
+            Canvas(
+                Modifier.padding(start = 4.dp).size(42.dp).onGloballyPositioned { seat = Rect(it.positionInRoot(), it.size.toSize()) }
+                    .graphicsLayer { alpha = if (spot == null || grow.value >= 0.999f) 1f else 0f },
+            ) { glyph(glyph, ink, tile, Offset.Zero, size.width) }
+            Column(Modifier.weight(1f).padding(start = 13.dp).then(late)) {
+                Text(title, style = MaterialTheme.typography.titleLarge, color = colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = colors.onBackground.copy(alpha = 0.72f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
         Box(
             Modifier.weight(1f).fillMaxWidth().graphicsLayer {
                 val q = out(part((grow.value - 0.3f) / 0.7f)); translationY = (1 - q) * 220.dp.toPx(); alpha = part((grow.value - 0.25f) * 3)
                 shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp); clip = true
-            }.background(paper),
+            }.background(colors.background),
         ) { content() }
     }
 }

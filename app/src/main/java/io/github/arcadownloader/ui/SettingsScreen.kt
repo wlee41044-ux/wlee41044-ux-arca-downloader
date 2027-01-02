@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
 /** 설정 한 쪽. 줄을 누르면 열림 */
 private enum class Page { DOWN, SAVE, TELEGRAM, MEGA, DRIVE, ARCA, TERA, TRANSLATOR, CACHE, STICKER, INFO }
 
-/** 설정: 기능마다 한 줄 (아이콘 · 이름 · 무슨 기능인지 · 지금 값). 누르면 그 줄이 커져 그 설정만 펼쳐짐 */
+/** 설정: 기능마다 한 줄 (아이콘 · 이름 · 무슨 기능인지 · 지금 값). 누르면 아이콘 칸이 커져 그 설정만 펼쳐짐 */
 @Composable
 internal fun SettingsScreen(vm: MainViewModel, onOpenAccounts: () -> Unit, onTeraBoxLogin: () -> Unit, onArcaLogin: () -> Unit, /** 펼친 설정의 색 (상태 막대 뒤까지) */ onTone: (Tone?) -> Unit) {
     val cloud: CloudViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
@@ -112,7 +112,7 @@ internal fun SettingsScreen(vm: MainViewModel, onOpenAccounts: () -> Unit, onTer
             Text("설정", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 22.dp))
             for ((title, list) in groups) TileGroup(title, list, spots) { page = Page.valueOf(it) }
         }
-        tiles.firstOrNull { it.key == shown?.name }?.let { t -> ToolPage(grow, open != null, { spots[t.key] }, t.tone, { shown = null }, { ToolHeader(t.glyph, t.tone, t.title, t.what, leave) }) {
+        tiles.firstOrNull { it.key == shown?.name }?.let { t -> ToolPage(grow, open != null, { spots[t.key] }, t.glyph, t.tone, t.title, t.what, leave, { shown = null }) {
             Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
                 when (shown) {
                     Page.DOWN -> SettingsBody {
