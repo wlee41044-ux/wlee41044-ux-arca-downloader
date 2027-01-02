@@ -10,6 +10,10 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import io.github.arcadownloader.R
 
 private val Blue = Color(0xFF2D5BD7)
 
@@ -26,11 +30,11 @@ fun AppTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
-/** 작업실·설정의 카드 그림체 (제목은 둥근 글꼴) */
-@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+/** 화면 글꼴: Pretendard(OFL)에서 필요한 글자만 남긴 것 (없는 글자는 폰 글꼴로) */
+private val StudioFont = FontFamily(
+    Font(R.font.studio_medium, FontWeight.Medium), Font(R.font.studio_semibold, FontWeight.SemiBold), Font(R.font.studio_extrabold, FontWeight.ExtraBold),
+)
+
+/** 작업실·설정의 그림체 */
 @Composable
-internal fun AppGameTheme(content: @Composable () -> Unit) {
-    val assets = LocalContext.current.assets
-    val font = androidx.compose.runtime.remember(assets) { androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font("fonts/jua.ttf", assets)) }
-    GameTheme(font, content = content)
-}
+internal fun AppStudioTheme(content: @Composable () -> Unit) = StudioTheme(StudioFont, content = content)

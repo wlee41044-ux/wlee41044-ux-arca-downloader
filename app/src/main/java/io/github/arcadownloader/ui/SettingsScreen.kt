@@ -1,6 +1,7 @@
 package io.github.arcadownloader.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,7 @@ import io.github.arcadownloader.data.DriveForm
 import io.github.arcadownloader.data.SaveMode
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,17 +34,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.arcadownloader.update.UpdateStatus
 import kotlin.math.roundToInt
 
-/** 설정 한 쪽. 타일을 누르면 열림 */
+/** 설정 한 쪽. 줄을 누르면 열림 */
 private enum class Page { DOWN, SAVE, TELEGRAM, MEGA, DRIVE, ARCA, TERA, TRANSLATOR, CACHE, STICKER, INFO }
 
-/** 설정: 기능마다 아이콘 타일 하나 (무슨 기능인지 한 줄 + 지금 값). 누르면 그 설정만 펼쳐짐 */
+/** 설정: 기능마다 한 줄 (아이콘 · 이름 · 무슨 기능인지 · 지금 값). 누르면 그 줄이 커져 그 설정만 펼쳐짐 */
 @Composable
-fun SettingsScreen(vm: MainViewModel, onOpenAccounts: () -> Unit, onTeraBoxLogin: () -> Unit, onArcaLogin: () -> Unit) {
+internal fun SettingsScreen(vm: MainViewModel, onOpenAccounts: () -> Unit, onTeraBoxLogin: () -> Unit, onArcaLogin: () -> Unit, /** 펼친 설정의 색 (상태 막대 뒤까지) */ onTone: (Tone?) -> Unit) {
     val cloud: CloudViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val config by cloud.config.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -65,41 +68,53 @@ fun SettingsScreen(vm: MainViewModel, onOpenAccounts: () -> Unit, onTeraBoxLogin
     val leave: () -> Unit = { if (page == Page.TELEGRAM && !config.telegramReady) cloud.resetWizard(); page = null }
     androidx.activity.compose.BackHandler(enabled = page != null) { leave() }
 
-    fun tile(p: Page, title: String, what: String, icon: androidx.compose.ui.graphics.vector.ImageVector, color: androidx.compose.ui.graphics.Color, now: String, alert: Boolean = false) =
-        SettingTile(p.name, title, what, icon, color, now, alert)
+    fun tile(p: Page, title: String, what: String, glyph: Glyph, tone: Tone, now: String, alert: Boolean = false) =
+        SettingTile(p.name, title, what, glyph, tone, now, alert)
     val newVersion = update is UpdateStatus.Available || update is UpdateStatus.ReadyToInstall
     val groups = listOf(
         "받기 · 저장" to listOf(
-            tile(Page.DOWN, "받는 속도", "한 번에 몇 장씩 받을지, 갤러리 폴더 이름", GameIcons.Download, Game.green, "${settings.concurrency}장씩"),
-            tile(Page.SAVE, "저장 방식", "받은 것을 어디에 둘지, 바로 저장할지", GameIcons.Save, Game.blue, settings.defaultSaveMode.label),
+            tile(Page.DOWN, "받는 속도", "한 번에 몇 장씩 받을지, 갤러리 폴더 이름", Glyph.SPEED, Tone.LILAC, "${settings.concurrency}장씩"),
+            tile(Page.SAVE, "저장 방식", "받은 것을 어디에 둘지, 바로 저장할지", Glyph.SAVE, Tone.SKY, settings.defaultSaveMode.label),
         ),
         "연결" to listOfNotNull(
-            tile(Page.TELEGRAM, "텔레그램", "사진을 내 비공개 채널에 원본으로 보관", GameIcons.Plane, Game.blue, if (config.telegramReady) "연결됨" else "연결 안 됨", !config.telegramReady),
-            tile(Page.MEGA, "메가", "영상과 큰 파일을 내 메가에 보관", GameIcons.Cloud, Game.red, if (config.megaAccounts.isEmpty()) "연결 안 됨" else "계정 ${config.megaAccounts.size}개", config.megaAccounts.isEmpty()),
-            if (SaveMode.DRIVE_ENABLED) tile(Page.DRIVE, "구글 드라이브", "드라이브 계정과 올리는 모양", GameIcons.Folder, Game.yellow, settings.driveForm.label) else null,
-            tile(Page.ARCA, "아카라이브", "막힌 글을 내 계정으로 열어서 받기", GameIcons.Key, Game.purple, if (arcaLoggedIn) "로그인됨" else "로그인 안 됨"),
-            if (io.github.arcadownloader.source.Sources.TERABOX_ENABLED) tile(Page.TERA, "테라박스", "공유 링크를 받으려면 로그인", GameIcons.Box, Game.teal, if (teraLoggedIn) "로그인됨" else "로그인 안 됨") else null,
+            tile(Page.TELEGRAM, "텔레그램", "사진을 내 비공개 채널에 원본으로 보관", Glyph.PLANE, Tone.SKY, if (config.telegramReady) "연결됨" else "연결 안 됨", !config.telegramReady),
+            tile(Page.MEGA, "메가", "영상과 큰 파일을 내 메가에 보관", Glyph.MEGA, Tone.CORAL, if (config.megaAccounts.isEmpty()) "연결 안 됨" else "계정 ${config.megaAccounts.size}개", config.megaAccounts.isEmpty()),
+            if (SaveMode.DRIVE_ENABLED) tile(Page.DRIVE, "구글 드라이브", "드라이브 계정과 올리는 모양", Glyph.SAVE, Tone.HONEY, settings.driveForm.label) else null,
+            tile(Page.ARCA, "아카라이브", "막힌 글을 내 계정으로 열어서 받기", Glyph.KEY, Tone.HONEY, if (arcaLoggedIn) "로그인됨" else "로그인 안 됨"),
+            if (io.github.arcadownloader.source.Sources.TERABOX_ENABLED) tile(Page.TERA, "테라박스", "공유 링크를 받으려면 로그인", Glyph.CARTON, Tone.AQUA, if (teraLoggedIn) "로그인됨" else "로그인 안 됨") else null,
         ),
         "번역 · 보기" to listOf(
             tile(
-                Page.TRANSLATOR, "번역기", "DeepL·Azure·Gemini 키, 역식 글꼴", GameIcons.Translate, Game.yellow,
+                Page.TRANSLATOR, "번역기", "DeepL·Azure·Gemini 키, 역식 글꼴", Glyph.KEYS, Tone.LILAC,
                 translator?.let { t -> listOfNotNull("Gemini".takeIf { t.geminiKey.isNotBlank() }, "DeepL".takeIf { t.deeplKey.isNotBlank() }, "Azure".takeIf { t.azureKey.isNotBlank() }) }.orEmpty().joinToString(" → ").ifEmpty { "폰 안 번역만" },
             ),
-            tile(Page.CACHE, "임시 저장", "책을 볼 때 잠깐 두는 공간의 크기", GameIcons.Layers, Game.orange, cacheLabel(settings.viewCacheMb)),
+            tile(Page.CACHE, "임시 저장", "책을 볼 때 잠깐 두는 공간의 크기", Glyph.CLOCK, Tone.AQUA, cacheLabel(settings.viewCacheMb)),
         ),
         "앱" to listOfNotNull(
-            tile(Page.INFO, "앱 정보", "버전 확인과 업데이트", GameIcons.Info, if (newVersion) Game.yellow else Game.gray, if (newVersion) "새 버전 있음" else vm.currentVersion, newVersion),
-            if (oldStickers.isNotEmpty()) tile(Page.STICKER, "짤 옮기기", "예전 짤을 스티커북 앱으로 보내기", GameIcons.Picture, Game.pink, "${oldStickers.size}장") else null,
+            tile(Page.INFO, "앱 정보", "버전 확인과 업데이트", Glyph.INFO, Tone.MINT, if (newVersion) "새 버전 있음" else vm.currentVersion, newVersion),
+            if (oldStickers.isNotEmpty()) tile(Page.STICKER, "짤 옮기기", "예전 짤을 스티커북 앱으로 보내기", Glyph.PHOTO, Tone.PINK, "${oldStickers.size}장") else null,
         ),
     )
-    val open = groups.flatMap { it.second }.firstOrNull { it.key == page?.name && page != Page.TRANSLATOR }
+    val open = page?.takeIf { it != Page.TRANSLATOR }
+    /** 닫히며 작아지는 동안에도 내용을 그대로 둠 */
+    var shown by remember { mutableStateOf(open) }
+    val grow = remember { androidx.compose.animation.core.Animatable(if (open != null) 1f else 0f) }
+    val spots = remember { HashMap<String, androidx.compose.ui.geometry.Rect>() }
+    val tiles = groups.flatMap { it.second }
+    LaunchedEffect(open) { if (open != null) shown = open; onTone(tiles.firstOrNull { it.key == open?.name }?.tone) }
+    DisposableEffect(Unit) { onDispose { onTone(null) } }
 
-    Column(Modifier.fillMaxSize().tableTop().imePadding()) {
-        if (open == null) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            for ((title, tiles) in groups) TileGroup(title, tiles) { page = Page.valueOf(it) }
-        } else GamePanel(open.title, open.what, open.icon, open.color, Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp), onClose = leave, back = true) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                when (page) {
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().then(if (open != null) Modifier.clearAndSetSemantics { } else Modifier).verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Text("설정", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 22.dp))
+            for ((title, list) in groups) TileGroup(title, list, spots) { page = Page.valueOf(it) }
+        }
+        tiles.firstOrNull { it.key == shown?.name }?.let { t -> ToolPage(grow, open != null, { spots[t.key] }, t.tone, { shown = null }, { ToolHeader(t.glyph, t.tone, t.title, t.what, leave) }) {
+            Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
+                when (shown) {
                     Page.DOWN -> SettingsBody {
                         var c by remember(settings.concurrency) { mutableIntStateOf(settings.concurrency) }
                         Text("동시 다운로드: ${c}개")
@@ -259,7 +274,7 @@ fun SettingsScreen(vm: MainViewModel, onOpenAccounts: () -> Unit, onTeraBoxLogin
                     Page.TRANSLATOR, null -> Unit
                 }
             }
-        }
+        } }
     }
     // 저장된 키를 읽은 뒤에만 엶 (빈 값으로 덮어쓰지 않게)
     if (page == Page.TRANSLATOR) translator?.let { AutoSetupDialog(it) { page = null } }
