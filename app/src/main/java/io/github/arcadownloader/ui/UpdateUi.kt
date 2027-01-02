@@ -1,18 +1,17 @@
 package io.github.arcadownloader.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.arcadownloader.update.UpdateStatus
 
-/** 메인 화면 위쪽 "업데이트 있음" 배너 */
+/** 작업실 위쪽 "업데이트 있음" 배너 */
 @Composable
 fun UpdateBanner(vm: MainViewModel) {
     val status by vm.updateStatus.collectAsStateWithLifecycle()
@@ -35,11 +34,13 @@ fun UpdateBanner(vm: MainViewModel) {
         is UpdateStatus.ReadyToInstall -> "업데이트 준비됨: ${s.release.tag}"
         else -> return
     }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-            TextButton(onClick = { vm.showUpdateDialog.value = true }) { Text("자세히") }
-        }
+    Row(
+        Modifier.fillMaxWidth().clickable { vm.showUpdateDialog.value = true }.inkBox(53, Inks.yellow).padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f), color = PressColors.onInk, style = MaterialTheme.typography.titleMedium)
+        Text("자세히", color = PressColors.onInk, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 6.dp))
+        Icon(PressIcons.Next, contentDescription = null, tint = PressColors.onInk, modifier = Modifier.size(14.dp))
     }
 }
 
@@ -69,8 +70,8 @@ fun UpdateDialogHost(vm: MainViewModel) {
                     is UpdateStatus.Error -> Text(s.message, color = MaterialTheme.colorScheme.error)
                     is UpdateStatus.Downloading -> {
                         Text("받는 중... ${percent(s.bytes, s.total)}")
-                        if (s.total > 0) LinearProgressIndicator(progress = { s.bytes.toFloat() / s.total }, Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (s.total > 0) CardProgress(s.bytes.toFloat() / s.total, Modifier.fillMaxWidth())
+                        else CardProgress(-1f, Modifier.fillMaxWidth())
                     }
                     is UpdateStatus.ReadyToInstall -> Text("설치 화면이 안 뜨면 [설치] 를 누르세요. \"이 출처 허용\" 을 켜야 할 수 있어요.")
                     else -> {}
@@ -87,10 +88,10 @@ fun UpdateDialogHost(vm: MainViewModel) {
         },
         confirmButton = {
             when (val s = status) {
-                is UpdateStatus.Available -> Button(onClick = { vm.downloadUpdate(s.release) }) { Text("다운로드") }
-                is UpdateStatus.Error -> if (s.release != null) Button(onClick = { vm.downloadUpdate(s.release) }) { Text("다시 받기") }
-                    else Button(onClick = { vm.checkUpdate() }) { Text("다시 확인") }
-                is UpdateStatus.ReadyToInstall -> Button(onClick = { vm.installUpdate(s.file) }) { Text("설치") }
+                is UpdateStatus.Available -> InkButton(onClick = { vm.downloadUpdate(s.release) }) { Text("다운로드") }
+                is UpdateStatus.Error -> if (s.release != null) InkButton(onClick = { vm.downloadUpdate(s.release) }) { Text("다시 받기") }
+                    else InkButton(onClick = { vm.checkUpdate() }) { Text("다시 확인") }
+                is UpdateStatus.ReadyToInstall -> InkButton(onClick = { vm.installUpdate(s.file) }) { Text("설치") }
                 else -> {}
             }
         },

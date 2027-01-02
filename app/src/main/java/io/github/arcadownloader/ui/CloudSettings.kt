@@ -4,10 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -255,7 +252,7 @@ internal fun TelegramSettings(vm: CloudViewModel) {
         Hint("'텔레그램 + 메가' 로 저장하면 사진은 텔레그램 비공개 채널에 원본 파일로, 영상·기타 파일은 메가에 올려요")
         if (config.telegramReady) {
             Text("연결됨: ${config.telegramChatTitle ?: config.telegramChatId}")
-            OutlinedButton(onClick = vm::disconnectTelegram) { Text("연결 끊기") }
+            InkOutlined(onClick = vm::disconnectTelegram) { Text("연결 끊기") }
             TokenRotate(vm, tgBusy)
             TelegramBackupCard()
         } else {
@@ -277,8 +274,8 @@ internal fun TelegramSettings(vm: CloudViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.connectTelegram(token, chat) }, enabled = !tgBusy) { Text("연결") }
-                if (tgBusy) CircularProgressIndicator(Modifier)
+                InkButton(onClick = { vm.connectTelegram(token, chat) }, enabled = !tgBusy) { Text("연결") }
+                if (tgBusy) InkSpinner(Modifier)
             }
             Hint("BotFather 에서 받은 토큰. 봇을 채널 관리자로 넣고 '메시지 보내기' 권한을 켜 주세요")
             }
@@ -309,7 +306,7 @@ internal fun MegaSettings(vm: CloudViewModel) {
             }
         }
         if (config.megaAccounts.isNotEmpty()) {
-            OutlinedButton(onClick = vm::refreshQuota) { Text("용량 확인") }
+            InkOutlined(onClick = vm::refreshQuota) { Text("용량 확인") }
             Hint("위 계정부터 쓰고, 가득 차면 다음 계정으로 넘어가요")
         }
         var adding by remember { mutableStateOf(false) }
@@ -328,13 +325,13 @@ internal fun MegaSettings(vm: CloudViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.loginMega(email, password) { adding = false; email = "" }; password = "" }, enabled = !megaBusy) { Text("로그인") }
+                InkButton(onClick = { vm.loginMega(email, password) { adding = false; email = "" }; password = "" }, enabled = !megaBusy) { Text("로그인") }
                 if (adding) androidx.compose.material3.TextButton(onClick = { adding = false }) { Text("취소") }
-                if (megaBusy) CircularProgressIndicator(Modifier)
+                if (megaBusy) InkSpinner(Modifier)
             }
             Hint("비밀번호는 저장하지 않고 로그인 세션만 폰에 보관해요. 2단계 인증을 켠 계정은 아직 안 돼요. 메가에 로그인하지 않으면 50MB 이하 영상은 텔레그램으로 보내요")
         } else {
-            OutlinedButton(onClick = { adding = true }) { Text("메가 계정 추가") }
+            InkOutlined(onClick = { adding = true }) { Text("메가 계정 추가") }
         }
         megaMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     }
@@ -394,8 +391,8 @@ private fun TelegramWizard(vm: CloudViewModel, busy: Boolean) {
                 steps.forEachIndexed { i, (text, label, _) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val btn: @Composable () -> Unit = { Text("${i + 1}. $label") }
-                        if (i == sent) Button(onClick = { open(io.github.arcadownloader.core.Telegram.botFatherLink(text)); sent = i + 1 }) { btn() }
-                        else OutlinedButton(onClick = { open(io.github.arcadownloader.core.Telegram.botFatherLink(text)); sent = maxOf(sent, i + 1) }) { btn() }
+                        if (i == sent) InkButton(onClick = { open(io.github.arcadownloader.core.Telegram.botFatherLink(text)); sent = i + 1 }) { btn() }
+                        else InkOutlined(onClick = { open(io.github.arcadownloader.core.Telegram.botFatherLink(text)); sent = maxOf(sent, i + 1) }) { btn() }
                         Text((if (i < sent) "✓ " else "") + text, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -406,16 +403,16 @@ private fun TelegramWizard(vm: CloudViewModel, busy: Boolean) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { botId = io.github.arcadownloader.core.Telegram.suggestBotUsername(); if (sent > 2) sent = 2 }) { Text("다른 아이디") }
                     TextButton(onClick = { vm.useToken(readClip(), fromClipboard = false) }, enabled = !busy) { Text("복사한 토큰 넣기") }
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+                    if (busy) InkSpinner(Modifier.size(20.dp))
                 }
                 Hint("앱을 다시 깔았다면 새로 만들지 말고: BotFather 에서 /mybots → 예전 봇 → API Token 을 복사해 돌아오고, ② 에서 예전 채널을 고르면 고정해 둔 백업으로 책 목록을 되살려요")
             } else {
                 Text("② 채널에 봇 넣기", fontWeight = FontWeight.Medium)
                 Hint("[채널에 봇 넣기] → 텔레그램에서 사진을 저장할 채널 고르기(없으면 텔레그램에서 비공개 채널을 먼저 만들어요) → 관리자 권한 확인 → 이 앱으로 돌아오면 알아서 연결해요")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { open(io.github.arcadownloader.core.Telegram.addToChannelLink(bot!!)); vm.waitForChannel() }) { Text("채널에 봇 넣기") }
+                    InkButton(onClick = { open(io.github.arcadownloader.core.Telegram.addToChannelLink(bot!!)); vm.waitForChannel() }) { Text("채널에 봇 넣기") }
                     TextButton(onClick = vm::resetWizard) { Text("처음부터") }
-                    if (waiting) CircularProgressIndicator(Modifier.size(20.dp))
+                    if (waiting) InkSpinner(Modifier.size(20.dp))
                 }
                 if (waiting) Hint("채널에 봇이 들어오길 기다리는 중… (최대 3분)")
             }
@@ -440,9 +437,9 @@ private fun TelegramBackupCard() {
                 Text("$date 백업 · 책 ${f.backup.books.size}권 (이 폰에 없는 책 ${f.newBooks}권)")
                 Hint("복원하면 텔레그램·메가에 올려 둔 책들이 보관함에 다시 생겨요 (책갈피·분류·번역 정보 포함). 메가 영상은 메가에 다시 로그인해야 열려요")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { backup.restore(app) }, enabled = !busy) { Text("복원하기") }
+                    InkButton(onClick = { backup.restore(app) }, enabled = !busy) { Text("복원하기") }
                     TextButton(onClick = { backup.skip(app) }, enabled = !busy) { Text("복원 안 함") }
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+                    if (busy) InkSpinner(Modifier.size(20.dp))
                 }
             }
         }
@@ -451,8 +448,8 @@ private fun TelegramBackupCard() {
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     if (found == null) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { backup.backupNow(app) }, enabled = !busy) { Text("지금 백업하기") }
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+            InkOutlined(onClick = { backup.backupNow(app) }, enabled = !busy) { Text("지금 백업하기") }
+            if (busy) InkSpinner(Modifier.size(20.dp))
         }
     }
 }
@@ -478,7 +475,7 @@ private fun PickleButton(vm: CloudViewModel, botId: String) {
             Text("피클(AI 비서)에게 맡기기", fontWeight = FontWeight.Medium)
             Hint("누르면 지시문이 복사된 채로 피클이 열려요 → 보내기만 누르세요. 피클이 준 토큰을 복사해 이 앱으로 돌아오면 알아서 연결해요")
             Hint("⚠ 피클은 자기 서버의 브라우저에서 웹 텔레그램에 내 계정으로 로그인해서 해요. 그동안 텔레그램 계정 전체를 피클이 쓸 수 있어요. 끝나면 피클의 텔레그램 연결을 끊고, 여기서 [토큰 새로 바꾸기]를 해 두세요")
-            Button(onClick = {
+            InkButton(onClick = {
                 val prompt = picklePrompt(botId)
                 vm.viaPickle = true
                 context.getSystemService(android.content.ClipboardManager::class.java)
@@ -526,7 +523,7 @@ private fun TokenRotate(vm: CloudViewModel, busy: Boolean) {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = {
+        InkOutlined(onClick = {
             waiting = true
             runCatching {
                 context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(io.github.arcadownloader.core.Telegram.botFatherLink("/revoke"))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))

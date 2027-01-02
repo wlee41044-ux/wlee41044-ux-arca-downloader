@@ -1,9 +1,11 @@
 package io.github.arcadownloader.ui
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -18,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** 하단 탭: 작업실(받기·번역) / 독서실(보관함) / 설정 */
@@ -48,35 +51,32 @@ fun HomeScreen(
     val shelf by archiveVm.shelf.collectAsStateWithLifecycle()
     // 서재 모드는 강제 전체화면: 아래 탭도 숨김 (뒤로 가기 / [← 작업실] 로 나감)
     val roomMode = tab == 1 && shelf
-    // 펼친 작업·설정의 색 띠가 상태 막대 뒤까지 이어지게
-    val dark = isSystemInDarkTheme()
-    val studio = if (dark) Studio.dark else Studio.light
-    var settingTone by remember { mutableStateOf<Tone?>(null) }
-    val top by animateColorAsState((if (tab == 2) settingTone else job?.tone)?.tile(dark) ?: studio.background, label = "바탕")
     /** 작업 칸들을 펼쳐 둔 채로 다른 탭·책을 보고 와도 그대로 */
     val tray = rememberSaveable(saver = TrayState.Saver) { TrayState() }
+    val paper = (if (isSystemInDarkTheme()) Press.dark else Press.light)
     Scaffold(
-        containerColor = if (tab == 1) MaterialTheme.colorScheme.background else top,
-        contentColor = if (tab == 1) MaterialTheme.colorScheme.onBackground else studio.onBackground,
+        containerColor = if (tab == 1) MaterialTheme.colorScheme.background else paper.background,
+        contentColor = if (tab == 1) MaterialTheme.colorScheme.onBackground else paper.onBackground,
         bottomBar = {
-            if (!roomMode) AppStudioTheme {
+            if (!roomMode) AppPressTheme {
                 Box(Modifier.background(MaterialTheme.colorScheme.background).navigationBarsPadding()) {
-                    StudioTabs(listOf("작업실" to StudioIcons.Pencil, "독서실" to StudioIcons.Book, "설정" to StudioIcons.Gear), tab, { if (it == tab && it == 0) job = null; tab = it })
+                    PressTabs(listOf("작업실" to "work", "독서실" to "read", "설정" to "set"), tab, { if (it == tab && it == 0) job = null; tab = it })
                 }
             }
         },
     ) { padding ->
-        Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
+        // 작업실·설정은 파란 잉크 판이 상태 막대 뒤까지 깔림 → 위쪽 여백은 화면이 알아서
+        val side = LocalLayoutDirection.current; val top = padding.calculateTopPadding()
+        val inner = if (tab == 1) padding else PaddingValues(start = padding.calculateStartPadding(side), end = padding.calculateEndPadding(side), bottom = padding.calculateBottomPadding())
+        Box(Modifier.padding(inner).consumeWindowInsets(padding)) {
             when (tab) {
-                0 -> AppStudioTheme {
+                0 -> AppPressTheme {
                     WorkshopScreen(
-                        vm, archiveVm, tray, job, onJob = { job = it }, onOpenReview = onOpenReview, onOpenSite = onOpenSite, onRead = onReadArchive,
+                        vm, archiveVm, tray, job, top, onJob = { job = it }, onOpenReview = onOpenReview, onOpenSite = onOpenSite, onRead = onReadArchive,
                         onOpenBook = onOpenArchive, onShelf = { tab = 1 }, request = toTranslate, onRequestTaken = { toTranslate = null },
                     )
                 }
-                2 -> AppStudioTheme {
-                    SettingsScreen(vm, onOpenAccounts = onOpenAccounts, onTeraBoxLogin = onTeraBoxLogin, onArcaLogin = onArcaLogin, onTone = { settingTone = it })
-                }
+                2 -> AppPressTheme { SettingsScreen(vm, top, onOpenAccounts = onOpenAccounts, onTeraBoxLogin = onTeraBoxLogin, onArcaLogin = onArcaLogin) }
                 // 독서실은 예전 보관함 그대로
                 else -> ArchiveScreen(
                     archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 },

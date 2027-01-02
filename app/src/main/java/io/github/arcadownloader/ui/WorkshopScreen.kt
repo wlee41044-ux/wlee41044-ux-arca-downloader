@@ -1,39 +1,44 @@
 package io.github.arcadownloader.ui
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,14 +46,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.arcadownloader.ArcaApp
@@ -59,32 +65,26 @@ import io.github.arcadownloader.viewer.AiZipExchange
 import io.github.arcadownloader.viewer.AutoTranslate
 import io.github.arcadownloader.viewer.LangScan
 import io.github.arcadownloader.viewer.Translations
+import io.github.arcadownloader.viewer.ViewCache
 import io.github.arcadownloader.viewer.WatermarkRemover
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
-/** 작업실 위쪽에서 고르는 작업들 (놓인 차례대로) */
-enum class Job(val title: String, val hint: String) {
-    RECEIVE("링크 받기", "글·트윗·다른 사이트 링크를 붙여넣어 받아요"),
-    UPLOAD("파일 올리기", "폰에 있는 사진·영상·ZIP 을 보관함에 넣어요"),
-    AUTO("자동 역식", "글자를 읽고 번역해서 말풍선에 넣어요"),
-    AI("AI 번역", "ChatGPT 같은 AI 앱에 ZIP 으로 맡겨요 (효과음까지)"),
-    DONE("번역본", "번역한 책을 읽고, 고치고, 원본으로 되돌려요"),
-    SCAN("외국어 찾기", "번역 안 된 책을 알아서 찾아 줘요"),
-    MARK("워터마크", "쪽마다 찍힌 사이트 주소·로고를 지워요"),
+/** 작업실 위쪽에서 고르는 작업들 (놓인 차례대로). [note] = 이름 아래 짧은 설명 */
+enum class Job(val title: String, val note: String) {
+    RECEIVE("링크 받기", "주소만 붙여넣으면 저장"),
+    UPLOAD("파일 올리기", "폰 사진·ZIP 넣기"),
+    AUTO("자동 역식", "말풍선 글자를 한국어로"),
+    AI("AI 번역", "AI 앱에 맡기기"),
+    DONE("번역본", "읽기·고치기·되돌리기"),
+    SCAN("외국어 찾기", "번역 안 된 책 골라내기"),
+    MARK("워터마크", "찍힌 주소·로고 지우기"),
     ;
-    /** 이름 아래 짧은 설명 */
-    internal val note: String get() = when (this) {
-        RECEIVE -> "주소만 붙여넣으면 저장"; UPLOAD -> "폰 사진·ZIP 넣기"; AUTO -> "말풍선 글자를 한국어로"; AI -> "AI 앱에 ZIP으로 맡기기"
-        DONE -> "읽기·고치기·되돌리기"; SCAN -> "번역 안 된 책 골라내기"; MARK -> "찍힌 주소·로고 지우기"
-    }
-    internal val glyph: Glyph get() = when (this) {
-        RECEIVE -> Glyph.RECEIVE; UPLOAD -> Glyph.UPLOAD; AUTO -> Glyph.AUTO; AI -> Glyph.AI; DONE -> Glyph.DONE; SCAN -> Glyph.SCAN; MARK -> Glyph.MARK
-    }
-    internal val tone: Tone get() = when (this) {
-        RECEIVE -> Tone.LILAC; UPLOAD -> Tone.SKY; AUTO -> Tone.HONEY; AI -> Tone.PINK; DONE -> Tone.MINT; SCAN -> Tone.AQUA; MARK -> Tone.CORAL
-    }
+    /** 칸에 찍힌 그림 */
+    internal val art = "press_" + name.lowercase()
+    /** 펼친 칸의 빈 곳에 놓는 효과음 */
+    internal val sound get() = when (this) { RECEIVE -> "ssok"; AUTO -> "chak"; DONE -> "jjan"; else -> null }
     /** 번역 화면을 같이 쓰는 작업 */
     val translating get() = this == AUTO || this == AI || this == DONE || this == SCAN
 }
@@ -100,7 +100,7 @@ private fun part(done: Int, total: Int) = if (total > 0) done.toFloat() / total 
  */
 @Composable
 internal fun WorkshopScreen(
-    vm: MainViewModel, archiveVm: ArchiveViewModel, tray: TrayState, job: Job?, onJob: (Job?) -> Unit,
+    vm: MainViewModel, archiveVm: ArchiveViewModel, tray: TrayState, job: Job?, /** 상태 막대 높이 */ top: Dp, onJob: (Job?) -> Unit,
     onOpenReview: (Long) -> Unit, onOpenSite: (String) -> Unit, onRead: (Long) -> Unit, onOpenBook: (Long) -> Unit, onShelf: () -> Unit,
     request: List<Long>?, onRequestTaken: () -> Unit,
 ) {
@@ -125,7 +125,6 @@ internal fun WorkshopScreen(
         mark?.takeIf { it.busy }?.let { add(Doing(Job.MARK, part(it.done, it.total), "워터마크 작업 중", if (it.total > 0) "${it.done} / ${it.total}쪽" else "준비하고 있어요", it.archiveId)) }
         scan?.takeIf { !it.finished }?.let { add(Doing(Job.SCAN, part(it.done, it.total), "외국어 찾는 중", "${it.done} / ${it.total}권")) }
     }
-    val sample = ImageBitmap.imageResource(R.drawable.sample_before) to ImageBitmap.imageResource(R.drawable.sample_after)
     val cards = Job.entries.map { j ->
         val waiting = when (j) {
             Job.RECEIVE -> (active.size + review.size).takeIf { it > 0 }?.toString()
@@ -135,7 +134,7 @@ internal fun WorkshopScreen(
             Job.SCAN -> "끝".takeIf { scan?.finished == true }
             else -> null
         }
-        JobCard(j.name, j.title, j.note, j.glyph, j.tone, waiting, doing.firstOrNull { it.job == j }?.progress, sample.takeIf { j == Job.AUTO })
+        JobCard(j.name, j.title, j.note, j.art, waiting, doing.firstOrNull { it.job == j }?.progress, j.sound)
     }
     val toast: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     /** 닫히며 작아지는 동안에도 내용을 그대로 둠 */
@@ -147,16 +146,26 @@ internal fun WorkshopScreen(
     LaunchedEffect(auto?.finished) { if (auto?.finished == false) seen = false }
     BackHandler(enabled = job != null) { onJob(null) }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().then(if (job != null) Modifier.clearAndSetSemantics { } else Modifier).imePadding().verticalScroll(rememberScrollState())) {
-            Text("무엇을 할까요?", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(start = 22.dp, top = 20.dp, bottom = 14.dp))
-            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                UpdateBanner(vm)
-                PermissionCard()
-                PasteBox(onAdd = { vm.addFromText(it, toast, onSite = onOpenSite) })
+    val scroll = rememberScrollState(); val space = LocalDensity.current
+    /** 파란 판의 아래 끝 (올린 만큼 뺀 값, px) */
+    var sheet by remember { mutableIntStateOf(0) }
+    val rim = with(space) { 48.dp.toPx() }; val edge = { sheet - rim - scroll.value }
+    val blue by remember(top) { derivedStateOf { sheet == 0 || edge() > with(space) { top.toPx() } / 2 } }
+    StatusIcons(white = if (job != null) !Cover(job.art).bright else blue || isSystemInDarkTheme())
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // 작은 폰에서도 지금 하는 일 상자까지 한눈에 들어오게
+        val wide = minOf(maxWidth, 620.dp) - 36.dp; val cell = ((maxWidth - 18.dp) / 3.45f - 8.dp).coerceIn(84.dp, 124.dp)
+        val high = minOf(wide * 0.605f, maxHeight - top - cell - 282.dp).coerceIn(150.dp, 300.dp)
+        Column(Modifier.fillMaxSize().then(if (job != null) Modifier.clearAndSetSemantics { } else Modifier).imePadding().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+            JobSheet(cards, tray, { onJob(Job.valueOf(it)) }, Modifier.onSizeChanged { sheet = it.height }, top) {
+                Text("무엇을 할까요?", style = printedTitle(), modifier = Modifier.fillMaxWidth().padding(start = 20.dp, top = 14.dp, bottom = 12.dp).semantics { heading() })
+                Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    UpdateBanner(vm)
+                    PermissionCard()
+                    PasteBox(onAdd = { vm.addFromText(it, toast, onSite = onOpenSite) })
+                }
             }
-            Spacer(Modifier.height(20.dp))
-            JobTray(cards, tray, { onJob(Job.valueOf(it)) })
             val books by archiveVm.recent.collectAsStateWithLifecycle()
             val now = doing.firstOrNull()
             val finished = auto?.takeIf { it.finished && !seen }
@@ -166,42 +175,47 @@ internal fun WorkshopScreen(
                 val id = now?.book ?: finished?.archiveId?.takeIf { now == null } ?: list.firstOrNull()?.id
                 val version by Translations.version.collectAsState()
                 val translating = now?.job == Job.AUTO && now.book != null
-                val book by produceState<Pair<ArchivePost?, StagePages?>?>(null, id, version, translating) { value = withContext(Dispatchers.IO) { runCatching { stageOf(app, id, translating) }.getOrDefault(null to null) } }
+                val w = with(space) { wide.roundToPx() }; val h = with(space) { high.roundToPx() }; val dot = with(space) { 3.1.dp.toPx() }
+                val asked = StageAsk(id, version, translating, w, h)
+                // 작업 화면이 위를 덮고 있으면 안 보이니 찍지 않고 기다림
+                val book by produceState(StageAsk.kept?.takeIf { it.first == asked }?.second, asked, job == null) {
+                    if (job == null && StageAsk.kept?.first != asked) StageAsk.kept = asked to withContext(Dispatchers.Default) { runCatching { stageOf(app, asked, dot) }.getOrDefault(null to null) }
+                    if (job == null) value = StageAsk.kept?.second
+                }
                 val post = book?.first
-                Box(Modifier.padding(horizontal = 20.dp)) {
+                val good = finished != null && finished.archiveId != null && finished.message == "다 했어요" && finished.notes.none { n -> listOf("실패", "멈춤", "못 받아", "쪽이 없어요").any { it in n } }
+                Box(Modifier.width(wide)) {
                     Stage(
-                        post?.title ?: "여기에 책이 보여요", post?.let { "${it.imageCount}쪽" } ?: "링크부터 넣어요",
-                        if (post != null) book?.second else remember { StagePages("견본", sample.first, sample.second, true, Tint.plain(1)) }.takeIf { book != null },
-                        now?.book != null && job == null, Modifier.padding(bottom = 24.dp), onClick = post?.let { p -> fun() { onOpenBook(p.id) } },
+                        book?.second, post?.title ?: "여기에 책이 보여요", now?.takeIf { it.book != null }?.progress, now == null && good && post?.id == finished?.archiveId,
+                        Modifier.padding(bottom = 22.dp).height(high), onClick = post?.let { p -> fun() { onOpenBook(p.id) } },
                     )
-                    val spot = Modifier.align(Alignment.BottomStart).offset(x = (-8).dp)
+                    val spot = Modifier.align(Alignment.BottomStart).offset(x = (-7).dp)
                     when {
-                        now != null -> NowCard(now.job.glyph, now.job.tone, now.title, now.line, spot, progress = now.progress) { onJob(now.job) }
-                        finished != null -> {
-                            val good = finished.archiveId != null && finished.message == "다 했어요" && finished.notes.none { n -> listOf("실패", "멈춤", "못 받아", "쪽이 없어요").any { it in n } }
-                            if (good) NowCard(Glyph.AUTO, Tone.HONEY, "역식이 끝났어요", "눌러서 읽기", spot, done = true) { seen = true; finished.archiveId?.let(onRead) }
-                            else NowCard(Glyph.AUTO, Tone.HONEY, if (finished.archiveId == null) finished.title else "자동 역식 결과", finished.message, spot) { onJob(Job.AUTO) }
-                        }
-                        review.isNotEmpty() -> NowCard(Glyph.RECEIVE, Tone.LILAC, "확인 대기 ${review.size}개", "저장할 곳을 골라 주세요", spot) { onJob(Job.RECEIVE) }
-                        active.isNotEmpty() -> NowCard(Glyph.RECEIVE, Tone.LILAC, "받기 대기 ${active.size}개", "차례를 기다려요", spot) { onJob(Job.RECEIVE) }
-                        post != null -> NowCard(Glyph.DONE, Tone.MINT, "최근 책", "눌러서 열기", spot) { onOpenBook(post.id) }
-                        else -> NowCard(Glyph.RECEIVE, Tone.LILAC, "첫 책 받기", "링크 하나면 돼요", spot) { onJob(Job.RECEIVE) }
+                        now != null -> NowCard(now.job.art, now.title, now.line, spot, now.progress) { onJob(now.job) }
+                        finished != null && good -> NowCard(Job.AUTO.art, "역식이 끝났어요", "눌러서 읽기", spot) { seen = true; finished.archiveId?.let(onRead) }
+                        finished != null -> NowCard(Job.AUTO.art, if (finished.archiveId == null) finished.title else "자동 역식 결과", finished.message, spot) { onJob(Job.AUTO) }
+                        review.isNotEmpty() -> NowCard(Job.RECEIVE.art, "확인 대기 ${review.size}개", "저장할 곳을 골라 주세요", spot) { onJob(Job.RECEIVE) }
+                        active.isNotEmpty() -> NowCard(Job.RECEIVE.art, "받기 대기 ${active.size}개", "차례를 기다려요", spot) { onJob(Job.RECEIVE) }
+                        post != null -> NowCard(Job.DONE.art, post.title, "최근 책 · ${post.imageCount}쪽", spot) { onOpenBook(post.id) }
+                        else -> NowCard(Job.RECEIVE.art, "첫 책 받기", "링크 하나면 돼요", spot) { onJob(Job.RECEIVE) }
                     }
                 }
                 if (list.isNotEmpty()) {
                     SectionHead("최근 책", "모두 보기", onShelf)
-                    RecentRow(list.map { it.id to it.title }, onOpenBook) { Cover(it, version) }
+                    RecentRow(list.map { it.id to it.title }, onOpenBook) { BookCover(it, version) }
                 }
                 Spacer(Modifier.height(20.dp))
             }
         }
+        TopStrip(top, { scroll.value }, edge)
         shown?.let { j ->
-            ToolPage(grow, job != null, { tray.spots[j.name] }, j.glyph, j.tone, j.title, j.hint, { onJob(null) }, { shown = null }) {
+            val ime = WindowInsets.ime; val typing by remember(ime, space) { derivedStateOf { ime.getBottom(space) > 0 } }
+            ToolPage(grow, job != null, { tray.spots[j.name] }, Cover(j.art), j.title, j.note, top, { onJob(null) }, { shown = null }, tight = typing) {
                 Box(Modifier.fillMaxSize().imePadding()) {
                     when {
                         j.translating -> TranslateScreen(archiveVm, j, onPart = onJob, onRead = onRead, request = request, onRequestTaken = onRequestTaken)
                         j == Job.RECEIVE -> ReceivePanel(vm, onOpenReview, onOpenSite)
-                        j == Job.UPLOAD -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        j == Job.UPLOAD -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text("파일을 고르고 제목을 붙이면 확인 화면으로 가요. 거기서 저장할 곳을 골라요. ZIP 을 고르면 안에 든 그림을 꺼내 한 권으로 묶어요.", style = MaterialTheme.typography.bodyMedium)
                             UploadBox(vm, onOpenReview = onOpenReview, toast = toast)
                         }
@@ -213,29 +227,31 @@ internal fun WorkshopScreen(
     }
 }
 
-/** 큰 그림에 놓을 책과 두 쪽. [working](역식 중)이면 방금 번역한 쪽, 아니면 번역한 첫 쪽, 번역본이 없으면 앞의 두 쪽 */
-private suspend fun stageOf(app: ArcaApp, id: Long?, working: Boolean): Pair<ArchivePost?, StagePages?> {
+/** 큰 칸에 찍어 달라고 한 것. 다른 탭에 갔다 와도 다시 찍지 않게 마지막 것을 남겨 둠 */
+private data class StageAsk(val book: Long?, val version: Int, val working: Boolean, val w: Int, val h: Int) {
+    companion object { var kept: Pair<StageAsk, Pair<ArchivePost?, StagePages?>>? = null }
+}
+
+/** 큰 칸에 놓을 책과 잉크로 찍은 쪽. 역식 중이면 방금 번역한 쪽, 아니면 번역한 첫 쪽, 번역본이 없으면 표지. 책이 하나도 없으면 견본 */
+private suspend fun stageOf(app: ArcaApp, ask: StageAsk, dot: Float): Pair<ArchivePost?, StagePages?> {
     val dao = app.database.archiveDao()
-    val post = id?.let { dao.get(it) } ?: return null to null
-    val images = dao.images(post.id).filter { it.thumbPath != null }.sortedBy { it.idx }
-    fun read(f: File?) = f?.takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) }
-    val cover = images.firstNotNullOfOrNull { read(it.thumbFile()) } ?: return post to null
-    val small = Bitmap.createScaledBitmap(cover, 24, 34, true)
-    val px = IntArray(24 * 34).also { small.getPixels(it, 0, 24, 0, 0, 24, 34) }
-    val tint = Tint.vivid(px)?.let { Tint.of(it.first, it.second) } ?: Tint.plain(post.id)
+    fun sample(res: Int, draft: Boolean) = printBitmap(BitmapFactory.decodeResource(app.resources, res, BitmapFactory.Options().apply { inScaled = false }), ask.w, ask.h, dot, draft)
+    val post = ask.book?.let { dao.get(it) } ?: return null to StagePages("견본", sample(R.drawable.sample_before, true), sample(R.drawable.sample_after, false))
+    val images = dao.images(post.id).sortedBy { it.idx }
     val done = images.mapNotNull { img -> Translations.thumb(post.id, img.id)?.let { img to it } }
-    val pick = if (working) done.maxByOrNull { it.second.lastModified() } else done.firstOrNull()
-    val after = read(pick?.second)
-    if (pick != null && after != null) {
-        val before = read(pick.first.thumbPath?.let(::File))
-        return post to StagePages("${post.id}-${pick.first.id}", before?.asImageBitmap(), after.asImageBitmap(), before != null, tint)
+    val pick = if (ask.working) done.maxByOrNull { it.second.lastModified() } else done.firstOrNull()
+    if (pick != null) {
+        val (img, small) = pick
+        // 폰에 원본이 있으면 그걸로 (작은 그림보다 선이 또렷함)
+        val after = printFile(Translations.rendered(app, post.id, img.id), ask.w, ask.h, dot) ?: printFile(small, ask.w, ask.h, dot)
+        if (after != null) return post to StagePages("${post.id}-${img.id}", printFile(File(ViewCache.dir(app, post.id), img.fileName), ask.w, ask.h, dot, true) ?: printFile(img.thumbPath?.let(::File), ask.w, ask.h, dot, true), after)
     }
-    return post to StagePages("${post.id}", read(images.getOrNull(1)?.thumbFile())?.asImageBitmap(), cover.asImageBitmap(), false, tint)
+    return post to images.firstNotNullOfOrNull { printFile(it.thumbFile(), ask.w, ask.h, dot) }?.let { StagePages("${post.id}", null, it) }
 }
 
 /** 책 표지 ([version] 이 바뀌면 다시 찾음) */
 @Composable
-private fun Cover(id: Long, version: Int = 0) {
+internal fun BookCover(id: Long, version: Int = 0) {
     val app = ArcaApp.from(LocalContext.current)
     val file by produceState<File?>(null, id, version) { value = withContext(Dispatchers.IO) { app.database.archiveDao().images(id).minByOrNull { it.idx }?.thumbFile() } }
     coil.compose.AsyncImage(file, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -279,14 +295,12 @@ private fun WatermarkPanel(archiveVm: ArchiveViewModel) {
 /** 표지 + 제목 한 줄 */
 @Composable
 private fun BookRow(b: ArchivePost, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick).padding(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(46.dp).height(64.dp).clip(RoundedCornerShape(10.dp))) { Cover(b.id) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        CutCover(b.id.toInt() % 50 + 60, Modifier.width(50.dp).height(68.dp)) { BookCover(b.id) }
         Column(Modifier.weight(1f)) {
-            Text(b.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${b.imageCount}쪽", style = MaterialTheme.typography.bodySmall)
+            Text(b.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${b.imageCount}쪽", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Icon(PressIcons.Next, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
     }
 }

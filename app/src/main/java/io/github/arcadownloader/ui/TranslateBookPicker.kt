@@ -14,12 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,13 +28,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.core.FileNames
 import io.github.arcadownloader.data.ArchiveImage
@@ -78,8 +73,8 @@ internal fun TranslateBookPicker(books: List<ArchivePost>, doneCounts: Map<Long,
                 Text("번역할 책 고르기", style = MaterialTheme.typography.titleLarge)
                 Text("꾹 누르면 골라지고, 그냥 누르면 안을 볼 수 있어요.", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !showHidden, onClick = { showHidden = false }, label = { Text("번역할 책 ${open.size}") })
-                    FilterChip(selected = showHidden, onClick = { showHidden = true }, label = { Text("숨긴 책 ${hidden.size}") })
+                    InkChip(selected = !showHidden, onClick = { showHidden = false }, label = { Text("번역할 책 ${open.size}") })
+                    InkChip(selected = showHidden, onClick = { showHidden = true }, label = { Text("숨긴 책 ${hidden.size}") })
                 }
                 val list = if (showHidden) hidden else open
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -91,19 +86,17 @@ internal fun TranslateBookPicker(books: List<ArchivePost>, doneCounts: Map<Long,
                     }
                     items(list, key = { it.id }) { b ->
                         val on = b.id in sel
+                        // 고르면 노란 잉크가 찍힘
                         Row(
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxWidth().then(if (on) Modifier.inkBox(b.id.toInt(), Inks.yellow, width = 2.4.dp) else Modifier)
                                 .combinedClickable(onLongClickLabel = if (on) "고르기 풀기" else "고르기", onLongClick = { toggle(b.id) }, onClickLabel = "안 보기") { peek = b }
                                 .padding(8.dp),
                         ) {
-                            val cover by produceState<File?>(null, b.id) {
-                                value = withContext(Dispatchers.IO) { app.database.archiveDao().images(b.id).minByOrNull { it.idx }?.thumbPath?.let(::File)?.takeIf { it.isFile } }
-                            }
-                            coil.compose.AsyncImage(cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.width(54.dp).height(76.dp).clip(RoundedCornerShape(6.dp)))
+                            CutCover(b.id.toInt() % 50 + 60, Modifier.width(54.dp).height(76.dp)) { BookCover(b.id) }
+                            val ink = if (on) PressColors.onInk else MaterialTheme.colorScheme.onBackground
                             Column(Modifier.weight(1f)) {
-                                Text(b.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(b.title, style = MaterialTheme.typography.titleMedium, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 val n = doneCounts[b.id] ?: 0
                                 val info = listOfNotNull(
                                     "${b.imageCount}쪽",
@@ -111,27 +104,27 @@ internal fun TranslateBookPicker(books: List<ArchivePost>, doneCounts: Map<Long,
                                     "이미 한국어·번역됨으로 정함".takeIf { b.id in marked },
                                     langs[b.id]?.takeIf { !it.failed && b.id !in marked }?.let { if (it.video) "영상" else if (it.needsTranslation) "외국어 같음" else "한국어 같음" },
                                 )
-                                Text(info.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                                Text(info.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = ink)
                             }
-                            if (on) Text("✓", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                            if (on) Text("✓", style = MaterialTheme.typography.titleMedium, fontSize = 22.sp, color = ink, modifier = Modifier.padding(end = 6.dp))
                         }
                     }
                 }
                 // 고른 책들을 한꺼번에 숨기거나 다시 띄우기
                 if (sel.isNotEmpty()) {
                     val back = showHidden && sel.all { it in marked }
-                    OutlinedButton(onClick = { NoTranslate.set(app, sel, !back); sel = emptySet() }, modifier = Modifier.fillMaxWidth()) {
+                    InkOutlined(onClick = { NoTranslate.set(app, sel, !back); sel = emptySet() }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (back) "고른 ${sel.size}권 다시 띄우기" else "고른 ${sel.size}권은 이미 한국어·번역됨")
                     }
                 }
-                if (sel.isNotEmpty()) OutlinedButton(
+                if (sel.isNotEmpty()) InkOutlined(
                     onClick = { io.github.arcadownloader.viewer.AutoTranslate.startTitles(app, sel.toList()); onClose() }, modifier = Modifier.fillMaxWidth(),
                 ) { Text("고른 ${sel.size}권 제목만 번역") }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onClose) { Text("닫기") }
                     if (sel.isNotEmpty()) TextButton(onClick = { sel = emptySet() }) { Text("모두 풀기") }
                     Spacer(Modifier.weight(1f))
-                    Button(enabled = sel.isNotEmpty(), onClick = { onPick(books.map { it.id }.filter { it in sel }) }) { Text("${sel.size}권 $action") }
+                    InkButton(enabled = sel.isNotEmpty(), onClick = { onPick(books.map { it.id }.filter { it in sel }) }) { Text("${sel.size}권 $action") }
                 }
             }
         }
@@ -179,13 +172,13 @@ private fun BookPeek(book: ArchivePost, selected: Boolean, marked: Boolean, onCl
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             val f = files[p.id]
                             Text("${p.idx}쪽" + (errors[p.id]?.let { " · $it" } ?: if (f == null) " · 받는 중…" else ""), style = MaterialTheme.typography.bodySmall)
-                            if (f == null && p.id !in errors) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            if (f == null && p.id !in errors) CardProgress(-1f, Modifier.fillMaxWidth())
                             coil.compose.AsyncImage(f ?: p.thumbPath?.let(::File), contentDescription = "${p.idx}쪽", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
-                Button(onClick = onSelect, modifier = Modifier.fillMaxWidth()) { Text(if (selected) "고르기 풀기" else "외국어예요 · 번역할 책으로 고르기") }
-                OutlinedButton(onClick = { onMark(!marked) }, modifier = Modifier.fillMaxWidth()) { Text(if (marked) "다시 띄우기" else "이미 한국어·번역됨 (더 안 띄우기)") }
+                InkButton(onClick = onSelect, modifier = Modifier.fillMaxWidth()) { Text(if (selected) "고르기 풀기" else "외국어예요 · 번역할 책으로 고르기") }
+                InkOutlined(onClick = { onMark(!marked) }, modifier = Modifier.fillMaxWidth()) { Text(if (marked) "다시 띄우기" else "이미 한국어·번역됨 (더 안 띄우기)") }
             }
         }
     }

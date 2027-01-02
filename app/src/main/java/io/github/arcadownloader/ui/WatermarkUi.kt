@@ -9,12 +9,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,7 +65,7 @@ internal fun WatermarkDialog(post: ArchivePost, onClose: () -> Unit) {
                     )
                     s.busy -> {
                         Text(s.message + if (s.total > 0) " (${s.done}/${s.total}쪽)" else "", style = MaterialTheme.typography.bodySmall)
-                        if (s.total > 0) LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (s.total > 0) CardProgress(s.done.toFloat() / s.total, Modifier.fillMaxWidth()) else CardProgress(-1f, Modifier.fillMaxWidth())
                         Text("이 창을 닫아도 계속돼요. 같은 메뉴를 다시 누르면 볼 수 있어요.", style = MaterialTheme.typography.bodySmall)
                     }
                     s.step == Step.CHOOSE -> {
@@ -82,12 +78,12 @@ internal fun WatermarkDialog(post: ArchivePost, onClose: () -> Unit) {
                         }
                         s.trial?.let { (a, b) ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(selected = !after, onClick = { after = false }, label = { Text("지우기 전") })
-                                FilterChip(selected = after, onClick = { after = true }, label = { Text("지운 뒤") })
+                                InkChip(selected = !after, onClick = { after = false }, label = { Text("지우기 전") })
+                                InkChip(selected = after, onClick = { after = true }, label = { Text("지운 뒤") })
                             }
                             AsyncImage(model = if (after) b else a, contentDescription = if (after) "지운 뒤" else "지우기 전", modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp))
                         }
-                        OutlinedButton(enabled = on.isNotEmpty(), onClick = { WatermarkRemover.tryOne(app, on) }) { Text("한 쪽만 해보기") }
+                        InkOutlined(enabled = on.isNotEmpty(), onClick = { WatermarkRemover.tryOne(app, on) }) { Text("한 쪽만 해보기") }
                     }
                     else -> Text(s.message)
                 }
@@ -99,8 +95,8 @@ internal fun WatermarkDialog(post: ArchivePost, onClose: () -> Unit) {
         confirmButton = {
             when {
                 other != null -> Unit
-                s == null || s.step == Step.FAILED || s.step == Step.DONE -> Button(onClick = { WatermarkRemover.find(app, post) }) { Text(if (s == null) "찾기" else "다시 찾기") }
-                s.step == Step.CHOOSE -> Button(enabled = on.isNotEmpty(), onClick = { WatermarkRemover.clean(app, on) }) { Text("책 전체에서 지우기") }
+                s == null || s.step == Step.FAILED || s.step == Step.DONE -> InkButton(onClick = { WatermarkRemover.find(app, post) }) { Text(if (s == null) "찾기" else "다시 찾기") }
+                s.step == Step.CHOOSE -> InkButton(enabled = on.isNotEmpty(), onClick = { WatermarkRemover.clean(app, on) }) { Text("책 전체에서 지우기") }
                 else -> TextButton(onClick = { WatermarkRemover.cancel(app) }) { Text("멈추기") }
             }
         },

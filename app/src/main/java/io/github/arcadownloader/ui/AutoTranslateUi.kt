@@ -15,14 +15,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,31 +56,24 @@ internal fun AutoTranslateCard(onPick: () -> Unit, /** 번역본이 있는 책�
     val state by AutoTranslate.state.collectAsState()
     var setup by remember { mutableStateOf(false) }
     var showing by remember { mutableStateOf<Pair<Long, Long>?>(null) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "책을 고르면 폰에서 말풍선을 찾아 글자를 읽고, 번역해서 말풍선에 넣어요. 그림은 어디에도 보내지 않고 대사 글자만 번역기로 보내요. 그림 위 효과음은 기본으로 원본 그대로 둬요.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            val names = listOfNotNull("Gemini".takeIf { cfg.geminiKey.isNotBlank() }, "DeepL".takeIf { cfg.deeplKey.isNotBlank() }, "Azure".takeIf { cfg.azureKey.isNotBlank() }, "폰 안 번역")
-            Text("번역기: " + names.joinToString(" → "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onPick) { Text("책 고르기") }
-                TextButton(onClick = { setup = true }) { Text("번역기 설정") }
-            }
-            onManage?.let { androidx.compose.material3.OutlinedButton(onClick = it) { Text("대사 고치기 · 원본으로 되돌리기") } }
-            state?.let { s ->
-                Text(s.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(s.message + if (s.total > 0) " (${s.done}/${s.total}쪽)" else "", style = MaterialTheme.typography.bodySmall)
-                if (!s.finished) {
-                    if (s.total > 0) LinearProgressIndicator(progress = { s.done.toFloat() / s.total }, modifier = Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 하는 중이면 그것부터
+        state?.let { s ->
+            Column(Modifier.fillMaxWidth().inkBox(51, loose = 3.dp).padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(s.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(s.message + if (s.total > 0) " (${s.done}/${s.total}쪽)" else "", style = MaterialTheme.typography.bodyMedium)
+                if (!s.finished) CardProgress(if (s.total > 0) s.done.toFloat() / s.total else -1f, Modifier.fillMaxWidth())
                 for (n in s.notes) Text("· $n", style = MaterialTheme.typography.bodySmall)
-                if (s.finished) s.result?.let { r -> Button(onClick = { showing = r }) { Text("결과 보기") } }
+                if (s.finished) s.result?.let { r -> InkButton(onClick = { showing = r }, modifier = Modifier.fillMaxWidth()) { Text("결과 보기") } }
                 TextButton(onClick = { if (s.finished) AutoTranslate.state.value = null else AutoTranslate.cancel(context) }) { Text(if (s.finished) "닫기" else "멈추기") }
             }
         }
+        Text("책을 고르면 폰에서 말풍선을 찾아 글자를 읽고, 번역해서 말풍선에 넣어요. 그림은 어디에도 보내지 않고 대사 글자만 번역기로 보내요. 그림 위 효과음은 기본으로 원본 그대로 둬요.", style = MaterialTheme.typography.bodyMedium)
+        InkButton(onClick = onPick, modifier = Modifier.fillMaxWidth()) { Text("책 고르기") }
+        InkOutlined(onClick = { setup = true }, modifier = Modifier.fillMaxWidth()) { Text("번역기 설정") }
+        val names = listOfNotNull("Gemini".takeIf { cfg.geminiKey.isNotBlank() }, "DeepL".takeIf { cfg.deeplKey.isNotBlank() }, "Azure".takeIf { cfg.azureKey.isNotBlank() }, "폰 안 번역")
+        Text("번역기: " + names.joinToString(" → "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        onManage?.let { InkOutlined(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("대사 고치기 · 원본으로 되돌리기") } }
     }
     if (setup) AutoSetupDialog(cfg) { setup = false }
     showing?.let { (book, page) -> AutoEditDialog(book, page) { showing = null } }
@@ -133,15 +121,15 @@ internal fun AutoSetupDialog(cfg: AutoTrConfig, onClose: () -> Unit) {
                 KeyField("Gemini 키 (선택, 가장 먼저 씀)", c.geminiKey) { c = c.copy(geminiKey = it) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("그림 위 글자·효과음도 번역\n(지운 자리가 흐려져요)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(c.artText, { c = c.copy(artText = it) })
+                    InkSwitch(c.artText, { c = c.copy(artText = it) })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !c.roundFont, onClick = { c = c.copy(roundFont = false) }, label = { Text("굵은 고딕") })
-                    FilterChip(selected = c.roundFont, onClick = { c = c.copy(roundFont = true) }, label = { Text("둥근 글꼴") })
+                    InkChip(selected = !c.roundFont, onClick = { c = c.copy(roundFont = false) }, label = { Text("굵은 고딕") })
+                    InkChip(selected = c.roundFont, onClick = { c = c.copy(roundFont = true) }, label = { Text("둥근 글꼴") })
                 }
             }
         },
-        confirmButton = { Button(onClick = { scope.launch { app.settings.setAutoTr(c); onClose() } }) { Text("저장") } },
+        confirmButton = { InkButton(onClick = { scope.launch { app.settings.setAutoTr(c); onClose() } }) { Text("저장") } },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
 }
@@ -180,8 +168,8 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
                 }
                 if (ids.size == 1) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !one, onClick = { one = false }, label = { Text("책 전체") })
-                        FilterChip(selected = one, onClick = { one = true }, label = { Text("한 쪽만 해보기") })
+                        InkChip(selected = !one, onClick = { one = false }, label = { Text("책 전체") })
+                        InkChip(selected = one, onClick = { one = true }, label = { Text("한 쪽만 해보기") })
                     }
                     if (one) OutlinedTextField(
                         page, { v -> page = v.filter(Char::isDigit).take(4) }, label = { Text("몇 번째 쪽 (1~$count)") }, singleLine = true, isError = pageNo == null,
@@ -195,7 +183,7 @@ internal fun AutoStartDialog(ids: List<Long>, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(enabled = !one || pageNo != null, onClick = { if (ids.size == 1) AutoTranslate.setMemo(app, ids[0], memo); AutoTranslate.start(context, ids, from, if (one) pageNo ?: 0 else 0); onClose() }) { Text("시작") }
+            InkButton(enabled = !one || pageNo != null, onClick = { if (ids.size == 1) AutoTranslate.setMemo(app, ids[0], memo); AutoTranslate.start(context, ids, from, if (one) pageNo ?: 0 else 0); onClose() }) { Text("시작") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
@@ -208,10 +196,10 @@ private fun LanguagePicker(from: MachineTranslate.Source?, onChange: (MachineTra
     val main = all.take(5)
     var more by remember { mutableStateOf(false) }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = from == null, onClick = { onChange(null) }, label = { Text("자동") })
-        for (s in main) FilterChip(selected = from == s, onClick = { onChange(s) }, label = { Text(s.label) })
+        InkChip(selected = from == null, onClick = { onChange(null) }, label = { Text("자동") })
+        for (s in main) InkChip(selected = from == s, onClick = { onChange(s) }, label = { Text(s.label) })
         androidx.compose.foundation.layout.Box {
-            FilterChip(selected = from != null && from !in main, onClick = { more = true }, label = { Text(from?.takeIf { it !in main }?.label ?: "다른 언어") })
+            InkChip(selected = from != null && from !in main, onClick = { more = true }, label = { Text(from?.takeIf { it !in main }?.label ?: "다른 언어") })
             androidx.compose.material3.DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
                 for (s in all.drop(5)) androidx.compose.material3.DropdownMenuItem(text = { Text(s.label) }, onClick = { onChange(s); more = false })
             }
@@ -257,8 +245,8 @@ internal fun RetranslateDialog(ids: List<Long>, /** 고른 책 중 자동 역식
                 pages?.let { (old, all) ->
                     if (all == 0) Text("자동 역식으로 번역한 쪽이 없어요.")
                     else Column {
-                        if (old > 0) FilterChip(selected = again == AutoTranslate.Again.OLD, onClick = { again = AutoTranslate.Again.OLD }, label = { Text("예전 방식으로 한 쪽만 (${old}쪽)") })
-                        if (old < all) FilterChip(selected = again == AutoTranslate.Again.ALL, onClick = { again = AutoTranslate.Again.ALL }, label = { Text("자동 역식한 쪽 전부 (${all}쪽)") })
+                        if (old > 0) InkChip(selected = again == AutoTranslate.Again.OLD, onClick = { again = AutoTranslate.Again.OLD }, label = { Text("예전 방식으로 한 쪽만 (${old}쪽)") })
+                        if (old < all) InkChip(selected = again == AutoTranslate.Again.ALL, onClick = { again = AutoTranslate.Again.ALL }, label = { Text("자동 역식한 쪽 전부 (${all}쪽)") })
                     }
                 }
                 letters?.takeIf { it > 0 }?.let { n ->
@@ -271,7 +259,7 @@ internal fun RetranslateDialog(ids: List<Long>, /** 고른 책 중 자동 역식
             }
         },
         confirmButton = {
-            Button(enabled = (pages?.second ?: 0) > 0, onClick = {
+            InkButton(enabled = (pages?.second ?: 0) > 0, onClick = {
                 if (ids.size == 1) AutoTranslate.setMemo(app, ids[0], memo)
                 AutoTranslate.start(context, ids, from, again = again)
                 onClose(); onStarted()
@@ -300,14 +288,14 @@ private fun RedoDialog(archiveId: Long, onClose: () -> Unit, onStarted: () -> Un
                 Text("읽어 둔 원문을 새로 번역해서 다시 넣어요. 직접 고친 대사도 새 번역으로 바뀌고, 번역기 글자 수를 다시 써요.", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("글자도 다시 읽기\n(엉뚱하게 읽혔거나 빠진 대사가 있을 때)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(reread, { reread = it })
+                    InkSwitch(reread, { reread = it })
                 }
                 if (reread) LanguagePicker(from) { from = it }
                 MemoField(memo) { memo = it }
-                androidx.compose.material3.OutlinedButton(enabled = !reread, onClick = { AutoTranslate.setMemo(app, archiveId, memo); chat = true }, modifier = Modifier.fillMaxWidth()) { Text("AI 앱으로 대사만 번역 (말투가 더 자연스러움)") }
+                InkOutlined(enabled = !reread, onClick = { AutoTranslate.setMemo(app, archiveId, memo); chat = true }, modifier = Modifier.fillMaxWidth()) { Text("AI 앱으로 대사만 번역 (말투가 더 자연스러움)") }
             }
         },
-        confirmButton = { Button(onClick = { AutoTranslate.setMemo(app, archiveId, memo); AutoTranslate.start(context, listOf(archiveId), from, redo = true, reread = reread); onStarted() }) { Text("다시 번역") } },
+        confirmButton = { InkButton(onClick = { AutoTranslate.setMemo(app, archiveId, memo); AutoTranslate.start(context, listOf(archiveId), from, redo = true, reread = reread); onStarted() }) { Text("다시 번역") } },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
 }
@@ -346,7 +334,7 @@ private fun ChatDialog(archiveId: Long, memo: String, onClose: () -> Unit, onSta
                         }) { Text("복사") }
                     }
                 }
-                Button(enabled = lines.isNotEmpty(), modifier = Modifier.fillMaxWidth(), onClick = {
+                InkButton(enabled = lines.isNotEmpty(), modifier = Modifier.fillMaxWidth(), onClick = {
                     val text = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                     val found = if (text.startsWith("만화 대사를 한국어로 번역해 줘")) emptyMap() else io.github.arcadownloader.core.ChatTranslate.parse(text, lines.size)
                     got = got + found
@@ -356,7 +344,7 @@ private fun ChatDialog(archiveId: Long, memo: String, onClose: () -> Unit, onSta
                 if (got.isNotEmpty() && got.size < lines.size) Text("안 받은 대사는 지금 번역 그대로 둬요.", style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { Button(enabled = got.isNotEmpty(), onClick = { scope.launch { AutoTranslate.applyChat(app, archiveId, lines, got); onStarted() } }) { Text("${got.size}개 적용") } },
+        confirmButton = { InkButton(enabled = got.isNotEmpty(), onClick = { scope.launch { AutoTranslate.applyChat(app, archiveId, lines, got); onStarted() } }) { Text("${got.size}개 적용") } },
         dismissButton = { TextButton(onClick = onClose) { Text("취소") } },
     )
 }
@@ -417,14 +405,14 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
                             if (!l.drawn && l.source != AutoTranslate.UNREAD && l.ko.isBlank()) Text("번역하지 못해 원본 그대로 뒀어요. 직접 적어 넣을 수 있어요.", style = MaterialTheme.typography.bodySmall)
                             else if (!l.drawn && l.source != AutoTranslate.UNREAD) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("그림 위 글자라 안 넣었어요. 넣을까요?", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Switch(l.force, { v -> lines = lines.toMutableList().also { it[i] = l.copy(force = v) } })
+                                InkSwitch(l.force, { v -> lines = lines.toMutableList().also { it[i] = l.copy(force = v) } })
                             }
                         }
                     }
                     if (lines.isNotEmpty()) Text("칸을 비우면 그 대사는 원본 그대로 둬요", style = MaterialTheme.typography.bodySmall)
                     message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.OutlinedButton(enabled = !busy, onClick = {
+                        InkOutlined(enabled = !busy, onClick = {
                             busy = true
                             scope.launch {
                                 message = try {
@@ -435,7 +423,7 @@ internal fun AutoEditDialog(archiveId: Long, firstPage: Long? = null, onClose: (
                             }
                         }) { Text("원본으로") }
                         Spacer(Modifier.weight(1f))
-                        Button(enabled = !busy && lines.isNotEmpty(), onClick = {
+                        InkButton(enabled = !busy && lines.isNotEmpty(), onClick = {
                             busy = true; message = "다시 식자하는 중…"
                             scope.launch {
                                 message = try {
