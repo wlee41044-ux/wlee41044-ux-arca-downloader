@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
 
 object Routes {
     const val HOME = "home"
-    const val SETTINGS = "settings"
     const val ACCOUNTS = "accounts"
     const val TERABOX_LOGIN = "terabox-login"
     const val ARCA_LOGIN = "arca-login"
@@ -56,7 +55,9 @@ fun AppNav(vm: MainViewModel) {
             HomeScreen(
                 vm,
                 archiveVm,
-                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                onOpenAccounts = { nav.navigate(Routes.ACCOUNTS) },
+                onTeraBoxLogin = { nav.navigate(Routes.TERABOX_LOGIN) },
+                onArcaLogin = { nav.navigate(Routes.ARCA_LOGIN) },
                 onOpenReview = { nav.navigate(Routes.review(it)) },
                 onOpenArchive = { nav.navigate(Routes.archive(it)) },
                 onReadArchive = { nav.navigate(Routes.read(it)) },
@@ -110,15 +111,6 @@ fun AppNav(vm: MainViewModel) {
                 onClose = { nav.popBackStack() },
             )
         }
-        composable(Routes.SETTINGS) {
-            SettingsScreen(
-                vm,
-                onBack = { nav.popBackStack() },
-                onOpenAccounts = { nav.navigate(Routes.ACCOUNTS) },
-                onTeraBoxLogin = { nav.navigate(Routes.TERABOX_LOGIN) },
-                onArcaLogin = { nav.navigate(Routes.ARCA_LOGIN) },
-            )
-        }
         composable(Routes.TERABOX_LOGIN) {
             TeraBoxLoginScreen(onDone = { if (nav.currentDestination?.route == Routes.TERABOX_LOGIN) nav.popBackStack() })
         }
@@ -135,7 +127,7 @@ fun AppNav(vm: MainViewModel) {
     if (entry?.destination?.route == Routes.HOME || entry?.destination?.route == Routes.REVIEW) {
         SiteTabBar(
             onOpen = { nav.navigate(Routes.site("")) { launchSingleTop = true } },
-            modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 64.dp),
+            modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp),
         )
     }
     }

@@ -46,13 +46,16 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * [번역] 탭: 다른 AI 앱(ChatGPT·Gemini·Claude 등)으로 번역.
+ * 작업실의 번역 카드들(자동 역식·AI 번역·번역본·외국어 찾기)이 같이 쓰는 내용. 다른 AI 앱(ChatGPT·Gemini·Claude 등)으로 번역.
  * 책을 ZIP(쪽 그림 + 작업 지시서)으로 만들어 보내고, 돌려받은 ZIP 을 가져와 원본과 비교한 뒤 적용.
  * [한국어 없는 만화 찾기]로 번역할 책을 골라 한꺼번에 ZIP 으로. 적용한 번역본은 책 읽기 위 [번역본]/[원본] 으로 전환.
  */
 @Composable
 fun TranslateScreen(
     archiveVm: ArchiveViewModel,
+    /** 작업실에서 고른 카드: 자동 역식 / AI 번역(ZIP) / 번역본 / 외국어 찾기 */
+    part: Job,
+    onPart: (Job) -> Unit,
     onRead: (Long) -> Unit,
     /** 보관함에서 고른 책 (번역하기) */
     request: List<Long>? = null,
@@ -195,15 +198,17 @@ fun TranslateScreen(
     ) { resumeTick++ }
     val rows = books.filter { (doneCounts[it.id] ?: 0) > 0 }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("번역", style = MaterialTheme.typography.titleLarge)
+    val list = androidx.compose.runtime.key(part) { androidx.compose.foundation.lazy.rememberLazyListState() }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (part != Job.SCAN) uploadStatus?.let { item { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) } }
+        if (part == Job.AUTO) item {
                 AutoTranslateCard(
                     onPick = { picking = PickMode.AUTO },
                     onManage = if (rows.isEmpty()) null else ({ if (rows.size == 1) editing = rows[0].id else managing = true }),
                 )
-                Text("다른 AI 앱으로 번역 (효과음까지)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+        }
+        if (part == Job.AI) item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     "ChatGPT·Gemini·Claude 같은 AI 앱에 책을 ZIP 으로 보내면, 안에 든 지시서대로 글자를 지운 자리를 다시 그리고 효과음까지 한국어로 그려 넣어 ZIP 으로 돌려줘요. " +
                         "돌려받은 ZIP 을 [번역 ZIP 가져오기] 로 넣으면 원본과 비교해 보고 적용할 쪽을 고를 수 있어요. 적용한 책은 읽을 때 위 [번역본]/[원본] 으로 바꿔 봐요.",
@@ -217,7 +222,6 @@ fun TranslateScreen(
                     ) { Text(if (importBusy) "읽는 중…" else "번역 ZIP 가져오기") }
                 }
                 OutlinedButton(onClick = { sheetLauncher.launch(arrayOf("image/*")) }, enabled = !importBusy) { Text("번역 이미지(시트) 가져오기") }
-                uploadStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("돌려받은 ZIP 자동 적용", style = MaterialTheme.typography.titleSmall)
@@ -236,7 +240,7 @@ fun TranslateScreen(
                             }) { Text("허용하기") }
                         } else {
                             Text(
-                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "이 화면을 열 때마다 다운로드 폴더에서 번역 코드(예 0001[MGTL])가 붙은 ZIP 을 찾아 바로 적용해요.",
+                                if (autoBusy) "다운로드 폴더에서 찾는 중…" else "번역 카드를 열 때마다 다운로드 폴더에서 번역 코드(예 0001[MGTL])가 붙은 ZIP 을 찾아 바로 적용해요.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             for (m in autoMsgs) Text("· $m", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
@@ -244,14 +248,19 @@ fun TranslateScreen(
                         }
                     }
                 }
-                OutlinedButton(
+            }
+        }
+        if (part == Job.SCAN) item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("책마다 가운데쯤 3쪽을 폰에서 읽어 보고, 한국어가 아닌 책을 골라 줘요. 이미 번역한 책은 빼요.", style = MaterialTheme.typography.bodyMedium)
+                Button(
                     onClick = { LangScan.start(app, books, skip = doneCounts.filterValues { it > 0 }.keys + marked) },
                     enabled = scanState?.finished != false,
                 ) { Text("한국어 없는 만화 찾기") }
             }
         }
-        scanState?.let { st -> item { LangScanCard(st, books.filter { it.id !in marked }, doneCounts, onZip = { ids -> chunkFor = ids }) } }
-        exportState?.let { ex ->
+        if (part == Job.SCAN) scanState?.let { st -> item { LangScanCard(st, books.filter { it.id !in marked }, doneCounts, onZip = { ids -> chunkFor = ids }) } }
+        if (part == Job.AI) exportState?.let { ex ->
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -268,8 +277,8 @@ fun TranslateScreen(
                 }
             }
         }
-        if (!madeList.isNullOrEmpty()) item { Text("보낼 번역 파일", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
-        items(madeList.orEmpty(), key = { "made-${it.archiveId}" }) { m ->
+        if (part == Job.AI && !madeList.isNullOrEmpty()) item { Text("보낼 번역 파일", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
+        if (part == Job.AI) items(madeList.orEmpty(), key = { "made-${it.archiveId}" }) { m ->
             MadeCard(
                 m, done = doneCounts[m.archiveId] ?: 0,
                 onSaveZip = { z -> savingZip = z; saveLauncher.launch(z.name) },
@@ -277,8 +286,8 @@ fun TranslateScreen(
                 onDelete = { AiZipExchange.deleteMade(app, m.archiveId) },
             )
         }
-        if (rows.isNotEmpty()) item { Text("번역본이 있는 책", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
-        items(rows, key = { it.id }) { b ->
+        if (part == Job.DONE && rows.isEmpty()) item { Text("아직 번역본이 있는 책이 없어요. [자동 역식]이나 [AI 번역]으로 만들면 여기 모여요.", modifier = Modifier.padding(vertical = 16.dp)) }
+        if (part == Job.DONE) items(rows, key = { it.id }) { b ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(b.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -334,9 +343,9 @@ fun TranslateScreen(
             title = { Text("어떻게 번역할까요?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(onClick = { chunkFor = null; autoFor = ids }, modifier = Modifier.fillMaxWidth()) { Text("자동 역식 (이 폰에서 바로)") }
+                    Button(onClick = { chunkFor = null; autoFor = ids; onPart(Job.AUTO) }, modifier = Modifier.fillMaxWidth()) { Text("자동 역식 (이 폰에서 바로)") }
                     val redo = ids.filter { routes[it] == ArchiveViewModel.TR_AUTO }
-                    if (redo.isNotEmpty()) OutlinedButton(onClick = { chunkFor = null; againFor = redo }, modifier = Modifier.fillMaxWidth()) { Text("재번역하기 (전에 자동 역식한 ${redo.size}권)") }
+                    if (redo.isNotEmpty()) OutlinedButton(onClick = { chunkFor = null; againFor = redo; onPart(Job.AUTO) }, modifier = Modifier.fillMaxWidth()) { Text("재번역하기 (전에 자동 역식한 ${redo.size}권)") }
                     Text("또는 AI 앱에 보낼 ZIP — 몇 쪽씩 나눌까요?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
                     Text(
                         "AI 앱은 한 번에 그릴 수 있는 그림 수가 적어요. 나누면 ZIP 이 여러 개 생기고, 하나씩 보내면 돼요. " +
@@ -347,6 +356,7 @@ fun TranslateScreen(
                         Text(label, modifier = Modifier.fillMaxWidth().clickable {
                             chunkFor = null
                             AiZipExchange.startExport(app, ids, n)
+                            onPart(Job.AI)
                             if (ids.size > 1) LangScan.close()
                         }.padding(vertical = 10.dp))
                     }
@@ -359,6 +369,7 @@ fun TranslateScreen(
                         modifier = Modifier.fillMaxWidth().clickable {
                             chunkFor = null
                             io.github.arcadownloader.viewer.AiSheets.startExport(app, ids)
+                            onPart(Job.AI)
                             if (ids.size > 1) LangScan.close()
                         }.padding(vertical = 10.dp),
                     )

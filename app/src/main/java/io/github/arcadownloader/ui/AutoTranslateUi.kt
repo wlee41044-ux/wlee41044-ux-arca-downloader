@@ -52,7 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** [번역] 탭의 자동 역식 칸: 책 고르기, 번역기 설정, 진행 */
+/** 작업실 [자동 역식]의 내용: 책 고르기, 번역기 설정, 진행 */
 @Composable
 internal fun AutoTranslateCard(onPick: () -> Unit, /** 번역본이 있는 책이 있을 때만 */ onManage: (() -> Unit)?) {
     val context = LocalContext.current
@@ -63,7 +63,6 @@ internal fun AutoTranslateCard(onPick: () -> Unit, /** 번역본이 있는 책�
     var showing by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("자동 역식", style = MaterialTheme.typography.titleMedium)
             Text(
                 "책을 고르면 폰에서 말풍선을 찾아 글자를 읽고, 번역해서 말풍선에 넣어요. 그림은 어디에도 보내지 않고 대사 글자만 번역기로 보내요. 그림 위 효과음은 기본으로 원본 그대로 둬요.",
                 style = MaterialTheme.typography.bodySmall,
@@ -93,7 +92,7 @@ internal fun AutoTranslateCard(onPick: () -> Unit, /** 번역본이 있는 책�
 }
 
 @Composable
-private fun AutoSetupDialog(cfg: AutoTrConfig, onClose: () -> Unit) {
+internal fun AutoSetupDialog(cfg: AutoTrConfig, onClose: () -> Unit) {
     val context = LocalContext.current
     val app = ArcaApp.from(context)
     val scope = rememberCoroutineScope()

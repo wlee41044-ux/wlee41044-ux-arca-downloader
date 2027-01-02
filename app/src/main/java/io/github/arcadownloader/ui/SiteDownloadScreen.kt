@@ -200,7 +200,7 @@ class SiteTab(private val app: ArcaApp, val startUrl: String) {
         }
     }
 
-    /** 잡은 파일 → 대기열 (받기는 다운로드 탭의 다른 링크처럼 백그라운드에서, 화면을 나가도 계속) */
+    /** 잡은 파일 → 대기열 (받기는 [링크 받기]의 다른 링크처럼 백그라운드에서, 화면을 나가도 계속) */
     private fun startDownload(url: String, userAgent: String?, disposition: String?, mime: String?) {
         if (url.startsWith("data:", ignoreCase = true)) {
             // data: 주소는 내용이 주소 안에 있음 → 바로 풀어서

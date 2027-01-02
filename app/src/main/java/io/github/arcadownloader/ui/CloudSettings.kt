@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.arcadownloader.ArcaApp
 import io.github.arcadownloader.cloud.MegaClient
 import io.github.arcadownloader.cloud.TelegramClient
@@ -44,7 +43,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** 설정 > 텔레그램 + 메가: 봇 연결, 메가 로그인 */
+/** 설정 > 텔레그램, 메가: 봇 연결, 메가 로그인 */
 class CloudViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ArcaApp
     val config: StateFlow<CloudConfig> = app.settings.cloud.stateIn(viewModelScope, SharingStarted.Eagerly, CloudConfig())
@@ -245,19 +244,15 @@ class CloudViewModel(application: Application) : AndroidViewModel(application) {
     fun gb(bytes: Long) = String.format(Locale.US, "%.1fGB", bytes / 1024.0 / 1024 / 1024)
 }
 
+/** 설정 > 텔레그램 (사진) */
 @Composable
-fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
-    val vm: CloudViewModel = viewModel()
+internal fun TelegramSettings(vm: CloudViewModel) {
     val config by vm.config.collectAsStateWithLifecycle()
     val tgBusy by vm.tgBusy.collectAsStateWithLifecycle()
     val tgMessage by vm.tgMessage.collectAsStateWithLifecycle()
-    val megaBusy by vm.megaBusy.collectAsStateWithLifecycle()
-    val megaMessage by vm.megaMessage.collectAsStateWithLifecycle()
 
-    SettingsSection("텔레그램 + 메가") {
+    SettingsBody {
         Hint("'텔레그램 + 메가' 로 저장하면 사진은 텔레그램 비공개 채널에 원본 파일로, 영상·기타 파일은 메가에 올려요")
-
-        Text("텔레그램 (사진)", fontWeight = FontWeight.SemiBold)
         if (config.telegramReady) {
             Text("연결됨: ${config.telegramChatTitle ?: config.telegramChatId}")
             OutlinedButton(onClick = vm::disconnectTelegram) { Text("연결 끊기") }
@@ -290,7 +285,17 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
         }
         tgMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
-        Text("메가 (영상·기타 파일)", fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** 설정 > 메가 (영상·기타 파일) */
+@Composable
+internal fun MegaSettings(vm: CloudViewModel) {
+    val config by vm.config.collectAsStateWithLifecycle()
+    val megaBusy by vm.megaBusy.collectAsStateWithLifecycle()
+    val megaMessage by vm.megaMessage.collectAsStateWithLifecycle()
+
+    SettingsBody {
         config.megaAccounts.forEachIndexed { i, acc ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
@@ -332,8 +337,6 @@ fun CloudSettingsSection(wifiOnly: @Composable () -> Unit) {
             OutlinedButton(onClick = { adding = true }) { Text("메가 계정 추가") }
         }
         megaMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-
-        wifiOnly()
     }
 }
 

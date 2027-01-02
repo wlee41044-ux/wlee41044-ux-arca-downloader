@@ -1,32 +1,31 @@
 package io.github.arcadownloader.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** 하단 탭: 다운로드 / 보관함 / 번역 */
+/** 하단 탭: 작업실(받기·번역) / 독서실(보관함) / 설정 */
 @Composable
 fun HomeScreen(
     vm: MainViewModel,
     archiveVm: ArchiveViewModel,
-    onOpenSettings: () -> Unit,
+    onOpenAccounts: () -> Unit,
+    onTeraBoxLogin: () -> Unit,
+    onArcaLogin: () -> Unit,
     onOpenReview: (Long) -> Unit,
     onOpenArchive: (Long) -> Unit,
     onReadArchive: (Long) -> Unit,
@@ -34,48 +33,47 @@ fun HomeScreen(
     onOpenSite: (String) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    /** 보관함에서 고른 책 번역하기 → [번역] 탭에서 ZIP 만들기 */
+    /** 작업실에서 펼친 작업 */
+    var job by rememberSaveable { mutableStateOf<Job?>(null) }
+    /** 독서실에서 고른 책 번역하기 → 작업실에서 어떻게 번역할지 고르기 */
     var toTranslate by remember { mutableStateOf<List<Long>?>(null) }
-    // 글 정보 화면의 [번역하기] → 이 화면으로 돌아와 [번역] 탭
+    fun translate(ids: List<Long>?) { if (ids != null) toTranslate = ids; if (job?.translating != true || ids == null) job = Job.AUTO; tab = 0 }
+    // 글 정보 화면의 [번역하기] → 이 화면으로 돌아와 작업실
     val fromDetail by ArchiveViewModel.translateRequest.collectAsStateWithLifecycle()
-    androidx.compose.runtime.LaunchedEffect(fromDetail) {
-        fromDetail?.let { toTranslate = it; tab = 2; ArchiveViewModel.translateRequest.value = null }
+    LaunchedEffect(fromDetail) {
+        fromDetail?.let { translate(it); ArchiveViewModel.translateRequest.value = null }
     }
     val shelf by archiveVm.shelf.collectAsStateWithLifecycle()
-    // 서재 모드는 강제 전체화면: 아래 탭도 숨김 (뒤로 가기 / [← 다운로드] 로 나감)
+    // 서재 모드는 강제 전체화면: 아래 탭도 숨김 (뒤로 가기 / [← 작업실] 로 나감)
     val roomMode = tab == 1 && shelf
+    // 상태 막대 뒤까지 나무 서랍·탁자 색이 이어지게
+    val dark = isSystemInDarkTheme()
     Scaffold(
+        containerColor = when (tab) { 0 -> Game.wood(dark); 2 -> (if (dark) Game.dark else Game.light).background; else -> MaterialTheme.colorScheme.background },
         bottomBar = {
-            if (!roomMode) NavigationBar {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text("다운로드") },
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
-                    label = { Text("보관함") },
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    icon = { Text("译", style = androidx.compose.material3.MaterialTheme.typography.titleMedium) },
-                    label = { Text("번역") },
-                )
+            if (!roomMode) AppGameTheme {
+                Box(Modifier.woodPlankTop().navigationBarsPadding()) {
+                    GameTabs(listOf(Triple("작업실", GameIcons.Brush, Game.yellow), Triple("독서실", GameIcons.Book, Game.green), Triple("설정", GameIcons.Gear, Game.blue)), tab, { tab = it })
+                }
             }
         },
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
             when (tab) {
-                0 -> MainScreen(vm, onOpenSettings = onOpenSettings, onOpenReview = onOpenReview, onOpenSite = onOpenSite)
-                2 -> TranslateScreen(archiveVm, onRead = onReadArchive, request = toTranslate, onRequestTaken = { toTranslate = null })
+                0 -> AppGameTheme {
+                    WorkshopScreen(
+                        vm, archiveVm, job, onJob = { job = it }, onOpenReview = onOpenReview, onOpenSite = onOpenSite, onRead = onReadArchive,
+                        request = toTranslate, onRequestTaken = { toTranslate = null },
+                    )
+                }
+                2 -> AppGameTheme {
+                    SettingsScreen(vm, onOpenAccounts = onOpenAccounts, onTeraBoxLogin = onTeraBoxLogin, onArcaLogin = onArcaLogin)
+                }
+                // 독서실은 예전 보관함 그대로
                 else -> ArchiveScreen(
                     archiveVm, onOpen = onOpenArchive, onRead = onReadArchive, onPlay = onPlayArchive, onExit = { tab = 0 },
-                    onTranslate = { ids -> toTranslate = ids; tab = 2 },
-                    onShowTranslate = { tab = 2 },
+                    onTranslate = { ids -> translate(ids) },
+                    onShowTranslate = { translate(null) },
                 )
             }
         }

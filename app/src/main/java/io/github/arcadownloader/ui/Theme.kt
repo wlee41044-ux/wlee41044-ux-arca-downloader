@@ -25,3 +25,12 @@ fun AppTheme(content: @Composable () -> Unit) {
     }
     MaterialTheme(colorScheme = scheme, content = content)
 }
+
+/** 작업실·설정의 카드 그림체 (제목은 둥근 글꼴) */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+@Composable
+internal fun AppGameTheme(content: @Composable () -> Unit) {
+    val assets = LocalContext.current.assets
+    val font = androidx.compose.runtime.remember(assets) { androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font("fonts/jua.ttf", assets)) }
+    GameTheme(font, content = content)
+}

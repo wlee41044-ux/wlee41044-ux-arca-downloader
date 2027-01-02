@@ -83,11 +83,11 @@ fun ArchiveScreen(
     onOpen: (Long) -> Unit,
     onRead: (Long) -> Unit,
     onPlay: (Long) -> Unit,
-    /** 서재 모드에서 뒤로 가기 / [다운로드] → 다운로드 탭 */
+    /** 서재 모드에서 뒤로 가기 / [작업실] → 작업실 */
     onExit: () -> Unit,
-    /** 고른 책 번역하기 (다른 AI 앱용 ZIP 만들기 → [번역] 탭) */
+    /** 고른 책 번역하기 (다른 AI 앱용 ZIP 만들기 → 작업실) */
     onTranslate: (List<Long>) -> Unit = {},
-    /** 재번역을 시작함 → 진행이 보이는 [번역] 탭으로 */
+    /** 재번역을 시작함 → 진행이 보이는 작업실로 */
     onShowTranslate: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -302,7 +302,7 @@ fun ArchiveScreen(
             )
             if (selected.isEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onExit) { Text("← 다운로드", color = Color(0xFF3A342C)) }
+                    TextButton(onClick = onExit) { Text("← 작업실", color = Color(0xFF3A342C)) }
                     Text(
                         totalText, color = Color(0xFF3A342C), style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,

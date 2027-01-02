@@ -212,7 +212,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         val ids = posts.filter { ArchiveStorage.isDrive(it.storage) }.map { it.id }
         if (ids.isEmpty()) { message.value = "옮길 드라이브 글이 없어요"; return@launch }
         if (!app.settings.cloudConfig().telegramReady) {
-            message.value = "먼저 설정 > 텔레그램 + 메가 에서 텔레그램을 연결해 주세요"
+            message.value = "먼저 설정 > 텔레그램 에서 연결해 주세요"
             return@launch
         }
         // 드라이브는 로그인이 막혀 있을 수 있어서 원본 글에서 다시 받아 텔레그램 + 메가로 저장
@@ -220,7 +220,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
         app.settings.addMigrateUrls(urls)
         var added = 0
         for (u in urls) if (app.enqueue(u)) added++
-        message.value = "${urls.size}개를 원본 글에서 다시 받아 텔레그램 + 메가로 저장해요. 다운로드 탭에서 진행 상황을 볼 수 있어요" +
+        message.value = "${urls.size}개를 원본 글에서 다시 받아 텔레그램 + 메가로 저장해요. 작업실의 [링크 받기]에서 진행 상황을 볼 수 있어요" +
             if (added < urls.size) " (${urls.size - added}개는 이미 받는 중)" else ""
     }
 
@@ -465,7 +465,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
     }
 
     companion object {
-        /** 글 정보 화면에서 [번역하기] 한 책 (홈 화면이 받아 [번역] 탭으로) */
+        /** 글 정보 화면에서 [번역하기] 한 책 (홈 화면이 받아 작업실로) */
         val translateRequest = kotlinx.coroutines.flow.MutableStateFlow<List<Long>?>(null)
 
         /** 번역(ZIP·시트 만들기)을 할 수 있는 책: 드라이브·텔레그램/메가에 올린 책 (폰 저장 책은 원본을 못 꺼냄), 영상 글 제외 */

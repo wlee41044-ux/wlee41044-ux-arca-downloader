@@ -52,7 +52,7 @@ class CloudUploader(
     suspend fun readyConfig(): CloudConfig {
         val config = app.settings.cloudConfig()
         if (!config.telegramReady) {
-            throw CloudNotReadyException("텔레그램이 연결되지 않았어요. 설정 > 텔레그램 + 메가 에서 봇을 연결해 주세요")
+            throw CloudNotReadyException("텔레그램이 연결되지 않았어요. 설정 > 텔레그램 에서 봇을 연결해 주세요")
         }
         return config
     }
@@ -107,7 +107,7 @@ class CloudUploader(
         val megaItems = images.filter { it.driveFileId == null && dest[it.fileName] == Dest.MEGA && byName[it.fileName] != null }
         if (megaItems.isNotEmpty()) {
             val mega = MegaRouter(config.megaAccounts.ifEmpty {
-                throw CloudNotReadyException("메가에 로그인되지 않았어요. 설정 > 텔레그램 + 메가 에서 로그인해 주세요")
+                throw CloudNotReadyException("메가에 로그인되지 않았어요. 설정 > 메가 에서 로그인해 주세요")
             }, archive.get(record.id)!!, title)
             for (img in megaItems) {
                 val f = byName.getValue(img.fileName)
@@ -138,7 +138,7 @@ class CloudUploader(
         if (FileNames.isImage(f.name) && small) return Dest.TELEGRAM
         if (config.megaReady) return Dest.MEGA
         if (small) return Dest.TELEGRAM
-        throw CloudNotReadyException("50MB 넘는 파일(${f.name})은 메가로만 올릴 수 있어요. 설정 > 텔레그램 + 메가 에서 메가에 로그인해 주세요")
+        throw CloudNotReadyException("50MB 넘는 파일(${f.name})은 메가로만 올릴 수 있어요. 설정 > 메가 에서 메가에 로그인해 주세요")
     }
 
     /**

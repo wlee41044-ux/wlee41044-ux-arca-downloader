@@ -16,18 +16,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,10 +32,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,9 +61,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** 작업실의 [링크 받기]: 붙여넣기, 진행 중, 확인 대기, 대기열, 최근 완료 */
 @Composable
-fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Long) -> Unit, onOpenSite: (String) -> Unit = {}) {
+internal fun ReceivePanel(vm: MainViewModel, onOpenReview: (Long) -> Unit, onOpenSite: (String) -> Unit) {
     val context = LocalContext.current
     val active by vm.active.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
@@ -76,75 +71,59 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenReview: (Lon
     val progress by vm.progress.collectAsStateWithLifecycle()
     val toast: (String) -> Unit = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("아카 다운로더") },
-                actions = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "설정")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { UpdateBanner(vm) }
-            item { PermissionCard() }
-            item { PasteBox(onAdd = { vm.addFromText(it, toast, onSite = onOpenSite) }) }
-            item { UploadBox(vm, onOpenReview = onOpenReview, toast = toast) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { PasteBox(onAdd = { vm.addFromText(it, toast, onSite = onOpenSite) }) }
 
-            val running = active.firstOrNull { it.status == PostStatus.RUNNING }
-            item { SectionTitle("진행 중") }
-            item {
-                if (running == null) {
-                    Text(
-                        "받는 중인 글이 없어요. 아카라이브 글, 트윗, 테라박스 공유 링크를 공유 → \"아카 다운로더\" 를 고르세요.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    CurrentCard(running, progress, onDelete = { vm.remove(running) })
-                }
-            }
-
-            if (review.isNotEmpty()) {
-                item { SectionTitle("확인 대기 (${review.size}개)") }
-                items(review, key = { "r${it.id}" }) { post ->
-                    ReviewRow(post, onOpen = { onOpenReview(post.id) }, onDelete = { vm.remove(post) })
-                }
-            }
-
-            val queued = active.filter { it.status == PostStatus.QUEUED }
-            if (queued.isNotEmpty()) {
-                item { SectionTitle("대기열 (${queued.size}개)") }
-                items(queued, key = { "q${it.id}" }) { post ->
-                    QueueRow(post, onDelete = { vm.remove(post) })
-                }
-            }
-
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("최근 완료", Modifier.weight(1f))
-                    if (history.isNotEmpty()) TextButton(onClick = { vm.clearHistory() }) { Text("기록 지우기") }
-                }
-            }
-            if (history.isEmpty()) {
-                item { Text("아직 기록이 없어요", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            items(history, key = { "h${it.id}" }) { post ->
-                HistoryRow(
-                    post,
-                    onRedownload = { vm.redownload(post, toast) },
-                    onOpen = { openAlbum(context, post) },
-                    onDelete = { vm.remove(post) },
-                    onArcaLogin = { vm.pendingRoute.value = Routes.ARCA_LOGIN },
+        val running = active.firstOrNull { it.status == PostStatus.RUNNING }
+        item { SectionTitle("진행 중") }
+        item {
+            if (running == null) {
+                Text(
+                    "받는 중인 글이 없어요. 아카라이브 글, 트윗, 테라박스 공유 링크를 공유 → \"아카 다운로더\" 를 고르세요.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                CurrentCard(running, progress, onDelete = { vm.remove(running) })
             }
+        }
+
+        if (review.isNotEmpty()) {
+            item { SectionTitle("확인 대기 (${review.size}개)") }
+            items(review, key = { "r${it.id}" }) { post ->
+                ReviewRow(post, onOpen = { onOpenReview(post.id) }, onDelete = { vm.remove(post) })
+            }
+        }
+
+        val queued = active.filter { it.status == PostStatus.QUEUED }
+        if (queued.isNotEmpty()) {
+            item { SectionTitle("대기열 (${queued.size}개)") }
+            items(queued, key = { "q${it.id}" }) { post ->
+                QueueRow(post, onDelete = { vm.remove(post) })
+            }
+        }
+
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("최근 완료", Modifier.weight(1f))
+                if (history.isNotEmpty()) TextButton(onClick = { vm.clearHistory() }) { Text("기록 지우기") }
+            }
+        }
+        if (history.isEmpty()) {
+            item { Text("아직 기록이 없어요", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        items(history, key = { "h${it.id}" }) { post ->
+            HistoryRow(
+                post,
+                onRedownload = { vm.redownload(post, toast) },
+                onOpen = { openAlbum(context, post) },
+                onDelete = { vm.remove(post) },
+                onArcaLogin = { vm.pendingRoute.value = Routes.ARCA_LOGIN },
+            )
         }
     }
 }
@@ -156,7 +135,7 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
 
 /** 처음 실행 시 / 권한이 빠졌을 때 안내 */
 @Composable
-private fun PermissionCard() {
+internal fun PermissionCard() {
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
@@ -233,7 +212,7 @@ private fun PasteBox(onAdd: (String) -> Unit) {
  * 확인 화면에서 평소처럼 텔레그램 + 메가 / 드라이브 / 갤러리로 저장.
  */
 @Composable
-private fun UploadBox(vm: MainViewModel, onOpenReview: (Long) -> Unit, toast: (String) -> Unit) {
+internal fun UploadBox(vm: MainViewModel, onOpenReview: (Long) -> Unit, toast: (String) -> Unit) {
     val importing by vm.importing.collectAsStateWithLifecycle()
     var picked by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     var title by rememberSaveable { mutableStateOf("") }
@@ -251,7 +230,7 @@ private fun UploadBox(vm: MainViewModel, onOpenReview: (Long) -> Unit, toast: (S
         }
     } else {
         OutlinedButton(onClick = { picker.launch(arrayOf("image/*", "video/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text("폰에서 파일·ZIP 골라 직접 올리기")
+            Text("폰에서 파일·ZIP 고르기")
         }
     }
     if (picked.isNotEmpty()) {
