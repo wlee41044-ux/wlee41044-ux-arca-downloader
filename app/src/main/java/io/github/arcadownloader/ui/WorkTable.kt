@@ -145,6 +145,8 @@ internal enum class Sky { MORNING, DAY, EVENING, NIGHT;
 @Composable
 internal fun MoodTable(sky: Sky, busy: Boolean, caption: String, statusTitle: String, status: String, progress: Float?, onStatus: (() -> Unit)?, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        // 안내 카드가 자리를 다 쓰면 그림은 뺌
+        if (maxHeight < 170.dp) return@BoxWithConstraints
         val w = minOf(maxWidth * 0.80f, maxHeight * 0.72f, 380.dp)
         Box(Modifier.width(w * 1.16f).height(w * 1.14f)) {
             // 밑에 깔린 카드 뒷면
