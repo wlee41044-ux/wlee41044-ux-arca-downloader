@@ -299,6 +299,7 @@ class ArchiveViewModel(application: Application) : AndroidViewModel(application)
             images.mapNotNull { it.thumbPath }.forEach { File(it).delete() }
             post.sourcePostId?.let { Thumbnails.dir(app, it).takeIf { d -> d.list()?.isEmpty() == true }?.delete() }
             ViewCache.delete(app, post.id)
+            io.github.arcadownloader.viewer.Cleaned.dir(app, post.id).deleteRecursively()
         }
         message.value = if (alsoDrive) "기록과 드라이브 파일을 삭제했어요" else "보관함 기록을 삭제했어요"
     }

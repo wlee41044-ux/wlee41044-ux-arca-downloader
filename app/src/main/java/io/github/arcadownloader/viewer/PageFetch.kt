@@ -23,11 +23,14 @@ class PageFetch(private val app: ArcaApp, private val post: ArchivePost) {
         val target = File(dir, img.fileName)
         if (post.storage == ArchiveStorage.DRIVE_ZIP) {
             if (!zipDone) { unzipAll(dir); zipDone = true }
+            withContext(Dispatchers.IO) { Cleaned.use(app, img, target) }
             return target.takeIf { it.isFile } ?: throw IOException("ZIP 안에 없음")
         }
         val ref = img.driveFileId ?: throw IOException("업로드 안 됨")
         // 뷰어·폰에 받기·번역 ZIP 이 같은 쪽을 동시에 받을 수 있어서: 이미 받았으면 그것을 쓰고, 받는 중 파일 이름은 따로
         if (target.isFile && target.length() > 0) return target
+        // 워터마크를 지운 쪽이면 그 그림
+        if (withContext(Dispatchers.IO) { Cleaned.use(app, img, target) }) return target
         val part = File(dir, ".dl-" + System.nanoTime().toString(36) + ".part")
         dir.mkdirs()
         withContext(Dispatchers.IO) {

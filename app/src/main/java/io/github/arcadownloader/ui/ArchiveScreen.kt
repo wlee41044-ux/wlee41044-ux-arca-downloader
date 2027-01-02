@@ -100,6 +100,7 @@ fun ArchiveScreen(
     val working by vm.working.collectAsStateWithLifecycle()
     // 길게 눌러 고르기 → 분류 이동 / 이름 바꾸기 / 삭제
     var selected by remember { mutableStateOf(setOf<Long>()) }
+    var unmarking by remember { mutableStateOf<ArchivePost?>(null) }
     var deleting by remember { mutableStateOf<List<ArchivePost>?>(null) }
     var renaming by remember { mutableStateOf<ArchivePost?>(null) }
     var moving by remember { mutableStateOf<List<ArchivePost>?>(null) }
@@ -263,6 +264,7 @@ fun ArchiveScreen(
                                 fun Item(label: String, go: () -> Unit) = androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { more = false; go() })
                                 Item("분류 이동") { moving = selectedPosts }
                                 if (selectedPosts.size == 1) Item("이름 바꾸기") { renaming = selectedPosts[0] }
+                                if (selectedPosts.size == 1 && rows.any { it.post.id == selectedPosts[0].id && ArchiveViewModel.canTranslate(it.post, it.video) }) Item("워터마크 지우기") { unmarking = selectedPosts[0] }
                                 // 폰에 받아 두기: 인터넷 없이 고화질로 (드라이브·텔레그램/메가 책만)
                                 val saveable = selectedPosts.filter { io.github.arcadownloader.viewer.OfflineSaver.canSave(it.storage) }
                                 if (saveable.isNotEmpty()) {
@@ -401,6 +403,7 @@ fun ArchiveScreen(
         )
     }
     again?.let { (ids, skipped) -> RetranslateDialog(ids, skipped, onClose = { again = null }) { selected = emptySet(); onShowTranslate() } }
+    unmarking?.let { p -> WatermarkDialog(p) { unmarking = null } }
     migrating?.let { list ->
         MigrateDialog(list, onDismiss = { migrating = null }, onConfirm = {
             vm.migrate(list)

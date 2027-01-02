@@ -77,7 +77,10 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
             // 번역본으로 바꾼 쪽은 드라이브 책이어도 텔레그램에 있음
             if (cloud || list.any { Telegram.parseRef(it.driveFileId) != null }) cloudConfig = app.settings.cloudConfig()
             images = list.associateBy { it.idx }
-            withContext(Dispatchers.IO) { ViewCache.touch(app, archiveId) }
+            withContext(Dispatchers.IO) {
+                ViewCache.touch(app, archiveId)
+                if (p.storage == ArchiveStorage.DRIVE_ZIP && Cleaned.has(app, archiveId)) for (img in list) if (!File(dir, img.fileName).isFile) Cleaned.use(app, img, File(dir, img.fileName))
+            }
             api = p.accountEmail?.let { DriveApi(app, app.http, it) }
             val initial = mutableMapOf<Int, ImageLoad>()
             lock.withLock {
@@ -252,6 +255,8 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
         try {
             withContext(Dispatchers.IO) {
                 dir.mkdirs()
+                // 워터마크를 지운 쪽이면 그 그림
+                if (Cleaned.use(app, img, target)) return@withContext
                 part.outputStream().use { out ->
                     var last = 0f
                     fetch(img, out) { done, total ->
@@ -321,6 +326,7 @@ class ViewerViewModel(application: Application, handle: SavedStateHandle) : Andr
                         val part = File(dir, "$name.part")
                         part.outputStream().use { zin.copyTo(it) }
                         part.renameTo(target)
+                        Cleaned.use(app, img, target)
                         set(img.idx, ImageLoad(progress = 1f, file = target))
                         withContext(Dispatchers.Main) { ensureThumb(img, target) }
                     }

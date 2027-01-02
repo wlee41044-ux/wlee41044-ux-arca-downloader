@@ -47,6 +47,7 @@ object Translations {
 
     /** 책 나누기: 옮긴 쪽의 번역본·썸네일·원래 파일 기록을 새 책으로 */
     fun moveImages(context: Context, from: Long, to: Long, imageIds: Collection<Long>) {
+        Cleaned.move(context, from, to, imageIds.toSet())
         val src = dir(context, from)
         if (!src.isDirectory) return
         val ids = imageIds.toSet()

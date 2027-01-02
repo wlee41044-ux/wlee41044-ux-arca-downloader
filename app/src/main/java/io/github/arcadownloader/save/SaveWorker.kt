@@ -219,6 +219,7 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     imgs.mapNotNull { it.thumbPath }.forEach { File(it).delete() }
                     io.github.arcadownloader.viewer.ViewCache.delete(applicationContext, old.id)
+                    io.github.arcadownloader.viewer.Cleaned.dir(applicationContext, old.id).deleteRecursively()
                 }
             }
             app.settings.removeMigrateUrl(url)

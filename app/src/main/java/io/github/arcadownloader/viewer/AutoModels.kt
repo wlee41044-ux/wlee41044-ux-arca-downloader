@@ -115,6 +115,16 @@ class AutoModels(private val app: ArcaApp, /** 멈추기를 눌렀으면 예외�
         }
     }
 
+    /** 가린 곳([hole]=1)을 둘레 그림에 맞춰 채움 (워터마크 지우기). RGB 0~1, 3×512×512 */
+    fun fill(rgb: FloatArray, hole: FloatArray): FloatArray {
+        check()
+        val s = session(Model.FILL)
+        val side = io.github.arcadownloader.core.Watermark.SIDE.toLong()
+        return OnnxTensor.createTensor(env, FloatBuffer.wrap(rgb + hole), longArrayOf(1, 4, side, side)).use { x ->
+            s.run(mapOf(s.inputNames.first() to x)).use { r -> (r[0] as OnnxTensor).floatBuffer.let { b -> FloatArray(b.remaining()).also { b.get(it) } } }
+        }
+    }
+
     override fun lines(x: PageText.Input) = run(Model.LINES, x.data, x.w, x.h)
     override fun read(script: Script, x: PageText.Input) = run(Model.entries.first { it.script == script }, x.data, x.w, x.h)
 
@@ -154,6 +164,7 @@ class AutoModels(private val app: ArcaApp, /** 멈추기를 눌렀으면 예외�
     /** 내용이 바뀌지 않게 저장소의 그 판(커밋)으로 고정. [url] 은 huggingface.co 뒤 */
     private enum class Model(val file: String, val label: String, val url: String, val size: Long, val sha: String, val script: Script? = null) {
         BUBBLE("bubble.onnx", "말풍선 찾기 모델", "drmzero/ascon-bubble/resolve/ea8c5749e09d744c1ef77ab0dfe9c6e275db2dab/ascon-bubble-tiny-int8.onnx", 5591095, "50801cf1f07cb3bdb72ef5cef946f7107004d1cddf099c3b08902e95f4038d64"),
+        FILL("fill.onnx", "워터마크 지우기 모델", "Liiesl/lama-manga-onnx-quant/resolve/51d07e18caf9b1258585d3706fec8986ccbb8cfb/lama-manga_int8.onnx", 59809275, "502ce98fbd8d030501040d4505daea0616003266f4eb82b1d27fd4fca5b55f4a"),
         LINES("lines.onnx", "글자 줄 찾기 모델", "Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a/det/manga_det.onnx", 1816958, "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172"),
         CJK("rec-cjk.onnx", "일본어·중국어 읽기 모델", "Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a/rec/manga_rec.onnx", 21334702, "5288bd221a9a047c6b7d1ff56bb98de8c875fb613df98ebe8754946448bda540", Script.CJK),
         LATIN("rec-latin.onnx", "영어·유럽어 읽기 모델", paddle("latin", "89d3a50e2c27e2e7cceeab0e944c25c807d5db4f"), 8042023, "7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498", Script.LATIN),
